@@ -75,8 +75,9 @@ class MethodTests(unittest.TestCase):
     def test_the_methods_he_uses_are_there(self):
         names = set(all_methods())
         for expected in (
-            "B3LYP", "PBE0", "PBE", "BLYP", "BP86", "M06-2X", "M06", "M06-L",
-            "CAM-B3LYP", "LC-BLYP", "wB97M-V", "TPSSh", "SCAN", "TPSS",
+            "B3LYP", "PBE0", "PBE", "BLYP", "BP86", "M06-2X", "M06", "M06L",
+            "CAM-B3LYP", "LC-BLYP", "B97M-V", "WB97X", "WB97X-D4", "TPSSh",
+            "SCANFUNC", "TPSS", "B3LYP/G",
             "B2PLYP", "B2GP-PLYP", "DSD-BLYP", "revDSD-PBEP86", "PWPB95",
             "B97-3c", "PBEh-3c", "HF", "MP2", "RI-MP2",
             "AM1", "PM3", "MNDO", "GFN2-xTB", "GFN-FF",
@@ -85,7 +86,7 @@ class MethodTests(unittest.TestCase):
 
     def test_every_dft_functional_has_a_d4_variant(self):
         names = set(all_methods())
-        for functional in ("B3LYP", "PBE0", "wB97M-V", "B2PLYP", "r2SCAN"):
+        for functional in ("B3LYP", "PBE0", "TPSS", "B2PLYP", "R2SCAN", "WB97X"):
             self.assertIn(f"{functional} D4", names)
 
     def test_the_3c_methods_get_no_d4_variant(self):
@@ -93,6 +94,17 @@ class MethodTests(unittest.TestCase):
         names = set(all_methods())
         for method in ("B97-3c", "PBEh-3c", "B3LYP-3c", "wB97X-3c", "HF-3c"):
             self.assertNotIn(f"{method} D4", names)
+
+    def test_the_wb97_family_is_offered_as_the_table_names_it(self):
+        names = set(all_methods())
+        for method in ("WB97", "WB97X", "WB97X-V", "WB97X-D3", "WB97X-D3BJ",
+                       "WB97X-D4", "WB97X-D4REV", "LRC-PBE"):
+            self.assertIn(method, names)
+
+    def test_bhlyp_is_not_offered_because_the_manual_has_bhandhlyp(self):
+        names = set(all_methods())
+        self.assertIn("BHANDHLYP", names)
+        self.assertNotIn("BHLYP", names)
 
     def test_the_zindo_methods_are_offered_as_the_manual_names_them(self):
         names = set(all_methods())

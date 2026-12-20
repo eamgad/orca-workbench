@@ -123,19 +123,33 @@ RI_AUXILIARY = frozenset({"def2/J", "def2/JK", "SARC/J", "AuxJK", "AuxC", "AutoA
 # PM6 and PM7 are not in this list because the manual only mentions them in
 # passing and never as an ORCA keyword.
 METHOD_GROUPS: tuple[tuple[str, tuple[str, ...], str], ...] = (
-    ("GGA", ("PBE", "BLYP", "BP86"), "DensityFunctionalTheory"),
-    ("Meta-GGA", ("TPSS", "r2SCAN", "SCAN", "M06-L"), "DensityFunctionalTheory"),
+    # Keyword column of Table 3.6, "List of available (meta-)GGA functionals".
+    ("GGA", (
+        "BP86", "BLYP", "OLYP", "GLYP", "XLYP", "PW91", "MPWPW", "MPWLYP",
+        "PBE", "RPBE", "REVPBE", "RPW86PBE", "PWP",
+    ), "Table 3.6"),
+    ("Meta-GGA", (
+        "TPSS", "R2SCAN", "SCANFUNC", "M06L", "B97M-V", "B97M-D3BJ", "B97M-D4",
+        "RSCAN", "SKALA",
+    ), "Table 3.6"),
+    # Keyword column of Table 3.8, "List of available global hybrid functionals".
     ("Hybrid", (
-        "B3LYP", "PBE0", "B1LYP", "B3P86", "B3PW91", "O3LYP", "X3LYP",
+        "B97", "B1LYP", "B3LYP", "B3LYP/G", "O3LYP", "X3LYP", "B1P86", "B3P86",
+        "B3PW91", "PW1PW", "MPW1PW", "MPW1LYP", "PBE0", "REVPBE0", "REVPBE38",
         "BHANDHLYP", "M06", "M06-2X",
-    ), "DensityFunctionalTheory"),
-    ("Meta-hybrid", ("TPSSh", "PW6B95"), "DensityFunctionalTheory"),
-    ("Range-separated", ("CAM-B3LYP", "LC-BLYP", "wB97M-V"), "DensityFunctionalTheory"),
+    ), "Table 3.8"),
+    ("Meta-hybrid", ("TPSSh", "PW6B95"), "Table 3.8 / 3.9"),
+    # Keyword column of the range-separated hybrid table, section 3.3.4.
+    ("Range-separated", (
+        "WB97", "WB97X", "WB97X-V", "WB97X-D3", "WB97X-D3BJ", "WB97X-D4",
+        "WB97X-D4REV", "CAM-B3LYP", "LC-BLYP", "LRC-PBE",
+    ), "3.3.4 range-separated hybrids"),
     ("Double hybrid", (
         "B2PLYP", "B2GP-PLYP", "DSD-BLYP", "revDSD-PBEP86", "PWPB95",
     ), "DensityFunctionalTheory"),
-    ("3c composites", ("HF-3c", "B97-3c", "r2SCAN-3c", "PBEh-3c", "B3LYP-3c", "wB97X-3c"),
-     "3.7 Composite Methods"),
+    ("3c composites", (
+        "HF-3c", "B97-3c", "r2SCAN-3c", "PBEh-3c", "B3LYP-3c", "wB97X-3c",
+    ), "3.7 Composite Methods"),
     ("Wavefunction", (
         "HF", "MP2", "RI-MP2", "DLPNO-MP2", "DLPNO-CCSD", "DLPNO-CCSD(T)",
     ), "MP2 / local correlation (DLPNO)"),
@@ -156,6 +170,14 @@ D4_GROUPS = frozenset(
      "Double hybrid"}
 )
 
+# Names that already carry a dispersion correction of their own, or a non-local
+# correlation term. Offering "<name> D4" beside them would double count it.
+_HAS_OWN_DISPERSION = ("-D3", "-D3BJ", "-D4", "-D4REV", "-V")
+
+
+def gets_d4(name: str) -> bool:
+    return not name.endswith(_HAS_OWN_DISPERSION)
+
 
 def all_methods() -> list[str]:
     """Every method on offer, with a D4 variant where one applies."""
@@ -164,7 +186,7 @@ def all_methods() -> list[str]:
         for entry in entries:
             if entry not in seen:
                 seen.append(entry)
-            if label in D4_GROUPS:
+            if label in D4_GROUPS and gets_d4(entry):
                 variant = f"{entry} D4"
                 if variant not in seen:
                     seen.append(variant)
@@ -178,7 +200,7 @@ def method_groups_with_d4() -> list[tuple[str, tuple[str, ...]]]:
         items: list[str] = []
         for entry in entries:
             items.append(entry)
-            if label in D4_GROUPS:
+            if label in D4_GROUPS and gets_d4(entry):
                 items.append(f"{entry} D4")
         out.append((label, tuple(items)))
     return out
