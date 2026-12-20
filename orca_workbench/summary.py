@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QFormLayout, QGroupBox, QLabel, QVBoxLayout
+from PySide6.QtWidgets import (
+    QFormLayout, QGroupBox, QLabel, QPlainTextEdit, QVBoxLayout,
+)
 
 from .parser import EH_TO_KCAL_MOL, Summary
 
@@ -42,6 +44,21 @@ class SummaryPanel(QGroupBox):
             self._values[key] = label
         layout.addLayout(form)
 
+        self._job_box = QGroupBox("This job's results")
+        self._job_form = QFormLayout()
+        self._job_form.setLabelAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+        self._job_form.setHorizontalSpacing(14)
+        self._job_form.setVerticalSpacing(7)
+        self._job_box.setLayout(self._job_form)
+        self._geometry = QPlainTextEdit()
+        self._geometry.setReadOnly(True)
+        self._geometry.setObjectName("summaryGeometry")
+        self._geometry.setMaximumHeight(110)
+        self._geometry.setVisible(False)
+        self._job_rows: list[tuple[QLabel, QLabel]] = []
+        self._job_box.setVisible(False)
+        layout.addWidget(self._job_box)
+
         self._note = QLabel()
         self._note.setWordWrap(True)
         self._note.setObjectName("summaryNote")
@@ -59,6 +76,15 @@ class SummaryPanel(QGroupBox):
     def note_text(self) -> str:
         return self._note.text()
 
+    def job_rows(self) -> list[tuple[str, str]]:
+        return [(title.text(), value.text()) for title, value in self._job_rows]
+
+    def geometry_text(self) -> str:
+        return self._geometry.toPlainText()
+
+    def job_visible(self) -> bool:
+        return self._job_box.isVisible() or not self._job_box.isHidden()
+
     # -- writing -------------------------------------------------------
     def _set_status(self, text: str, tone: str) -> None:
         label = self._values["status"]
@@ -71,18 +97,50 @@ class SummaryPanel(QGroupBox):
         for key, _ in ROWS[1:]:
             self._values[key].setText(NOT_REPORTED)
 
+    def clear_job_results(self) -> None:
+        while self._job_form.rowCount():
+            self._job_form.removeRow(0)
+        self._job_rows = []
+        self._geometry.setPlainText("")
+        self._geometry.setVisible(False)
+        self._job_box.setVisible(False)
+
+    def show_job_results(self, rows, geometry_text: str = "") -> None:
+        """The rows this job type reports, each one a line of the output.
+
+        A row whose value is None reads "not reported": the output did not
+        contain it, and nothing here fills the gap.
+        """
+        self.clear_job_results()
+        for title, value in rows:
+            title_label = QLabel(title)
+            value_label = QLabel(NOT_REPORTED if value is None else str(value))
+            value_label.setWordWrap(True)
+            value_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
+            value_label.setObjectName("summaryValue")
+            self._job_form.addRow(title_label, value_label)
+            self._job_rows.append((title_label, value_label))
+        if geometry_text:
+            self._geometry.setPlainText(geometry_text)
+            self._geometry.setVisible(True)
+            self._job_form.addRow(QLabel("Final geometry"), self._geometry)
+        self._job_box.setVisible(bool(self._job_rows))
+
     def show_idle(self) -> None:
+        self.clear_job_results()
         self._clear_values()
         self._set_status("No job has run yet.", "idle")
         self._note.setText("")
 
     def show_running(self) -> None:
+        self.clear_job_results()
         self._clear_values()
         self._set_status("Running…", "running")
         self._note.setText("")
 
     def show_problem(self, headline: str) -> None:
         """A run that never produced output: the reason, and nothing invented."""
+        self.clear_job_results()
         self._clear_values()
         self._set_status(headline, "error")
         self._note.setText("")

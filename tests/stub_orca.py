@@ -111,6 +111,131 @@ def header() -> None:
     emit()
 
 
+FREQUENCIES = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1637.67, 3787.04, 3881.99)
+
+OPT_CYCLE = """          Item                value                   Tolerance       Converged
+          ---------------------------------------------------------------------
+          Energy change      -0.0000052845            0.0000010000      NO
+          RMS gradient        0.0000030077            0.0000300000      YES
+          MAX gradient        0.0000036822            0.0001000000      YES
+          RMS step            0.0000064674            0.0006000000      YES
+          MAX step            0.0000073102            0.0010000000      YES
+          -------------------------------------------------------------------------"""
+
+
+def requested_job(path: str) -> str:
+    """Which sections to print, from the keywords on the input's ! line."""
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as handle:
+            lines = handle.read().splitlines()
+    except OSError:
+        return ""
+    for line in lines:
+        stripped = line.strip()
+        if stripped.startswith("!"):
+            return stripped
+        if stripped and not stripped.startswith("#"):
+            break
+    return ""
+
+
+def emit_optimization() -> None:
+    for cycle, energy in ((1, "-76.321663220782"), (2, "-76.321668505221")):
+        emit()
+        emit("-------------------")
+        emit("GEOMETRY OPTIMIZATION CYCLE %d" % cycle)
+        emit("-------------------")
+        emit("---------------------")
+        emit("CARTESIAN COORDINATES (ANGSTROEM)")
+        emit("---------------------")
+        emit("  O      0.000000    0.000000    0.117300")
+        emit("  H      0.000000    0.757200   -0.469200")
+        emit("  H      0.000000   -0.757200   -0.469200")
+        emit()
+        emit("---------------------")
+        emit("CARTESIAN COORDINATES (A.U.)")
+        emit("---------------------")
+        emit("  NO LB      ZA    FRAG     MASS         X           Y           Z")
+        emit("   0 O     8.0000    0    15.999    0.000000    0.000000    0.221667")
+        emit("   1 H     1.0000    0     1.008    0.000000    1.430906   -0.886660")
+        emit("   2 H     1.0000    0     1.008    0.000000   -1.430906   -0.886660")
+        emit()
+        emit(OPT_CYCLE)
+        emit()
+        emit("The optimization has not yet converged - more geometry cycles are needed")
+    emit()
+    emit("                    ***********************HURRAY********************")
+    emit("                    ***        THE OPTIMIZATION HAS CONVERGED     ***")
+    emit("                    *************************************************")
+    emit()
+    emit("-------------------------   --------------------")
+    emit(f"FINAL SINGLE POINT ENERGY       {energy}")
+    emit("-------------------------   --------------------")
+    emit()
+    emit("                                *** OPTIMIZATION RUN DONE ***")
+    emit()
+
+
+def emit_frequency() -> None:
+    emit()
+    emit("Mass weighting the Hessian           ... done")
+    emit("Calculating normal modes             ... done")
+    emit("Scaling frequencies                  ... done")
+    emit()
+    emit("-----------------------")
+    emit("VIBRATIONAL FREQUENCIES")
+    emit("-----------------------")
+    emit()
+    emit("Scaling factor for frequencies =  1.000000000  (already applied!)")
+    emit()
+    for index, value in enumerate(FREQUENCIES):
+        emit("%6d:   %8.2f cm**-1" % (index, value))
+    emit()
+    emit("------------")
+    emit("NORMAL MODES")
+    emit("------------")
+    emit()
+    emit("The frequencies above are the ones this stand-in reports.")
+    emit()
+    emit("----------------")
+    emit("THERMOCHEMISTRY")
+    emit("----------------")
+    emit()
+    emit("Summary of contributions to the inner energy U:")
+    emit("Electronic energy                ...    -76.32184396 Eh")
+    emit("Zero point energy                ...      0.02120222 Eh      13.30 kcal/mol")
+    emit("Thermal vibrational correction   ...      0.00000276 Eh       0.00 kcal/mol")
+    emit("Thermal rotational correction    ...      0.00141627 Eh       0.89 kcal/mol")
+    emit("Thermal translational correction ...      0.00141627 Eh       0.89 kcal/mol")
+    emit("-----------------------------------------------------------------------")
+    emit("Total thermal energy                    -76.29780643 Eh")
+    emit()
+    emit("Summary of corrections to the electronic energy:")
+    emit("Total thermal correction                  0.00283530 Eh       1.78 kcal/mol")
+    emit("Non-thermal (ZPE) correction              0.02120222 Eh      13.30 kcal/mol")
+    emit("-----------------------------------------------------------------------")
+    emit("Total correction                          0.02403753 Eh      15.08 kcal/mol")
+    emit()
+    emit("--------")
+    emit("ENTHALPY")
+    emit("--------")
+    emit()
+    emit("Total thermal energy              ...    -76.29780643 Eh ")
+    emit("Thermal Enthalpy correction       ...      0.00094421 Eh       0.59 kcal/mol")
+    emit("-----------------------------------------------------------------------")
+    emit("Total Enthalpy                    ...    -76.29686222 Eh")
+    emit()
+    emit("-------------------")
+    emit("GIBBS FREE ENERGY")
+    emit("-------------------")
+    emit()
+    emit("Total enthalpy                    ...    -76.29686222 Eh ")
+    emit("Total entropy correction          ...     -0.02144406 Eh    -13.46 kcal/mol")
+    emit("-----------------------------------------------------------------------")
+    emit("Final Gibbs free energy         ...    -76.31830629 Eh")
+    emit()
+
+
 def main() -> int:
     if len(sys.argv) < 2:
         sys.stderr.write("orca: no input file given\n")
@@ -253,6 +378,12 @@ def main() -> int:
     emit(f"FINAL SINGLE POINT ENERGY       {FINAL_ENERGY}")
     emit("-------------------------   --------------------")
     emit()
+
+    keywords = requested_job(input_path)
+    if "OPT" in keywords.upper() and "IRC" not in keywords.upper():
+        emit_optimization()
+    if "FREQ" in keywords.upper():
+        emit_frequency()
     emit("                             ****ORCA TERMINATED NORMALLY****")
     emit(f"TOTAL RUN TIME: {WALL}")
     return 0

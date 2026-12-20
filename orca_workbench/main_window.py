@@ -51,6 +51,7 @@ from .settings import (
     find_orca,
     is_runnable,
 )
+from .results import job_rows as job_results
 from .summary import SummaryPanel
 
 COLUMNS = ("Element", "Z", "x", "y", "z")
@@ -758,6 +759,13 @@ class MainWindow(QMainWindow):
             self.summary.show_summary(summary, end_line)
             headline = self._failure_headline(result, summary)
             self.show_banner(headline)
+
+        if not result.stopped_by_user and summary.terminated_normally:
+            self.summary.show_job_results(
+                *job_results(self.job_box.currentData(), result.output_text)
+            )
+        else:
+            self.summary.clear_job_results()
 
         self.log_view.appendPlainText("")
         self.log_view.appendPlainText(f"--- {end_line}")

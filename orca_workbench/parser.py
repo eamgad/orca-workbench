@@ -235,6 +235,106 @@ def parse_cartesian_coordinates(text: str) -> list[Atom] | None:
     return atoms or None
 
 
+_RE_OPT_CONVERGED = re.compile(r"THE OPTIMIZATION HAS CONVERGED")
+_RE_OPT_RUN_DONE = re.compile(r"\*\*\*\s*OPTIMIZATION RUN DONE\s*\*\*\*")
+_RE_OPT_NOT_YET = re.compile(r"The optimization has not yet converged", re.IGNORECASE)
+_RE_THERMO = {
+    "electronic": re.compile(r"^Electronic energy\s+\.\.\.\s+(-?\d+\.\d+)\s+Eh", re.M),
+    "zpe": re.compile(r"^Zero point energy\s+\.\.\.\s+(-?\d+\.\d+)\s+Eh", re.M),
+    "thermal_correction": re.compile(r"^Total thermal correction\s+(-?\d+\.\d+)\s+Eh", re.M),
+    "enthalpy": re.compile(r"^Total Enthalpy\s+\.\.\.\s+(-?\d+\.\d+)\s+Eh", re.M),
+    "entropy": re.compile(r"^Total entropy correction\s+\.\.\.\s+(-?\d+\.\d+)\s+Eh", re.M),
+    "gibbs": re.compile(r"^Final Gibbs free energy\s+\.\.\.\s+(-?\d+\.\d+)\s+Eh", re.M),
+}
+_RE_FREQUENCY_ROW = re.compile(r"^\s*\d+:\s+(-?\d+\.\d+)\s+cm\*\*-1", re.M)
+
+
+@dataclass(frozen=True)
+class OptInfo:
+    converged: bool | None
+    run_done: bool
+    detail: str
+
+
+@dataclass(frozen=True)
+class Thermo:
+    electronic: float | None = None
+    zpe: float | None = None
+    thermal_correction: float | None = None
+    enthalpy: float | None = None
+    entropy: float | None = None
+    gibbs: float | None = None
+
+    @property
+    def any_value(self) -> bool:
+        return any(
+            value is not None
+            for value in (self.electronic, self.zpe, self.thermal_correction,
+                          self.enthalpy, self.entropy, self.gibbs)
+        )
+
+
+@dataclass(frozen=True)
+class Frequencies:
+    values: tuple[float, ...]
+
+    @property
+    def imaginary(self) -> tuple[float, ...]:
+        return tuple(value for value in self.values if value < 0)
+
+    @property
+    def real_modes(self) -> tuple[float, ...]:
+        """The modes above the six zero ones ORCA prints for translations and
+        rotations of a non-linear molecule."""
+        return tuple(value for value in self.values if value > 0.5)
+
+
+def parse_all_cartesian_coordinates(text: str) -> list[list[Atom]]:
+    """Every CARTESIAN COORDINATES (ANGSTROEM) block ORCA printed, in order."""
+    blocks: list[list[Atom]] = []
+    for chunk in _RE_CARTESIANS.split(text)[1:]:
+        atoms = parse_cartesian_coordinates(
+            "CARTESIAN COORDINATES (ANGSTROEM)\n" + chunk
+        )
+        if atoms:
+            blocks.append(atoms)
+    return blocks
+
+
+def parse_optimization(text: str) -> OptInfo:
+    """Whether a geometry optimisation converged."""
+    if _RE_OPT_CONVERGED.search(text):
+        return OptInfo(True, bool(_RE_OPT_RUN_DONE.search(text)), "Converged")
+    if _RE_OPT_NOT_YET.search(text):
+        return OptInfo(False, bool(_RE_OPT_RUN_DONE.search(text)), "Not converged")
+    return OptInfo(None, bool(_RE_OPT_RUN_DONE.search(text)),
+                   "Optimisation convergence was not reported.")
+
+
+def parse_thermochemistry(text: str) -> Thermo:
+    """The thermochemistry block, value by value, or None where absent."""
+    values: dict[str, float | None] = {}
+    for key, pattern in _RE_THERMO.items():
+        match = pattern.search(text)
+        values[key] = float(match.group(1)) if match else None
+    return Thermo(**values)
+
+
+def parse_frequencies(text: str) -> Frequencies | None:
+    """The printed vibrational frequencies in cm**-1, or None."""
+    start = text.find("VIBRATIONAL FREQUENCIES")
+    if start == -1:
+        return None
+    block = text[start:]
+    end = block.find("NORMAL MODES")
+    if end != -1:
+        block = block[:end]
+    values = tuple(float(match) for match in _RE_FREQUENCY_ROW.findall(block))
+    if not values:
+        return None
+    return Frequencies(values)
+
+
 def summarize(text: str) -> Summary:
     """Everything the summary panel shows, from one output text."""
     summary = Summary()
