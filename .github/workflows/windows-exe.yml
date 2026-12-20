@@ -63,11 +63,4 @@ jobs:
         with:
           files: dist/ORCAWorkbench.exe
           name: ORCA Workbench ${{ github.ref_name }}
-          body: |
-            ORCA Workbench, one file, no Python needed.
-
-            Windows will warn that the file is unsigned: click More info, then
-            Run anyway.
-
-            It still needs ORCA at C:\ORCA_7.0\orca.exe and, for the 3D view,
-            Avogadro 2.1 or newer. Settings > Programs can point it anywhere else.
+          body_path: packaging/README-exe.md
