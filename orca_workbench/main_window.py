@@ -37,7 +37,8 @@ from .dialogs import PasteGeometryDialog, SettingsDialog
 from .geometry import Atom, GeometryError, parse_geometry, read_xyz_file
 from .jobtypes import JOB_TYPES, NOT_GROUNDED, JobOptions, job_type
 from .jobtypes import input_text as job_input_text
-from .orca_input import COMMON_BASES, COMMON_METHODS, InputError, SinglePointJob, safe_stem
+from .lists import basis_groups, method_groups_with_d4
+from .orca_input import InputError, SinglePointJob, safe_stem
 from .runner import OrcaRunner, RunResult
 from .settings import (
     KEY_BASIS,
@@ -57,6 +58,14 @@ COLUMNS = ("Element", "Z", "x", "y", "z")
 SP_MediaPlay = QStyle.StandardPixmap.SP_MediaPlay
 SP_MediaStop = QStyle.StandardPixmap.SP_MediaStop
 SP_DialogOpenButton = QStyle.StandardPixmap.SP_DialogOpenButton
+
+
+def fill_grouped(box: QComboBox, groups) -> None:
+    """Fill a combo box with a heading per group, which cannot be picked."""
+    for label, entries in groups:
+        box.addItem(f"— {label} —")
+        box.model().item(box.count() - 1).setEnabled(False)
+        box.addItems(list(entries))
 
 
 class AtomTableModel(QAbstractTableModel):
@@ -233,13 +242,13 @@ class MainWindow(QMainWindow):
 
         self.method_box = QComboBox()
         self.method_box.setEditable(True)
-        self.method_box.addItems(COMMON_METHODS)
+        fill_grouped(self.method_box, method_groups_with_d4())
         self.method_box.setToolTip("ORCA method keyword, for example B3LYP or PBE0.")
         form.addRow("Method", self.method_box)
 
         self.basis_box = QComboBox()
         self.basis_box.setEditable(True)
-        self.basis_box.addItems(COMMON_BASES)
+        fill_grouped(self.basis_box, basis_groups())
         self.basis_box.setToolTip("Basis set keyword, for example def2-SVP.")
         form.addRow("Basis", self.basis_box)
 
