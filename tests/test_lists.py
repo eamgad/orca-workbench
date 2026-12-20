@@ -85,8 +85,19 @@ class MethodTests(unittest.TestCase):
 
     def test_every_dft_functional_has_a_d4_variant(self):
         names = set(all_methods())
-        for functional in ("B3LYP", "PBE0", "wB97M-V", "B2PLYP", "B97-3c"):
+        for functional in ("B3LYP", "PBE0", "wB97M-V", "B2PLYP", "r2SCAN"):
             self.assertIn(f"{functional} D4", names)
+
+    def test_the_3c_methods_get_no_d4_variant(self):
+        # They already carry their own dispersion correction.
+        names = set(all_methods())
+        for method in ("B97-3c", "PBEh-3c", "B3LYP-3c", "wB97X-3c", "HF-3c"):
+            self.assertNotIn(f"{method} D4", names)
+
+    def test_the_zindo_methods_are_offered_as_the_manual_names_them(self):
+        names = set(all_methods())
+        for method in ("ZINDO/1", "ZINDO/2", "ZINDO/S"):
+            self.assertIn(method, names)
 
     def test_hf_and_the_semi_empirical_methods_get_no_d4_variant(self):
         names = set(all_methods())

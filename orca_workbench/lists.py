@@ -124,7 +124,7 @@ RI_AUXILIARY = frozenset({"def2/J", "def2/JK", "SARC/J", "AuxJK", "AuxC", "AutoA
 # passing and never as an ORCA keyword.
 METHOD_GROUPS: tuple[tuple[str, tuple[str, ...], str], ...] = (
     ("GGA", ("PBE", "BLYP", "BP86"), "DensityFunctionalTheory"),
-    ("Meta-GGA", ("TPSS", "SCAN", "M06-L"), "DensityFunctionalTheory"),
+    ("Meta-GGA", ("TPSS", "r2SCAN", "SCAN", "M06-L"), "DensityFunctionalTheory"),
     ("Hybrid", (
         "B3LYP", "PBE0", "B1LYP", "B3P86", "B3PW91", "O3LYP", "X3LYP",
         "BHANDHLYP", "M06", "M06-2X",
@@ -134,10 +134,13 @@ METHOD_GROUPS: tuple[tuple[str, tuple[str, ...], str], ...] = (
     ("Double hybrid", (
         "B2PLYP", "B2GP-PLYP", "DSD-BLYP", "revDSD-PBEP86", "PWPB95",
     ), "DensityFunctionalTheory"),
-    ("3c composites", ("B97-3c", "PBEh-3c", "B3LYP-3c"), "DensityFunctionalTheory"),
-    ("Wavefunction", ("HF", "MP2", "RI-MP2"), "2.9 / MP2"),
+    ("3c composites", ("HF-3c", "B97-3c", "r2SCAN-3c", "PBEh-3c", "B3LYP-3c", "wB97X-3c"),
+     "3.7 Composite Methods"),
+    ("Wavefunction", (
+        "HF", "MP2", "RI-MP2", "DLPNO-MP2", "DLPNO-CCSD", "DLPNO-CCSD(T)",
+    ), "MP2 / local correlation (DLPNO)"),
     ("Semi-empirical", (
-        "MNDO", "AM1", "PM3",
+        "MNDO", "AM1", "PM3", "ZINDO/1", "ZINDO/2", "ZINDO/S",
         "GFN0-xTB", "GFN-xTB", "GFN2-xTB", "GFN-FF",
         "Native-GFN-xTB", "Native-GFN2-xTB",
         "Native-spGFN1-xTB", "Native-spGFN2-xTB",
@@ -145,11 +148,12 @@ METHOD_GROUPS: tuple[tuple[str, tuple[str, ...], str], ...] = (
 )
 
 # Dispersion corrections exist for the density functionals (D4 is ORCA's
-# keyword for the latest Grimme parametrisation), not for HF, MP2 or the
-# semi-empirical methods.
+# keyword for the latest Grimme parametrisation). They do not apply to HF, MP2
+# or the semi-empirical methods, and the 3c composite methods already carry
+# their own dispersion correction, so adding D4 to them would count it twice.
 D4_GROUPS = frozenset(
     {"GGA", "Meta-GGA", "Hybrid", "Meta-hybrid", "Range-separated",
-     "Double hybrid", "3c composites"}
+     "Double hybrid"}
 )
 
 
