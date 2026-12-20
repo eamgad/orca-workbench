@@ -5,9 +5,10 @@ from __future__ import annotations
 
 import os
 
-from PySide6.QtCore import QAbstractTableModel, QModelIndex, Qt, Signal
-from PySide6.QtGui import QAction, QFont, QKeySequence
+from PySide6.QtCore import QAbstractTableModel, QModelIndex, Qt, QUrl, Signal
+from PySide6.QtGui import QAction, QDesktopServices, QFont, QKeySequence
 from PySide6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QFileDialog,
     QFormLayout,
@@ -28,11 +29,14 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from . import __version__
 from . import parser as orca_parser
 from .avogadro_bridge import AvogadroBridge
 from .avogadro_pane import AvogadroPane
 from .dialogs import PasteGeometryDialog, SettingsDialog
 from .geometry import Atom, GeometryError, parse_geometry, read_xyz_file
+from .jobtypes import JOB_TYPES, NOT_GROUNDED, JobOptions, job_type
+from .jobtypes import input_text as job_input_text
 from .orca_input import COMMON_BASES, COMMON_METHODS, InputError, SinglePointJob, safe_stem
 from .runner import OrcaRunner, RunResult
 from .settings import (
@@ -210,12 +214,22 @@ class MainWindow(QMainWindow):
         return group
 
     def _build_job_group(self) -> QWidget:
-        group = QGroupBox("Single point")
+        group = QGroupBox("Job")
         layout = QVBoxLayout(group)
 
         form = QFormLayout()
         form.setHorizontalSpacing(12)
         form.setVerticalSpacing(6)
+
+        self.job_box = QComboBox()
+        for job in JOB_TYPES:
+            self.job_box.addItem(job.label, job.key)
+            if job.status == NOT_GROUNDED:
+                item = self.job_box.model().item(self.job_box.count() - 1)
+                item.setEnabled(False)
+                item.setToolTip(f"Not available yet: {job.reason}")
+        self.job_box.setToolTip("What ORCA should do with this geometry.")
+        form.addRow("Job type", self.job_box)
 
         self.method_box = QComboBox()
         self.method_box.setEditable(True)
@@ -249,6 +263,48 @@ class MainWindow(QMainWindow):
         self.extra_edit.setToolTip("Anything else to add to the ! line, as written.")
         form.addRow("Extra keywords", self.extra_edit)
         layout.addLayout(form)
+
+        # Values only some job types need. Each row is hidden unless the chosen
+        # job type asks for it, so the form never shows a field that is ignored.
+        self.scan_edit = QLineEdit()
+        self.scan_edit.setPlaceholderText("B 0 1 = 1.35, 1.10, 12")
+        self.scan_edit.setToolTip(
+            "The coordinate to scan: B, A, D or G, the atom indices counting from "
+            "zero, then = start, end, steps."
+        )
+        self.irc_box = QComboBox()
+        self.irc_box.addItems(["both", "forward", "backward"])
+        self.irc_box.setToolTip("Both is ORCA's default and writes no Direction line.")
+        self.roots_spin = QSpinBox()
+        self.roots_spin.setRange(1, 100)
+        self.roots_spin.setValue(10)
+        self.root_spin = QSpinBox()
+        self.root_spin.setRange(1, 100)
+        self.root_spin.setValue(1)
+        self.nuclei_edit = QLineEdit("all H { shift }; all C { shift }")
+        self.nuclei_edit.setToolTip("Separate several selections with a semicolon.")
+        self.hessian_check = QCheckBox("Calculate the Hessian for the transition state")
+        self.hessian_check.setChecked(True)
+
+        self._extra_rows: dict[str, QWidget] = {}
+        for name, text, widget in (
+            ("scan", "Scan coordinate", self.scan_edit),
+            ("irc_direction", "IRC direction", self.irc_box),
+            ("roots", "Excited states", self.roots_spin),
+            ("excited_root", "Optimise state", self.root_spin),
+            ("nuclei", "Nuclei", self.nuclei_edit),
+            ("hessian", "Hessian", self.hessian_check),
+        ):
+            row = QWidget()
+            row_layout = QHBoxLayout(row)
+            row_layout.setContentsMargins(0, 0, 0, 0)
+            label = QLabel(text)
+            label.setMinimumWidth(104)
+            row_layout.addWidget(label)
+            row_layout.addWidget(widget, 1)
+            layout.addWidget(row)
+            row.hide()
+            self._extra_rows[name] = row
 
         folder_row = QHBoxLayout()
         self.folder_label = QLabel("")
@@ -333,9 +389,18 @@ class MainWindow(QMainWindow):
         settings_menu.addAction(exe_action)
 
         help_menu = self.menuBar().addMenu("&Help")
-        about_action = QAction("&About", self)
+        about_action = QAction("&About ORCA Workbench", self)
         about_action.triggered.connect(self.show_about)
         help_menu.addAction(about_action)
+
+        about_menu = self.menuBar().addMenu("&About")
+        version_action = QAction(f"ORCA Workbench {__version__}", self)
+        version_action.triggered.connect(self.show_about)
+        about_menu.addAction(version_action)
+        site_action = QAction("eamgad.github.io", self)
+        site_action.setToolTip("Open his site in the default browser.")
+        site_action.triggered.connect(self.open_website)
+        about_menu.addAction(site_action)
 
         toolbar = self.addToolBar("Main")
         toolbar.setMovable(False)
@@ -368,6 +433,7 @@ class MainWindow(QMainWindow):
         self.charge_spin.setValue(int(self.settings.value(KEY_CHARGE, 0) or 0))
         self.mult_spin.setValue(int(self.settings.value(KEY_MULTIPLICITY, 1) or 1))
         self.extra_edit.setText(str(self.settings.value(KEY_EXTRA, "") or ""))
+        self.job_box.currentIndexChanged.connect(self._update_job_fields)
         for widget in (
             self.method_box,
             self.basis_box,
@@ -382,6 +448,16 @@ class MainWindow(QMainWindow):
                 if isinstance(widget, QSpinBox)
                 else widget.textChanged
             )
+            signal.connect(self._refresh_preview)
+
+        for signal in (
+            self.scan_edit.textChanged,
+            self.irc_box.currentTextChanged,
+            self.roots_spin.valueChanged,
+            self.root_spin.valueChanged,
+            self.nuclei_edit.textChanged,
+            self.hessian_check.toggled,
+        ):
             signal.connect(self._refresh_preview)
 
     def _connect_avogadro(self) -> None:
@@ -493,6 +569,26 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------
     # the job
     # ------------------------------------------------------------------
+    def current_job_type(self):
+        return job_type(self.job_box.currentData())
+
+    def current_options(self) -> JobOptions:
+        nuclei = [part.strip() for part in self.nuclei_edit.text().split(";")]
+        return JobOptions(
+            scan_coordinate=self.scan_edit.text(),
+            irc_direction=self.irc_box.currentText(),
+            roots=self.roots_spin.value(),
+            excited_root=self.root_spin.value(),
+            nuclei=[part for part in nuclei if part],
+            hessian=self.hessian_check.isChecked(),
+        )
+
+    def _update_job_fields(self, *_args) -> None:
+        job = self.current_job_type()
+        for name, row in self._extra_rows.items():
+            row.setVisible(name in job.needs)
+        self._refresh_preview()
+
     def current_job(self) -> SinglePointJob:
         return SinglePointJob(
             method=self.method_box.currentText(),
@@ -508,19 +604,34 @@ class MainWindow(QMainWindow):
         stem = safe_stem(os.path.splitext(self.source_name)[0]) if self.source_name else "job"
         if not self.atoms:
             stem = "job"
+        suffix = "sp" if self.job_box.currentData() == "single_point" else str(
+            self.job_box.currentData()
+        )
         return (
             folder,
-            os.path.join(folder, f"{stem}_sp.inp"),
-            os.path.join(folder, f"{stem}_sp.out"),
+            os.path.join(folder, f"{stem}_{suffix}.inp"),
+            os.path.join(folder, f"{stem}_{suffix}.out"),
         )
 
-    def _refresh_preview(self) -> None:
+    def build_input_text(self, job: SinglePointJob | None = None) -> str:
+        """The input file for the form as it stands, or an InputError."""
+        job = job or self.current_job()
+        kind = self.current_job_type()
+        label = self.source_name or "no file"
+        return job_input_text(
+            kind, job.method, job.basis, job.extra_keywords, job.charge,
+            job.multiplicity, job.atoms, self.current_options(),
+            comment=f"{kind.label} - {label}",
+        )
+
+    def _refresh_preview(self, *_args) -> None:
         folder, input_path, log_path = self.job_paths()
         self.folder_label.setText(folder)
         self.input_path_label.setText(f"Input file: {input_path}   ·   log: {log_path}")
         job = self.current_job()
         try:
-            text = job.input_text(comment=f"single point - {self.source_name or 'no file'}")
+            job.validate()
+            text = self.build_input_text(job)
         except InputError as error:
             self.input_preview.setPlainText(f"# This job cannot run yet.\n# {error}\n")
             self.preview_message.setText(str(error))
@@ -554,7 +665,7 @@ class MainWindow(QMainWindow):
         try:
             os.makedirs(folder, exist_ok=True)
             with open(input_path, "w", encoding="utf-8") as handle:
-                handle.write(job.input_text(comment=f"single point - {self.source_name or 'no file'}"))
+                handle.write(self.build_input_text(job))
         except OSError as error:
             self.show_problem(f"The input file could not be written to {input_path}: {error}")
             self.job_finished.emit()
@@ -741,16 +852,22 @@ class MainWindow(QMainWindow):
             return
         self.input_path_label.setText(f"Input file: {path}")
 
+    WEBSITE = "https://eamgad.github.io"
+
+    def open_website(self) -> None:
+        QDesktopServices.openUrl(QUrl(self.WEBSITE))
+
     def show_about(self) -> None:
         QMessageBox.about(
             self,
             "ORCA Workbench",
-            "ORCA Workbench - stage one.\n\n"
+            f"ORCA Workbench {__version__}\n\n"
             "Opens an .xyz geometry, writes a single-point ORCA input, runs the "
             "ORCA executable you point it at, and reads the numbers back out of "
             "the output.\n\n"
             "Nothing is estimated: a number the output does not report is shown "
-            "as 'not reported'.",
+            "as 'not reported'.\n\n"
+            f"{self.WEBSITE}",
         )
 
     def closeEvent(self, event) -> None:

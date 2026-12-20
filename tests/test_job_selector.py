@@ -1,0 +1,173 @@
+"""Tests of the job type selector in the window.
+
+Run from the project folder:  python -m unittest discover -s tests -t .
+"""
+from __future__ import annotations
+
+import os
+import shutil
+import sys
+import tempfile
+import time
+import unittest
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+for path in (ROOT, HERE):
+    if path not in sys.path:
+        sys.path.insert(0, path)
+
+from PySide6.QtCore import QSettings  # noqa: E402
+from PySide6.QtWidgets import QApplication  # noqa: E402
+
+from orca_workbench.app import build_app  # noqa: E402
+from orca_workbench.jobtypes import NOT_GROUNDED, JOB_TYPES  # noqa: E402
+from orca_workbench.main_window import MainWindow  # noqa: E402
+from orca_workbench.settings import Settings  # noqa: E402
+
+STUB_ORCA = os.path.join(HERE, "stub_orca.py")
+WATER_XYZ = os.path.join(HERE, "data", "water.xyz")
+
+
+class SelectorTestCase(unittest.TestCase):
+    app = None
+
+    @classmethod
+    def setUpClass(cls):
+        cls.app = build_app([])
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.folder = self._tmp.name
+        settings = Settings(
+            QSettings(os.path.join(self.folder, "settings.ini"), QSettings.IniFormat)
+        )
+        self.window = MainWindow(settings)
+        self.window.show()
+        self.app.processEvents()
+        water = os.path.join(self.folder, "water.xyz")
+        shutil.copy(WATER_XYZ, water)
+        self.window.load_xyz_file(water)
+        self.app.processEvents()
+
+    def tearDown(self):
+        self.window.close()
+        self.app.processEvents()
+        self._tmp.cleanup()
+
+    def choose(self, key: str) -> None:
+        index = self.window.job_box.findData(key)
+        self.assertGreaterEqual(index, 0, key)
+        self.window.job_box.setCurrentIndex(index)
+        self.app.processEvents()
+
+    def preview(self) -> str:
+        return self.window.input_preview.toPlainText()
+
+
+class SelectorTests(SelectorTestCase):
+    def test_every_job_type_is_in_the_list(self):
+        labels = [self.window.job_box.itemText(i) for i in range(self.window.job_box.count())]
+        self.assertEqual(len(labels), len(JOB_TYPES))
+        self.assertIn("Relaxed Scan", labels)
+
+    def test_unavailable_job_types_are_shown_but_cannot_be_picked(self):
+        model = self.window.job_box.model()
+        for index in range(self.window.job_box.count()):
+            key = self.window.job_box.itemData(index)
+            job = next(j for j in JOB_TYPES if j.key == key)
+            enabled = model.item(index).isEnabled()
+            self.assertEqual(enabled, job.status != NOT_GROUNDED, job.label)
+
+    def test_single_point_is_the_default_and_writes_no_keywords(self):
+        self.assertEqual(self.window.job_box.currentData(), "single_point")
+        self.assertTrue(self.preview().startswith("! B3LYP def2-SVP\n"))
+        self.assertNotIn("Opt", self.preview())
+
+    def test_choosing_an_optimisation_changes_the_input_and_the_file_name(self):
+        self.choose("optimization")
+        self.assertIn("! B3LYP def2-SVP Opt", self.preview())
+        folder, input_path, log_path = self.window.job_paths()
+        self.assertTrue(input_path.endswith("water_optimization.inp"))
+        self.assertTrue(log_path.endswith("water_optimization.out"))
+
+    def test_opt_freq_keeps_both_keywords(self):
+        self.choose("opt_freq")
+        self.assertIn("! B3LYP def2-SVP Opt Freq", self.preview())
+
+    def test_ts_job_adds_the_hessian_block(self):
+        self.choose("optts_freq")
+        self.assertIn("%geom", self.preview())
+        self.assertIn("Calc_Hess true", self.preview())
+        self.assertTrue(self.window._extra_rows["hessian"].isVisible())
+
+    def test_scan_asks_for_the_coordinate_and_refuses_without_it(self):
+        self.choose("relaxed_scan")
+        self.assertTrue(self.window._extra_rows["scan"].isVisible())
+        self.assertFalse(self.window.run_action.isEnabled())
+        self.assertIn("coordinate to scan", self.window.preview_message.text())
+        self.window.scan_edit.setText("B 0 1 = 1.35, 1.10, 12")
+        self.app.processEvents()
+        self.assertTrue(self.window.run_action.isEnabled())
+        self.assertIn("! B3LYP def2-SVP Opt", self.preview())
+        self.assertIn("    B 0 1 = 1.35, 1.10, 12", self.preview())
+
+    def test_irc_asks_for_the_direction(self):
+        self.choose("irc")
+        self.assertTrue(self.window._extra_rows["irc_direction"].isVisible())
+        self.assertNotIn("%irc", self.preview())  # both is the default
+        self.window.irc_box.setCurrentText("forward")
+        self.app.processEvents()
+        self.assertIn("Direction forward", self.preview())
+
+    def test_tddft_asks_for_the_number_of_states(self):
+        self.choose("tddft_absorption")
+        self.assertTrue(self.window._extra_rows["roots"].isVisible())
+        self.window.roots_spin.setValue(8)
+        self.app.processEvents()
+        self.assertIn("NRoots 8", self.preview())
+
+    def test_nmr_asks_for_the_nuclei(self):
+        self.choose("nmr")
+        self.assertTrue(self.window._extra_rows["nuclei"].isVisible())
+        self.assertIn("Nuclei = all H { shift }", self.preview())
+
+    def test_fields_hide_again_when_the_job_type_does_not_need_them(self):
+        self.choose("relaxed_scan")
+        self.choose("frequency")
+        self.assertFalse(self.window._extra_rows["scan"].isVisible())
+        self.assertFalse(self.window._extra_rows["hessian"].isVisible())
+
+    def test_a_run_writes_the_job_types_own_file(self):
+        self.choose("frequency")
+        self.window.settings.set_orca_path(STUB_ORCA)
+        self.window.run_job()
+        deadline = time.time() + 60
+        while time.time() < deadline and self.window.runner.is_running():
+            self.app.processEvents()
+            time.sleep(0.01)
+        target = os.path.join(self.folder, "water_frequency.inp")
+        self.assertTrue(os.path.isfile(target), target)
+        with open(target, "r", encoding="utf-8") as handle:
+            written = handle.read()
+        self.assertIn("! B3LYP def2-SVP Freq", written)
+        self.assertEqual(written, self.preview())
+
+
+class AboutMenuTests(SelectorTestCase):
+    def test_about_sits_beside_help_and_opens_the_site(self):
+        titles = [action.text().replace("&", "") for action in self.window.menuBar().actions()]
+        self.assertIn("About", titles)
+        self.assertEqual(titles.index("About"), titles.index("Help") + 1)
+        self.assertEqual(self.window.WEBSITE, "https://eamgad.github.io")
+
+    def test_the_about_menu_has_the_site_entry(self):
+        about = [a for a in self.window.menuBar().actions() if a.text().replace("&", "") == "About"][0]
+        entries = [a.text() for a in about.menu().actions()]
+        self.assertTrue(any("eamgad.github.io" in entry for entry in entries), entries)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

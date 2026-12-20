@@ -205,3 +205,18 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+
+def job_type_shot(out_dir: str) -> None:
+    """The job type selector, with a scan's extra field and the input it writes."""
+    app = build_app([])
+    folder = os.path.join(os.path.expanduser("~"), "orca-work")
+    os.makedirs(folder, exist_ok=True)
+    window = make_window(app, folder, "jobtypes", orca_path=STUB_ORCA)
+    index = window.job_box.findData("relaxed_scan")
+    window.job_box.setCurrentIndex(index)
+    window.scan_edit.setText("B 0 1 = 1.35, 1.10, 12")
+    pump(app, 0.3)
+    grab(app, window, os.path.join(out_dir, "screenshot_job_types.png"))
+    window.close()
+    pump(app, 0.2)
