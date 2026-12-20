@@ -1,0 +1,262 @@
+#!/usr/bin/env python3
+"""A stand-in for the ORCA 7 executable, used to test the window.
+
+It reads the input file it is given, echoes it the way ORCA does, and prints a
+complete single-point run for water (B3LYP/def2-SVP) that ends with the usual
+normal-termination banner. The numbers are those of a published ORCA output for
+water at that level of theory (see ORCA_SOURCE below), so the parser is tested
+against a realistic file and not against made-up values.
+
+Set STUB_ORCA_MODE=fail to make it die the way ORCA does when a module aborts,
+and STUB_ORCA_DELAY to change the pause between sections (seconds, default
+0.02) so the window's live streaming can be watched.
+"""
+from __future__ import annotations
+
+import os
+import sys
+import time
+
+# A real ORCA output for a water single point, used as the model for this file:
+# https://vibyverse.com/vibe-viewer/docs/_downloads/6c48a42215d9b17e92d56031709e79a7/water.out
+ORCA_SOURCE = "water.out, B3LYP-D3BJ/def2-SVP"
+
+FINAL_ENERGY = "-76.321663220782"
+TOTAL_SCF_ENERGY = "-76.32108934512431"
+SCF_CYCLES = 11
+WALL = "0 days 0 hours 0 minutes 12 seconds 345 msec"
+
+DELAY = float(os.environ.get("STUB_ORCA_DELAY", "0.02"))
+MODE = os.environ.get("STUB_ORCA_MODE", "ok")
+
+ORBITALS = [
+    (0, "2.0000", "-19.114098", "-520.1211"),
+    (1, "2.0000", "-0.978887", "-26.6369"),
+    (2, "2.0000", "-0.513826", "-13.9819"),
+    (3, "2.0000", "-0.362267", "-9.8578"),
+    (4, "2.0000", "-0.288390", "-7.8475"),
+    (5, "0.0000", "0.049987", "1.3602"),
+    (6, "0.0000", "0.129017", "3.5107"),
+    (7, "0.0000", "0.568309", "15.4645"),
+    (8, "0.0000", "0.627466", "17.0742"),
+    (9, "0.0000", "0.919990", "25.0342"),
+    (10, "0.0000", "0.924046", "25.1446"),
+    (11, "0.0000", "1.009491", "27.4697"),
+    (12, "0.0000", "1.095761", "29.8172"),
+    (13, "0.0000", "1.348790", "36.7024"),
+    (14, "0.0000", "1.414707", "38.4961"),
+    (15, "0.0000", "1.554376", "42.2967"),
+]
+
+SCF_ITERATIONS = [
+    (0, "-76.298489883219", "0.000000000000", "0.04123455", "0.00234567"),
+    (1, "-76.303120448211", "-0.004630564992", "0.01987766", "0.00110022"),
+    (2, "-76.314566230118", "-0.011445781907", "0.00988123", "0.00061234"),
+    (3, "-76.319002114507", "-0.004435884389", "0.00512001", "0.00030011"),
+    (4, "-76.320441877001", "-0.001439762494", "0.00241002", "0.00014122"),
+    (5, "-76.321008113650", "-0.000566236649", "0.00112007", "0.00007033"),
+    (6, "-76.321044990211", "-0.000036876561", "0.00052110", "0.00003311"),
+    (7, "-76.321077225004", "-0.000032234793", "0.00021144", "0.00001402"),
+    (8, "-76.321086991210", "-0.000009766206", "0.00009012", "0.00000611"),
+    (9, "-76.321088774501", "-0.000001783291", "0.00003011", "0.00000204"),
+    (10, "-76.321089244012", "-0.000000469511", "0.00000922", "0.00000071"),
+    (11, "-76.321089345124", "-0.000000101112", "0.00000103", "0.00000008"),
+]
+
+
+def emit(text: str = "") -> None:
+    sys.stdout.write(text + "\n")
+    sys.stdout.flush()
+    if DELAY > 0:
+        time.sleep(DELAY)
+
+
+def echo_input(path: str) -> None:
+    emit("=" * 78)
+    emit(" " * 39 + "INPUT FILE")
+    emit("=" * 78)
+    emit(f"NAME = {path}")
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as handle:
+            lines = handle.read().splitlines()
+    except OSError:
+        lines = []
+    for number, line in enumerate(lines, start=1):
+        emit(f"|{number:3d}> {line}")
+    emit("|" + " " * 70)
+    emit("|" + " " * 25 + "****END OF INPUT****")
+    emit("=" * 78)
+    emit()
+
+
+def header() -> None:
+    emit("                                 *****************")
+    emit("                                 * O   R   C   A *")
+    emit("                                 *****************")
+    emit()
+    emit("            --- An Ab Initio, DFT and Semiempirical electronic structure package ---")
+    emit()
+    emit("                  #########################################################")
+    emit("                  #                        -***-                          #")
+    emit("                  #          Department of theory and spectroscopy        #")
+    emit("                  #                                                       #")
+    emit("                  #                      Frank Neese                      #")
+    emit("                  #                                                       #")
+    emit("                  #                  All rights reserved                  #")
+    emit("                  #########################################################")
+    emit()
+    emit("                         Program Version 7.0.0  -   RELEASE  -")
+    emit()
+    emit(" " * 30 + "Sun Dec 20 21:58:04 2026")
+    emit()
+
+
+def main() -> int:
+    if len(sys.argv) < 2:
+        sys.stderr.write("orca: no input file given\n")
+        return 1
+    input_path = sys.argv[1]
+    if not os.path.isfile(input_path):
+        sys.stderr.write(f"orca: cannot open input file {input_path}\n")
+        return 1
+
+    header()
+    echo_input(input_path)
+    emit("****************************")
+    emit("* Single Point Calculation *")
+    emit("****************************")
+    emit()
+    emit("----------------------")
+    emit("SHARK INTEGRAL PACKAGE")
+    emit("----------------------")
+    emit()
+    emit("Type                 ... SP-L")
+    emit("Number of atoms                             ...      3")
+    emit("Number of basis functions                   ...     24")
+    emit("Number of shells                            ...     12")
+    emit("Maximum angular momentum                    ...      2")
+    emit()
+
+    if MODE == "fail":
+        emit("----------------")
+        emit("SCF SETTINGS")
+        emit("----------------")
+        emit("Hamiltonian:")
+        emit(" Density Functional     Method          .... DFT(GTOs)")
+        emit(" Exchange Functional    Exchange        .... B88")
+        emit(" Correlation Functional Correlation     .... LYP")
+        emit()
+        emit("Error (ORCA_SCF): Cannot allocate the requested amount of memory.")
+        emit("[file orca_scf/scf_main.cpp, line 417]:")
+        emit("    Error termination from module SCF")
+        emit("ORCA finished by error termination in SCF")
+        emit("Calling Command:  /opt/orca/orca_scf water_sp.gbw b")
+        emit()
+        emit("[file orca_main/main.mcpp, line 1281]:")
+        emit("    ORCA finished by error termination in SCF")
+        emit()
+        sys.stderr.write("orca_scf failed\n")
+        return 1
+
+    emit("---------------------------------")
+    emit("CARTESIAN COORDINATES (ANGSTROEM)")
+    emit("---------------------------------")
+    emit("  O      0.000000    0.000000    0.117300")
+    emit("  H      0.000000    0.757200   -0.469200")
+    emit("  H      0.000000   -0.757200   -0.469200")
+    emit()
+    emit("----------------")
+    emit("SCF SETTINGS")
+    emit("----------------")
+    emit("Hamiltonian:")
+    emit(" Density Functional     Method          .... DFT(GTOs)")
+    emit(" Exchange Functional    Exchange        .... B88")
+    emit(" Correlation Functional Correlation     .... LYP")
+    emit(" LC-DFT                 LongRangeCorr   .... off")
+    emit()
+    emit("General Settings:")
+    emit(" Integral files         IntName         .... water_sp")
+    emit(" Hartree-Fock type      HFTyp           .... RHF")
+    emit(" Total Charge           Charge          ....    0")
+    emit(" Multiplicity           Mult            ....    1")
+    emit(" Number of Electrons    NEL             ....   10")
+    emit()
+    emit("-------------")
+    emit("SCF ITERATIONS")
+    emit("-------------")
+    emit()
+    emit("ITER       Energy         Delta-E        Max-DP      RMS-DP")
+    for row in SCF_ITERATIONS:
+        emit(" %3d %18s %16s %12s %12s" % row)
+    emit()
+    emit("               *****************************************************")
+    emit("               *                     SUCCESS                       *")
+    emit(f"               *           SCF CONVERGED AFTER  {SCF_CYCLES} CYCLES          *")
+    emit("               *****************************************************")
+    emit()
+    emit("----------------")
+    emit("TOTAL SCF ENERGY")
+    emit("----------------")
+    emit()
+    emit(f"Total Energy       :        {TOTAL_SCF_ENERGY} Eh           -2076.80242 eV")
+    emit()
+    emit("Components:")
+    emit("Nuclear Repulsion  :          9.18953371743676 Eh             250.05993 eV")
+    emit("Electronic Energy  :        -85.51066294214766 Eh           -2326.86343 eV")
+    emit("One Electron Energy:       -123.11014352242366 Eh           -3349.99732 eV")
+    emit("Two Electron Energy:         37.59948058027599 Eh            1023.13388 eV")
+    emit()
+    emit("---------------")
+    emit("SCF CONVERGENCE")
+    emit("---------------")
+    emit()
+    emit("  Last Energy change         ...    1.0111e-07  Tolerance :   1.0000e-08")
+    emit("  Last MAX-Density change    ...    8.0000e-08  Tolerance :   1.0000e-07")
+    emit("  Last RMS-Density change    ...    1.0300e-08  Tolerance :   5.0000e-09")
+    emit()
+    emit("----------------")
+    emit("ORBITAL ENERGIES")
+    emit("----------------")
+    emit()
+    emit("  NO   OCC          E(Eh)            E(eV)")
+    for index, occupancy, energy_eh, energy_ev in ORBITALS:
+        emit(f"{index:4d} {occupancy:>7s} {energy_eh:>15s} {energy_ev:>15s}")
+    emit("*Only the first 10 virtual orbitals were printed.")
+    emit()
+    emit("------------")
+    emit("DIPOLE MOMENT")
+    emit("------------")
+    emit("                                X          Y          Z")
+    emit("Electronic contribution:   0.00000    0.00000    0.17251")
+    emit("Nuclear contribution   :   0.00000    0.00000   -0.99269")
+    emit("                          -----------------------------------------")
+    emit("Total Dipole Moment    :   0.00000    0.00000   -0.82018")
+    emit("                          -----------------------------------------")
+    emit("Magnitude (a.u.)       :     0.82018")
+    emit("Magnitude (Debye)      :     2.08473")
+    emit()
+    emit("DFT DISPERSION CORRECTION")
+    emit()
+    emit("                              DFTD3 V3.1  Rev 1")
+    emit("                          USING Becke-Johnson damping")
+    emit("-------------------------------------------------------------------------------")
+    emit("The B3LYP functional is recognized")
+    emit("Active option DFTDOPT                   ...         4")
+    emit()
+    emit(" Edisp/kcal,au: -0.360112450599  -0.000573875658")
+    emit()
+    emit("-------------------------   ----------------")
+    emit("Dispersion correction           -0.000573876")
+    emit("-------------------------   ----------------")
+    emit()
+    emit("-------------------------   --------------------")
+    emit(f"FINAL SINGLE POINT ENERGY       {FINAL_ENERGY}")
+    emit("-------------------------   --------------------")
+    emit()
+    emit("                             ****ORCA TERMINATED NORMALLY****")
+    emit(f"TOTAL RUN TIME: {WALL}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

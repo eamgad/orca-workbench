@@ -1,0 +1,172 @@
+"""Running ORCA as a child process and streaming its output.
+
+QProcess does the waiting, so the window keeps responding while a job runs.
+Everything ORCA prints goes into the log pane as it arrives and into an .out
+file next to the input, so a finished run can be read again later.
+"""
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+
+from PySide6.QtCore import QElapsedTimer, QObject, QProcess, QTimer, Signal
+
+
+@dataclass
+class RunResult:
+    """What came back from the child process."""
+
+    executable: str
+    input_path: str
+    exit_code: int | None
+    exit_status: str
+    stopped_by_user: bool
+    elapsed_seconds: float
+    output_text: str
+    log_path: str | None
+
+    def describe_end(self) -> str:
+        if self.stopped_by_user:
+            return "Stopped by you."
+        if self.exit_code is None:
+            return f"The process ended ({self.exit_status})."
+        return f"The process returned exit code {self.exit_code} ({self.exit_status})."
+
+
+class OrcaRunner(QObject):
+    """One ORCA job at a time."""
+
+    started = Signal(str)
+    output_received = Signal(str)
+    finished = Signal(object)  # RunResult
+    failed_to_start = Signal(str)
+
+    def __init__(self, parent: QObject | None = None) -> None:
+        super().__init__(parent)
+        self._process: QProcess | None = None
+        self._chunks: list[str] = []
+        self._log_handle = None
+        self._log_path: str | None = None
+        self._stop_requested = False
+        self._elapsed = QElapsedTimer()
+        self._executable = ""
+        self._input_path = ""
+
+    # -- state ---------------------------------------------------------
+    def is_running(self) -> bool:
+        return self._process is not None and self._process.state() != QProcess.NotRunning
+
+    def output_text(self) -> str:
+        return "".join(self._chunks)
+
+    def log_path(self) -> str | None:
+        return self._log_path
+
+    # -- control -------------------------------------------------------
+    def start(self, executable: str, input_path: str, workdir: str, log_path: str) -> bool:
+        if self.is_running():
+            return False
+
+        if not executable:
+            self.failed_to_start.emit(
+                "No ORCA executable is set, so there is nothing to run. "
+                "Set the path to orca.exe in Settings > ORCA executable."
+            )
+            return False
+        if not os.path.isfile(executable):
+            self.failed_to_start.emit(
+                f"ORCA was not found at {executable} (that file does not exist)."
+            )
+            return False
+        if not os.access(executable, os.X_OK):
+            self.failed_to_start.emit(
+                f"ORCA was found at {executable}, but it is not executable "
+                "(the file is there and cannot be run)."
+            )
+            return False
+
+        self._chunks = []
+        self._stop_requested = False
+        self._executable = executable
+        self._input_path = input_path
+        self._log_path = log_path
+        try:
+            os.makedirs(workdir, exist_ok=True)
+            self._log_handle = open(log_path, "w", encoding="utf-8", errors="replace")
+        except OSError as error:
+            self._log_handle = None
+            self._log_path = None
+            self.failed_to_start.emit(f"The log file could not be opened: {error}")
+            return False
+
+        process = QProcess(self)
+        process.setProgram(executable)
+        process.setArguments([input_path])
+        process.setWorkingDirectory(workdir)
+        process.setProcessChannelMode(QProcess.MergedChannels)
+        process.readyReadStandardOutput.connect(self._read_available)
+        process.errorOccurred.connect(self._on_error)
+        process.finished.connect(self._on_finished)
+        self._process = process
+
+        self._elapsed.start()
+        self.started.emit(f"{executable} {input_path}")
+        process.start()
+        return True
+
+    def stop(self) -> None:
+        if not self.is_running():
+            return
+        self._stop_requested = True
+        assert self._process is not None
+        self._process.terminate()
+        QTimer.singleShot(3000, self._kill_if_running)
+
+    def _kill_if_running(self) -> None:
+        if self.is_running():
+            assert self._process is not None
+            self._process.kill()
+
+    # -- signals -------------------------------------------------------
+    def _read_available(self) -> None:
+        if self._process is None:
+            return
+        data = bytes(self._process.readAllStandardOutput())
+        if not data:
+            return
+        text = data.decode("utf-8", errors="replace")
+        self._chunks.append(text)
+        if self._log_handle is not None:
+            self._log_handle.write(text)
+            self._log_handle.flush()
+        self.output_received.emit(text)
+
+    def _on_error(self, error: QProcess.ProcessError) -> None:
+        if error == QProcess.FailedToStart:
+            if self._log_handle is not None:
+                self._log_handle.close()
+                self._log_handle = None
+            self._process = None
+            self.failed_to_start.emit(
+                f"ORCA could not be started from {self._executable}. "
+                "The file is there but the system refused to run it."
+            )
+
+    def _on_finished(self, exit_code: int, exit_status: QProcess.ExitStatus) -> None:
+        self._read_available()
+        if self._log_handle is not None:
+            self._log_handle.close()
+            self._log_handle = None
+        status_text = "normal exit" if exit_status == QProcess.NormalExit else "crashed"
+        result = RunResult(
+            executable=self._executable,
+            input_path=self._input_path,
+            exit_code=exit_code,
+            exit_status=status_text,
+            stopped_by_user=self._stop_requested,
+            elapsed_seconds=self._elapsed.elapsed() / 1000.0,
+            output_text=self.output_text(),
+            log_path=self._log_path,
+        )
+        self._process = None
+        self.finished.emit(result)

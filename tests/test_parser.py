@@ -1,0 +1,295 @@
+"""Tests for the small parsing and input-building functions.
+
+Run from the project folder:  python -m unittest discover -s tests -t .
+"""
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
+
+from orca_workbench import parser  # noqa: E402
+from orca_workbench.geometry import Atom, GeometryError, parse_geometry  # noqa: E402
+from orca_workbench.orca_input import InputError, SinglePointJob  # noqa: E402
+
+STUB = os.path.join(HERE, "stub_orca.py")
+WATER_XYZ = os.path.join(HERE, "data", "water.xyz")
+
+# Short excerpts of real ORCA output, enough to exercise one parser each.
+TERMINATION_OK = """
+                             ****ORCA TERMINATED NORMALLY****
+TOTAL RUN TIME: 0 days 0 hours 1 minutes 2 seconds 496 msec
+"""
+
+TERMINATION_FAIL = """
+Error (ORCA_SCF): Cannot allocate the requested amount of memory.
+ORCA finished by error termination in SCF
+Calling Command:  /opt/orca/orca_scf water_sp.gbw b
+"""
+
+ENERGY_TWICE = """
+-------------------------   --------------------
+FINAL SINGLE POINT ENERGY       -75.959335134
+-------------------------   --------------------
+FINAL SINGLE POINT ENERGY       -76.321663220782
+-------------------------   --------------------
+"""
+
+SCF_BLOCK = """
+               *****************************************************
+               *                     SUCCESS                       *
+               *           SCF CONVERGED AFTER  11 CYCLES          *
+               *****************************************************
+"""
+
+ORBITAL_BLOCK = """
+----------------
+ORBITAL ENERGIES
+----------------
+
+  NO   OCC          E(Eh)            E(eV)
+   3   2.0000      -0.362267       -9.8578
+   4   2.0000      -0.288390       -7.8475
+   5   0.0000       0.049987        1.3602
+   6   0.0000       0.129017        3.5107
+*Only the first 10 virtual orbitals were printed.
+"""
+
+ORBITAL_BLOCK_OPEN_SHELL = """
+----------------
+ORBITAL ENERGIES
+----------------
+ SPIN UP ORBITALS
+  NO   OCC          E(Eh)            E(eV)
+   0   1.0000      -0.500000      -13.6000
+   1   1.0000      -0.100000       -2.7200
+ SPIN DOWN ORBITALS
+  NO   OCC          E(Eh)            E(eV)
+   0   0.0000       0.010000        0.2700
+"""
+
+
+class TerminationTests(unittest.TestCase):
+    def test_normal_banner_is_found(self):
+        self.assertTrue(parser.parse_terminated_normally(TERMINATION_OK))
+
+    def test_no_banner_when_absent(self):
+        self.assertFalse(parser.parse_terminated_normally(TERMINATION_FAIL))
+
+    def test_error_line_is_reported(self):
+        line = parser.parse_error_termination(TERMINATION_FAIL)
+        self.assertIsNotNone(line)
+        self.assertIn("error termination in SCF", line)
+
+    def test_no_error_line_in_a_clean_run(self):
+        self.assertIsNone(parser.parse_error_termination(TERMINATION_OK))
+
+
+class FinalEnergyTests(unittest.TestCase):
+    def test_last_energy_wins(self):
+        self.assertAlmostEqual(
+            parser.parse_final_energy_eh(ENERGY_TWICE), -76.321663220782, places=9
+        )
+
+    def test_missing_energy_is_none(self):
+        self.assertIsNone(parser.parse_final_energy_eh(TERMINATION_FAIL))
+
+    def test_kcal_conversion_of_the_same_number(self):
+        summary = parser.summarize(ENERGY_TWICE)
+        expected = -76.321663220782 * parser.EH_TO_KCAL_MOL
+        self.assertAlmostEqual(summary.energy_kcal, expected, places=6)
+
+
+class ScfTests(unittest.TestCase):
+    def test_converged_with_cycle_count(self):
+        info = parser.parse_scf(SCF_BLOCK)
+        self.assertTrue(info.converged)
+        self.assertEqual(info.cycles, 11)
+        self.assertIn("11 cycles", info.detail)
+
+    def test_not_converged(self):
+        info = parser.parse_scf("SCF NOT CONVERGED AFTER 125 CYCLES")
+        self.assertFalse(info.converged)
+        self.assertIsNone(info.cycles)
+
+    def test_absent(self):
+        info = parser.parse_scf("nothing here")
+        self.assertIsNone(info.converged)
+        self.assertIn("not reported", info.detail)
+
+
+class WallTimeTests(unittest.TestCase):
+    def test_parsed_to_seconds(self):
+        wall = parser.parse_wall_time(TERMINATION_OK)
+        self.assertIsNotNone(wall)
+        self.assertAlmostEqual(wall.total_seconds, 62.496, places=3)
+        self.assertEqual(wall.as_text(), "62.496 s")
+
+    def test_absent(self):
+        self.assertIsNone(parser.parse_wall_time("no timing line"))
+
+
+class OrbitalTests(unittest.TestCase):
+    def test_rows_are_read(self):
+        rows = parser.parse_orbital_energies(ORBITAL_BLOCK)
+        self.assertEqual(len(rows), 4)
+        self.assertEqual(rows[0], (3, 2.0, -0.362267, -9.8578))
+
+    def test_gap_from_printed_orbitals(self):
+        gap = parser.parse_homo_lumo_gap(ORBITAL_BLOCK)
+        self.assertIsNotNone(gap)
+        self.assertAlmostEqual(gap.eh, 0.049987 - (-0.288390), places=6)
+        self.assertAlmostEqual(gap.ev, 1.3602 - (-7.8475), places=4)
+
+    def test_gap_absent_without_a_table(self):
+        self.assertIsNone(parser.parse_homo_lumo_gap(TERMINATION_OK))
+
+    def test_gap_absent_for_open_shell(self):
+        self.assertIsNone(parser.parse_homo_lumo_gap(ORBITAL_BLOCK_OPEN_SHELL))
+        summary = parser.summarize(ORBITAL_BLOCK_OPEN_SHELL)
+        self.assertIn("per spin", summary.gap_reason)
+
+
+class SummarizeTests(unittest.TestCase):
+    def test_clean_run_has_every_value(self):
+        summary = parser.summarize(TERMINATION_OK + SCF_BLOCK + ORBITAL_BLOCK + ENERGY_TWICE)
+        self.assertTrue(summary.terminated_normally)
+        self.assertAlmostEqual(summary.final_energy_eh, -76.321663220782, places=9)
+        self.assertTrue(summary.scf.converged)
+        self.assertEqual(summary.scf.cycles, 11)
+        self.assertIsNotNone(summary.gap)
+        self.assertAlmostEqual(summary.wall_time.total_seconds, 62.496, places=3)
+
+    def test_failed_run_reports_nothing_invented(self):
+        summary = parser.summarize(TERMINATION_FAIL)
+        self.assertFalse(summary.terminated_normally)
+        self.assertIsNone(summary.final_energy_eh)
+        self.assertIsNone(summary.energy_kcal)
+        self.assertIsNone(summary.gap)
+        self.assertIsNone(summary.wall_time)
+        self.assertIsNotNone(summary.error_line)
+
+    def test_empty_text(self):
+        summary = parser.summarize("")
+        self.assertFalse(summary.terminated_normally)
+        self.assertIsNone(summary.final_energy_eh)
+
+
+class GeometryTests(unittest.TestCase):
+    def test_xyz_file(self):
+        with open(WATER_XYZ, "r", encoding="utf-8") as handle:
+            atoms = parse_geometry(handle.read())
+        self.assertEqual(len(atoms), 3)
+        self.assertEqual(atoms[0].symbol, "O")
+        self.assertAlmostEqual(atoms[1].y, 0.7572)
+
+    def test_bare_lines_and_orca_star(self):
+        atoms = parse_geometry("* xyz 0 1\nO 0 0 0.1173\nH 0 0.7572 -0.4692\n*\n")
+        self.assertEqual(len(atoms), 2)
+        self.assertEqual(atoms[0].symbol, "O")
+
+    def test_lowercase_symbols_are_normalised(self):
+        atoms = parse_geometry("cl 0 0 0\nna 0 0 2.3")
+        self.assertEqual([atom.symbol for atom in atoms], ["Cl", "Na"])
+
+    def test_count_mismatch_is_an_error(self):
+        with self.assertRaises(GeometryError):
+            parse_geometry("4\ncomment\nO 0 0 0\nH 0 0 1\n")
+
+    def test_unknown_symbol_is_an_error(self):
+        with self.assertRaises(GeometryError):
+            parse_geometry("O 0 0 0\nXx 0 0 1\n")
+
+    def test_empty_text_is_an_error(self):
+        with self.assertRaises(GeometryError):
+            parse_geometry("   ")
+
+
+class InputFileTests(unittest.TestCase):
+    def setUp(self):
+        self.atoms = [
+            Atom("O", 0.0, 0.0, 0.1173),
+            Atom("H", 0.0, 0.7572, -0.4692),
+            Atom("H", 0.0, -0.7572, -0.4692),
+        ]
+
+    def test_keyword_line_and_block(self):
+        job = SinglePointJob(
+            method="PBE0", basis="def2-TZVP", charge=0, multiplicity=1,
+            extra_keywords="TightSCF  RIJCOSX", atoms=self.atoms,
+        )
+        text = job.input_text()
+        self.assertTrue(text.startswith("! PBE0 def2-TZVP TightSCF RIJCOSX\n"))
+        self.assertIn("* xyz 0 1\n", text)
+        self.assertTrue(text.rstrip().endswith("*"))
+        self.assertEqual(text.count("\n"), 7)  # keyword, blank, xyz, 3 atoms, star
+
+    def test_empty_extra_keywords_add_nothing(self):
+        job = SinglePointJob(atoms=self.atoms)
+        self.assertEqual(job.keyword_line(), "! B3LYP def2-SVP")
+
+    def test_charge_and_multiplicity_are_written(self):
+        job = SinglePointJob(charge=-1, multiplicity=2, atoms=self.atoms)
+        self.assertIn("* xyz -1 2", job.input_text())
+
+    def test_water_closed_shell_is_allowed(self):
+        SinglePointJob(charge=0, multiplicity=1, atoms=self.atoms).input_text()
+
+    def test_a_doublet_with_nine_electrons_is_allowed(self):
+        oh = [Atom("O", 0.0, 0.0, 0.1173), Atom("H", 0.0, 0.7572, -0.4692)]
+        SinglePointJob(charge=0, multiplicity=2, atoms=oh).input_text()
+
+    def test_parity_mismatch_is_refused(self):
+        # 10 electrons (water) cannot have a multiplicity of 2.
+        with self.assertRaises(InputError):
+            SinglePointJob(charge=0, multiplicity=2, atoms=self.atoms).input_text()
+
+    def test_one_electron_must_be_a_doublet(self):
+        with self.assertRaises(InputError):
+            SinglePointJob(charge=0, multiplicity=1, atoms=[Atom("H", 0, 0, 0)]).input_text()
+
+    def test_no_atoms_is_refused(self):
+        with self.assertRaises(InputError):
+            SinglePointJob(atoms=[]).input_text()
+
+    def test_empty_method_is_refused(self):
+        with self.assertRaises(InputError):
+            SinglePointJob(method=" ", atoms=self.atoms).input_text()
+
+    def test_impossible_charge_is_refused(self):
+        with self.assertRaises(InputError):
+            SinglePointJob(charge=9, atoms=self.atoms).input_text()
+
+
+class StubOutputTests(unittest.TestCase):
+    """The stub really runs, and its output parses as a finished water job."""
+
+    def test_stub_run_parses(self):
+        with tempfile.TemporaryDirectory() as folder:
+            input_path = os.path.join(folder, "water_sp.inp")
+            with open(input_path, "w", encoding="utf-8") as handle:
+                handle.write("! B3LYP def2-SVP\n\n* xyz 0 1\nO 0 0 0.1173\n*\n")
+            env = dict(os.environ, STUB_ORCA_DELAY="0")
+            completed = subprocess.run(
+                [sys.executable, STUB, input_path],
+                capture_output=True, text=True, env=env, timeout=120,
+            )
+        self.assertEqual(completed.returncode, 0)
+        summary = parser.summarize(completed.stdout)
+        self.assertTrue(summary.terminated_normally)
+        self.assertAlmostEqual(summary.final_energy_eh, -76.321663220782, places=9)
+        self.assertEqual(summary.scf.cycles, 11)
+        self.assertIsNotNone(summary.gap)
+        self.assertAlmostEqual(summary.gap.ev, 9.2077, places=4)
+        self.assertAlmostEqual(summary.wall_time.total_seconds, 12.345, places=3)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

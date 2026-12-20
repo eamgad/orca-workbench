@@ -1,0 +1,760 @@
+"""The main window: geometry on the left, the job form and input on the right,
+ORCA's log at the bottom with the parsed summary beside it.
+"""
+from __future__ import annotations
+
+import os
+
+from PySide6.QtCore import QAbstractTableModel, QModelIndex, Qt, Signal
+from PySide6.QtGui import QAction, QFont, QKeySequence
+from PySide6.QtWidgets import (
+    QComboBox,
+    QFileDialog,
+    QFormLayout,
+    QGroupBox,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QLineEdit,
+    QMainWindow,
+    QMessageBox,
+    QPlainTextEdit,
+    QPushButton,
+    QSpinBox,
+    QSplitter,
+    QStyle,
+    QTableView,
+    QVBoxLayout,
+    QWidget,
+)
+
+from . import parser as orca_parser
+from .avogadro_bridge import AvogadroBridge
+from .avogadro_pane import AvogadroPane
+from .dialogs import PasteGeometryDialog, SettingsDialog
+from .geometry import Atom, GeometryError, parse_geometry, read_xyz_file
+from .orca_input import COMMON_BASES, COMMON_METHODS, InputError, SinglePointJob, safe_stem
+from .runner import OrcaRunner, RunResult
+from .settings import (
+    KEY_BASIS,
+    KEY_CHARGE,
+    KEY_EXTRA,
+    KEY_METHOD,
+    KEY_MULTIPLICITY,
+    Settings,
+    describe_tried,
+    find_orca,
+    is_runnable,
+)
+from .summary import SummaryPanel
+
+COLUMNS = ("Element", "Z", "x", "y", "z")
+
+SP_MediaPlay = QStyle.StandardPixmap.SP_MediaPlay
+SP_MediaStop = QStyle.StandardPixmap.SP_MediaStop
+SP_DialogOpenButton = QStyle.StandardPixmap.SP_DialogOpenButton
+
+
+class AtomTableModel(QAbstractTableModel):
+    """The atoms of the loaded geometry, one row each."""
+
+    def __init__(self, atoms: list[Atom] | None = None, parent=None) -> None:
+        super().__init__(parent)
+        self._atoms: list[Atom] = list(atoms or [])
+
+    def set_atoms(self, atoms: list[Atom]) -> None:
+        self.beginResetModel()
+        self._atoms = list(atoms)
+        self.endResetModel()
+
+    def rowCount(self, parent=QModelIndex()) -> int:
+        return 0 if parent.isValid() else len(self._atoms)
+
+    def columnCount(self, parent=QModelIndex()) -> int:
+        return 0 if parent.isValid() else len(COLUMNS)
+
+    def data(self, index: QModelIndex, role=Qt.DisplayRole):
+        if not index.isValid():
+            return None
+        atom = self._atoms[index.row()]
+        column = index.column()
+        if role == Qt.DisplayRole:
+            if column == 0:
+                return atom.symbol
+            if column == 1:
+                from .geometry import ATOMIC_NUMBER
+
+                return ATOMIC_NUMBER[atom.symbol]
+            return f"{atom.x if column == 2 else atom.y if column == 3 else atom.z:.6f}"
+        if role == Qt.TextAlignmentRole:
+            return int(Qt.AlignRight | Qt.AlignVCenter) if column else int(
+                Qt.AlignLeft | Qt.AlignVCenter
+            )
+        return None
+
+    def headerData(self, section: int, orientation, role=Qt.DisplayRole):
+        if role != Qt.DisplayRole:
+            return None
+        if orientation == Qt.Horizontal:
+            return COLUMNS[section]
+        return section + 1
+
+
+class MainWindow(QMainWindow):
+    """One window, one job at a time."""
+
+    job_finished = Signal()
+
+    def __init__(self, settings: Settings | None = None) -> None:
+        super().__init__()
+        self.settings = settings or Settings()
+        self.atoms: list[Atom] = []
+        self.source_name = ""
+        self.folder = self.settings.last_directory()
+        self.runner = OrcaRunner(self)
+        self._last_result: RunResult | None = None
+        self.avogadro = AvogadroPane()
+        self.avogadro_bridge = AvogadroBridge(self.settings, self)
+
+        self.setWindowTitle("ORCA Workbench")
+        self.resize(1400, 900)
+        self._build_ui()
+        self._connect_runner()
+        self._connect_avogadro()
+        self._restore_form()
+        self._update_orca_label()
+        self._refresh_preview()
+
+    # ------------------------------------------------------------------
+    # construction
+    # ------------------------------------------------------------------
+    def _build_ui(self) -> None:
+        central = QWidget()
+        outer = QVBoxLayout(central)
+        outer.setContentsMargins(12, 10, 12, 8)
+        outer.setSpacing(8)
+
+        self.banner = QLabel()
+        self.banner.setWordWrap(True)
+        self.banner.setObjectName("banner")
+        self.banner.hide()
+        outer.addWidget(self.banner)
+
+        vertical = QSplitter(Qt.Vertical)
+        vertical.setChildrenCollapsible(False)
+        vertical.addWidget(self._build_top())
+        vertical.addWidget(self._build_bottom())
+        vertical.setStretchFactor(0, 4)
+        vertical.setStretchFactor(1, 5)
+        vertical.setSizes([490, 410])
+        outer.addWidget(vertical, 1)
+
+        self.setCentralWidget(central)
+        self._build_actions()
+        self._build_statusbar()
+
+    def _build_top(self) -> QWidget:
+        top = QSplitter(Qt.Horizontal)
+        top.setChildrenCollapsible(False)
+        top.addWidget(self._build_geometry_group())
+        top.addWidget(self._build_job_group())
+        top.setStretchFactor(0, 4)
+        top.setStretchFactor(1, 5)
+        top.setSizes([520, 720])
+        return top
+
+    def _build_geometry_group(self) -> QWidget:
+        group = QGroupBox("Geometry")
+        layout = QVBoxLayout(group)
+
+        row = QHBoxLayout()
+        self.file_label = QLabel("No file loaded")
+        self.file_label.setObjectName("fileLabel")
+        open_button = QPushButton("Open .xyz…")
+        open_button.clicked.connect(self.open_xyz_dialog)
+        paste_button = QPushButton("Paste…")
+        paste_button.clicked.connect(self.paste_geometry_dialog)
+        row.addWidget(self.file_label, 1)
+        row.addWidget(open_button)
+        row.addWidget(paste_button)
+        layout.addLayout(row)
+
+        self.atom_model = AtomTableModel()
+        self.atoms_table = QTableView()
+        self.atoms_table.setModel(self.atom_model)
+        self.atoms_table.verticalHeader().setDefaultSectionSize(22)
+        header = self.atoms_table.horizontalHeader()
+        header.setSectionResizeMode(0, QHeaderView.ResizeToContents)
+        header.setSectionResizeMode(1, QHeaderView.ResizeToContents)
+        for column in (2, 3, 4):
+            header.setSectionResizeMode(column, QHeaderView.Stretch)
+        header.setMinimumSectionSize(78)
+        self.atoms_table.setMinimumWidth(400)
+        self.atoms_table.setMinimumHeight(110)
+        self.atoms_table.setAlternatingRowColors(True)
+        self.atoms_table.setEditTriggers(QTableView.NoEditTriggers)
+        self.atoms_table.setSelectionBehavior(QTableView.SelectRows)
+
+        split = QSplitter(Qt.Vertical)
+        split.setChildrenCollapsible(False)
+        split.addWidget(self.atoms_table)
+        split.addWidget(self.avogadro)
+        split.setStretchFactor(0, 1)
+        split.setStretchFactor(1, 1)
+        split.setSizes([175, 305])
+        layout.addWidget(split, 1)
+
+        self.atom_count_label = QLabel("0 atoms")
+        self.atom_count_label.setObjectName("hint")
+        layout.addWidget(self.atom_count_label)
+        return group
+
+    def _build_job_group(self) -> QWidget:
+        group = QGroupBox("Single point")
+        layout = QVBoxLayout(group)
+
+        form = QFormLayout()
+        form.setHorizontalSpacing(12)
+        form.setVerticalSpacing(6)
+
+        self.method_box = QComboBox()
+        self.method_box.setEditable(True)
+        self.method_box.addItems(COMMON_METHODS)
+        self.method_box.setToolTip("ORCA method keyword, for example B3LYP or PBE0.")
+        form.addRow("Method", self.method_box)
+
+        self.basis_box = QComboBox()
+        self.basis_box.setEditable(True)
+        self.basis_box.addItems(COMMON_BASES)
+        self.basis_box.setToolTip("Basis set keyword, for example def2-SVP.")
+        form.addRow("Basis", self.basis_box)
+
+        numbers = QHBoxLayout()
+        self.charge_spin = QSpinBox()
+        self.charge_spin.setRange(-9, 9)
+        self.charge_spin.setToolTip("Total charge of the molecule.")
+        self.mult_spin = QSpinBox()
+        self.mult_spin.setRange(1, 10)
+        self.mult_spin.setToolTip("Multiplicity: 1 for a closed shell, 2 for a doublet.")
+        numbers.addWidget(QLabel("Charge"))
+        numbers.addWidget(self.charge_spin)
+        numbers.addSpacing(12)
+        numbers.addWidget(QLabel("Multiplicity"))
+        numbers.addWidget(self.mult_spin)
+        numbers.addStretch(1)
+        form.addRow("", numbers)
+
+        self.extra_edit = QLineEdit()
+        self.extra_edit.setPlaceholderText("optional, for example TightSCF RIJCOSX def2/J")
+        self.extra_edit.setToolTip("Anything else to add to the ! line, as written.")
+        form.addRow("Extra keywords", self.extra_edit)
+        layout.addLayout(form)
+
+        folder_row = QHBoxLayout()
+        self.folder_label = QLabel("")
+        self.folder_label.setObjectName("hint")
+        change_folder = QPushButton("Change…")
+        change_folder.clicked.connect(self.choose_folder_dialog)
+        folder_row.addWidget(QLabel("Run folder"))
+        folder_row.addWidget(self.folder_label, 1)
+        folder_row.addWidget(change_folder)
+        layout.addLayout(folder_row)
+
+        self.input_path_label = QLabel("")
+        self.input_path_label.setObjectName("hint")
+        layout.addWidget(self.input_path_label)
+
+        preview_box = QGroupBox("ORCA input")
+        preview_layout = QVBoxLayout(preview_box)
+        self.input_preview = QPlainTextEdit()
+        self.input_preview.setReadOnly(True)
+        self.input_preview.setLineWrapMode(QPlainTextEdit.NoWrap)
+        self.input_preview.setFont(QFont("DejaVu Sans Mono", 10))
+        self.input_preview.setMinimumHeight(160)
+        preview_layout.addWidget(self.input_preview)
+        self.preview_message = QLabel("")
+        self.preview_message.setWordWrap(True)
+        self.preview_message.setObjectName("inlineError")
+        preview_layout.addWidget(self.preview_message)
+        layout.addWidget(preview_box, 1)
+        return group
+
+    def _build_bottom(self) -> QWidget:
+        bottom = QSplitter(Qt.Horizontal)
+        bottom.setChildrenCollapsible(False)
+
+        log_box = QGroupBox("ORCA output")
+        log_layout = QVBoxLayout(log_box)
+        self.log_view = QPlainTextEdit()
+        self.log_view.setReadOnly(True)
+        self.log_view.setLineWrapMode(QPlainTextEdit.NoWrap)
+        self.log_view.setMaximumBlockCount(20000)
+        self.log_view.setFont(QFont("DejaVu Sans Mono", 10))
+        log_layout.addWidget(self.log_view)
+        bottom.addWidget(log_box)
+
+        self.summary = SummaryPanel()
+        bottom.addWidget(self.summary)
+        bottom.setStretchFactor(0, 3)
+        bottom.setStretchFactor(1, 2)
+        return bottom
+
+    def _build_actions(self) -> None:
+        file_menu = self.menuBar().addMenu("&File")
+        open_action = QAction("&Open .xyz…", self)
+        open_action.setShortcut(QKeySequence.Open)
+        open_action.triggered.connect(self.open_xyz_dialog)
+        paste_action = QAction("&Paste geometry…", self)
+        paste_action.triggered.connect(self.paste_geometry_dialog)
+        save_action = QAction("Save input &as…", self)
+        save_action.triggered.connect(self.save_input_as)
+        quit_action = QAction("&Quit", self)
+        quit_action.setShortcut(QKeySequence.Quit)
+        quit_action.triggered.connect(self.close)
+        for action in (open_action, paste_action, save_action):
+            file_menu.addAction(action)
+        file_menu.addSeparator()
+        file_menu.addAction(quit_action)
+
+        job_menu = self.menuBar().addMenu("&Job")
+        self.run_action = QAction("&Run", self)
+        self.run_action.setShortcut(QKeySequence("F5"))
+        self.run_action.triggered.connect(self.run_job)
+        self.stop_action = QAction("&Stop", self)
+        self.stop_action.setShortcut(QKeySequence("Shift+F5"))
+        self.stop_action.setEnabled(False)
+        self.stop_action.triggered.connect(self.stop_job)
+        job_menu.addAction(self.run_action)
+        job_menu.addAction(self.stop_action)
+
+        settings_menu = self.menuBar().addMenu("&Settings")
+        exe_action = QAction("&Programs (ORCA, Avogadro)…", self)
+        exe_action.triggered.connect(self.open_settings_dialog)
+        settings_menu.addAction(exe_action)
+
+        help_menu = self.menuBar().addMenu("&Help")
+        about_action = QAction("&About", self)
+        about_action.triggered.connect(self.show_about)
+        help_menu.addAction(about_action)
+
+        toolbar = self.addToolBar("Main")
+        toolbar.setMovable(False)
+        toolbar.addAction(open_action)
+        toolbar.addAction(paste_action)
+        toolbar.addSeparator()
+        toolbar.addAction(self.run_action)
+        toolbar.addAction(self.stop_action)
+        toolbar.addSeparator()
+        exe_button = QAction("Programs…", self)
+        exe_button.triggered.connect(self.open_settings_dialog)
+        toolbar.addAction(exe_button)
+        self.run_action.setIcon(self.style().standardIcon(SP_MediaPlay))
+        self.stop_action.setIcon(self.style().standardIcon(SP_MediaStop))
+        open_action.setIcon(self.style().standardIcon(SP_DialogOpenButton))
+
+    def _build_statusbar(self) -> None:
+        self.orca_status = QLabel("")
+        self.statusBar().addPermanentWidget(self.orca_status)
+        self.state_label = QLabel("Ready")
+        self.statusBar().addWidget(self.state_label)
+
+    def _restore_form(self) -> None:
+        self.method_box.setCurrentText(
+            str(self.settings.value(KEY_METHOD, "B3LYP") or "B3LYP")
+        )
+        self.basis_box.setCurrentText(
+            str(self.settings.value(KEY_BASIS, "def2-SVP") or "def2-SVP")
+        )
+        self.charge_spin.setValue(int(self.settings.value(KEY_CHARGE, 0) or 0))
+        self.mult_spin.setValue(int(self.settings.value(KEY_MULTIPLICITY, 1) or 1))
+        self.extra_edit.setText(str(self.settings.value(KEY_EXTRA, "") or ""))
+        for widget in (
+            self.method_box,
+            self.basis_box,
+            self.charge_spin,
+            self.mult_spin,
+            self.extra_edit,
+        ):
+            signal = (
+                widget.currentTextChanged
+                if isinstance(widget, QComboBox)
+                else widget.valueChanged
+                if isinstance(widget, QSpinBox)
+                else widget.textChanged
+            )
+            signal.connect(self._refresh_preview)
+
+    def _connect_avogadro(self) -> None:
+        self.avogadro.open_requested.connect(self.avogadro_bridge.start)
+        self.avogadro.send_requested.connect(self._send_to_avogadro)
+        self.avogadro.pull_requested.connect(self.avogadro_bridge.pull)
+        self.avogadro.refresh_requested.connect(self._refresh_avogadro_picture)
+        self.avogadro_bridge.state.connect(self.avogadro.set_status)
+        self.avogadro_bridge.problem.connect(self._on_avogadro_problem)
+        self.avogadro_bridge.picture.connect(self.avogadro.set_picture)
+        self.avogadro_bridge.pulled.connect(self._on_geometry_pulled)
+        self.avogadro_bridge.busy.connect(self.avogadro.set_busy)
+
+    def _send_to_avogadro(self) -> None:
+        if not self.atoms:
+            self.avogadro.show_problem(
+                "There is no geometry to send yet. Open an .xyz file or paste one."
+            )
+            return
+        self.avogadro.clear_problem()
+        width, height = self.avogadro.picture_size()
+        self.avogadro_bridge.push(
+            self.atoms,
+            f"from ORCA Workbench: {self.source_name or 'geometry'}",
+            width,
+            height,
+        )
+
+    def _refresh_avogadro_picture(self) -> None:
+        self.avogadro.clear_problem()
+        width, height = self.avogadro.picture_size()
+        self.avogadro_bridge.refresh_picture(width, height)
+
+    def _on_avogadro_problem(self, message: str) -> None:
+        self.avogadro.show_problem(message)
+        self.log_view.appendPlainText(f"--- Avogadro: {message}")
+
+    def _on_geometry_pulled(self, atoms) -> None:
+        self.atoms = list(atoms)
+        self.atom_model.set_atoms(self.atoms)
+        self.atom_count_label.setText(f"{len(self.atoms)} atoms")
+        if self.source_name:
+            self.file_label.setText(f"{self.source_name} (edited in Avogadro)")
+        self.avogadro.clear_problem()
+        self._hide_banner()
+        self._refresh_preview()
+        self.log_view.appendPlainText(
+            f"--- geometry taken back from Avogadro: {len(self.atoms)} atoms"
+        )
+
+    def _connect_runner(self) -> None:
+        self.runner.started.connect(self._on_started)
+        self.runner.output_received.connect(self._on_output)
+        self.runner.finished.connect(self._on_finished)
+        self.runner.failed_to_start.connect(self._on_failed_to_start)
+
+    # ------------------------------------------------------------------
+    # geometry
+    # ------------------------------------------------------------------
+    def open_xyz_dialog(self) -> None:
+        start = self.folder or self.settings.last_directory() or os.getcwd()
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Open a geometry", start, "XYZ files (*.xyz);;All files (*)"
+        )
+        if path:
+            self.load_xyz_file(path)
+
+    def load_xyz_file(self, path: str) -> bool:
+        try:
+            atoms = read_xyz_file(path)
+        except (OSError, GeometryError) as error:
+            self.show_problem(f"{path} could not be read: {error}")
+            return False
+        self.folder = os.path.dirname(os.path.abspath(path)) or self.folder
+        self.settings.set_last_directory(self.folder)
+        self.set_atoms(atoms, os.path.basename(path))
+        return True
+
+    def paste_geometry_dialog(self) -> None:
+        dialog = PasteGeometryDialog(self)
+        if dialog.exec() != dialog.Accepted:
+            return
+        try:
+            atoms = parse_geometry(dialog.geometry_text())
+        except GeometryError as error:
+            self.show_problem(str(error))
+            return
+        self.set_atoms(atoms, "pasted geometry")
+
+    def set_atoms(self, atoms: list[Atom], source_name: str) -> None:
+        self.atoms = list(atoms)
+        self.source_name = source_name
+        self.atom_model.set_atoms(self.atoms)
+        self.atom_count_label.setText(f"{len(self.atoms)} atoms")
+        self.file_label.setText(source_name)
+        self.setWindowTitle(f"ORCA Workbench - {source_name}")
+        self._hide_banner()
+        self._refresh_preview()
+
+    def choose_folder_dialog(self) -> None:
+        folder = QFileDialog.getExistingDirectory(
+            self, "Folder to run in", self.folder or os.getcwd()
+        )
+        if folder:
+            self.folder = folder
+            self.settings.set_last_directory(folder)
+            self._refresh_preview()
+
+    # ------------------------------------------------------------------
+    # the job
+    # ------------------------------------------------------------------
+    def current_job(self) -> SinglePointJob:
+        return SinglePointJob(
+            method=self.method_box.currentText(),
+            basis=self.basis_box.currentText(),
+            charge=self.charge_spin.value(),
+            multiplicity=self.mult_spin.value(),
+            extra_keywords=self.extra_edit.text(),
+            atoms=list(self.atoms),
+        )
+
+    def job_paths(self) -> tuple[str, str, str]:
+        folder = self.folder or self.settings.last_directory() or os.getcwd()
+        stem = safe_stem(os.path.splitext(self.source_name)[0]) if self.source_name else "job"
+        if not self.atoms:
+            stem = "job"
+        return (
+            folder,
+            os.path.join(folder, f"{stem}_sp.inp"),
+            os.path.join(folder, f"{stem}_sp.out"),
+        )
+
+    def _refresh_preview(self) -> None:
+        folder, input_path, log_path = self.job_paths()
+        self.folder_label.setText(folder)
+        self.input_path_label.setText(f"Input file: {input_path}   ·   log: {log_path}")
+        job = self.current_job()
+        try:
+            text = job.input_text(comment=f"single point - {self.source_name or 'no file'}")
+        except InputError as error:
+            self.input_preview.setPlainText(f"# This job cannot run yet.\n# {error}\n")
+            self.preview_message.setText(str(error))
+            self.run_action.setEnabled(False)
+            return
+        self.input_preview.setPlainText(text)
+        self.preview_message.setText("")
+        self.run_action.setEnabled(not self.runner.is_running())
+
+    def run_job(self) -> None:
+        if self.runner.is_running():
+            return
+        job = self.current_job()
+        try:
+            job.validate()
+        except InputError as error:
+            self.show_problem(f"This job cannot run yet: {error}")
+            self.job_finished.emit()
+            return
+
+        executable, problem = self._resolve_executable()
+        if executable is None:
+            self.show_problem(problem, state="ORCA not found")
+            self.log_view.clear()
+            self.log_view.appendPlainText("--- nothing was started.")
+            self.log_view.appendPlainText(f"--- {problem}")
+            self.job_finished.emit()
+            return
+
+        folder, input_path, log_path = self.job_paths()
+        try:
+            os.makedirs(folder, exist_ok=True)
+            with open(input_path, "w", encoding="utf-8") as handle:
+                handle.write(job.input_text(comment=f"single point - {self.source_name or 'no file'}"))
+        except OSError as error:
+            self.show_problem(f"The input file could not be written to {input_path}: {error}")
+            self.job_finished.emit()
+            return
+
+        self.settings.set_value(KEY_METHOD, job.method.strip())
+        self.settings.set_value(KEY_BASIS, job.basis.strip())
+        self.settings.set_value(KEY_CHARGE, job.charge)
+        self.settings.set_value(KEY_MULTIPLICITY, job.multiplicity)
+        self.settings.set_value(KEY_EXTRA, job.extra_keywords)
+        self.settings.sync()
+
+        self.log_view.clear()
+        self.log_view.appendPlainText(f"--- running: {executable} {input_path}")
+        self.log_view.appendPlainText(f"--- folder: {folder}")
+        self.log_view.appendPlainText(f"--- input written to: {input_path}")
+        self.log_view.appendPlainText("")
+
+        self._hide_banner()
+        self.summary.show_running()
+        self.state_label.setText("Running")
+        started = self.runner.start(executable, input_path, folder, log_path)
+        if not started:
+            # failed_to_start has already reported the reason.
+            return
+
+    def stop_job(self) -> None:
+        if self.runner.is_running():
+            self.state_label.setText("Stopping")
+            self.runner.stop()
+
+    def _resolve_executable(self) -> tuple[str | None, str]:
+        configured = self.settings.orca_path().strip()
+        if configured:
+            if is_runnable(configured):
+                return configured, ""
+            return None, (
+                f"ORCA was not found at {configured}. That file is not there, or it "
+                "is there and cannot be run. Set the right path in "
+                "Settings > ORCA executable."
+            )
+        found, tried = find_orca()
+        if found:
+            return found, ""
+        return None, (
+            "ORCA was not found. I looked for it at "
+            + describe_tried(tried)
+            + ", and on your PATH. Set the path to orca.exe in "
+            "Settings > ORCA executable."
+        )
+
+    # ------------------------------------------------------------------
+    # runner signals
+    # ------------------------------------------------------------------
+    def _on_started(self, command: str) -> None:
+        self.run_action.setEnabled(False)
+        self.stop_action.setEnabled(True)
+        self.state_label.setText("Running")
+
+    def _on_output(self, text: str) -> None:
+        cursor = self.log_view.textCursor()
+        cursor.movePosition(cursor.MoveOperation.End)
+        cursor.insertText(text)
+        self.log_view.setTextCursor(cursor)
+        self.log_view.ensureCursorVisible()
+
+    def _on_finished(self, result: RunResult) -> None:
+        self._last_result = result
+        self.run_action.setEnabled(True)
+        self.stop_action.setEnabled(False)
+        self.state_label.setText("Finished")
+
+        summary = orca_parser.summarize(result.output_text)
+        end_line = result.describe_end()
+        if result.stopped_by_user:
+            self.summary.show_summary(summary, end_line)
+            self.state_label.setText("Stopped")
+        elif summary.terminated_normally:
+            self.summary.show_summary(summary, end_line)
+        else:
+            self.summary.show_summary(summary, end_line)
+            headline = self._failure_headline(result, summary)
+            self.show_banner(headline)
+
+        self.log_view.appendPlainText("")
+        self.log_view.appendPlainText(f"--- {end_line}")
+        if result.log_path:
+            self.log_view.appendPlainText(f"--- output kept in: {result.log_path}")
+
+        # Show the geometry ORCA says it used, in Avogadro, when Avogadro is up.
+        if summary.terminated_normally and self.avogadro_bridge.is_connected() \
+                and not self.avogadro_bridge.is_busy():
+            atoms = orca_parser.parse_cartesian_coordinates(result.output_text)
+            if atoms:
+                width, height = self.avogadro.picture_size()
+                self.avogadro_bridge.push(
+                    atoms, "coordinates ORCA reported for this run", width, height
+                )
+        self.job_finished.emit()
+
+    def _on_failed_to_start(self, message: str) -> None:
+        self.run_action.setEnabled(True)
+        self.stop_action.setEnabled(False)
+        self.state_label.setText("Not started")
+        self.show_problem(message)
+        self.log_view.appendPlainText("--- nothing was started.")
+        self.log_view.appendPlainText(f"--- {message}")
+        self.job_finished.emit()
+
+    def _failure_headline(self, result: RunResult, summary: orca_parser.Summary) -> str:
+        if summary.error_line:
+            return (
+                f"ORCA stopped with an error: {summary.error_line}. "
+                f"{result.describe_end()} Nothing in the summary below is usable."
+            )
+        return (
+            "ORCA did not print its normal-termination banner, so this run did not "
+            f"finish cleanly. {result.describe_end()}"
+        )
+
+    # ------------------------------------------------------------------
+    # messages
+    # ------------------------------------------------------------------
+    def show_banner(self, text: str) -> None:
+        self.banner.setText(text)
+        self.banner.show()
+
+    def _hide_banner(self) -> None:
+        self.banner.clear()
+        self.banner.hide()
+
+    def show_problem(self, message: str, state: str = "Problem") -> None:
+        """One place for every plain-language problem in the window."""
+        self.show_banner(message)
+        self.summary.show_problem(message.split(".")[0])
+        self.state_label.setText(state)
+
+    # ------------------------------------------------------------------
+    # settings and misc
+    # ------------------------------------------------------------------
+    def orca_executable(self) -> str:
+        return self.settings.orca_path()
+
+    def set_orca_executable(self, path: str) -> None:
+        self.settings.set_orca_path(path)
+        self._update_orca_label()
+
+    def _update_orca_label(self) -> None:
+        path = self.settings.orca_path().strip()
+        if path:
+            self.orca_status.setText(f"ORCA: {path}")
+        else:
+            found, _ = find_orca()
+            self.orca_status.setText(
+                f"ORCA: {found} (found automatically)" if found else "ORCA: not set"
+            )
+
+    def open_settings_dialog(self) -> None:
+        dialog = SettingsDialog(
+            self.settings.orca_path(),
+            self.settings.avogadro_path(),
+            self.settings.avogadro_socket(),
+            self,
+        )
+        if dialog.exec() == dialog.Accepted:
+            self.set_orca_executable(dialog.chosen_path())
+            self.settings.set_avogadro_path(dialog.chosen_avogadro_path())
+            self.settings.set_avogadro_socket(dialog.chosen_socket_name())
+
+    def save_input_as(self) -> None:
+        text = self.input_preview.toPlainText()
+        folder, suggested, _ = self.job_paths()
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Save the ORCA input", os.path.join(folder, suggested),
+            "ORCA input (*.inp);;All files (*)",
+        )
+        if not path:
+            return
+        try:
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write(text)
+        except OSError as error:
+            self.show_problem(f"The input file could not be written to {path}: {error}")
+            return
+        self.input_path_label.setText(f"Input file: {path}")
+
+    def show_about(self) -> None:
+        QMessageBox.about(
+            self,
+            "ORCA Workbench",
+            "ORCA Workbench - stage one.\n\n"
+            "Opens an .xyz geometry, writes a single-point ORCA input, runs the "
+            "ORCA executable you point it at, and reads the numbers back out of "
+            "the output.\n\n"
+            "Nothing is estimated: a number the output does not report is shown "
+            "as 'not reported'.",
+        )
+
+    def closeEvent(self, event) -> None:
+        if self.runner.is_running():
+            self.runner.stop()
+        self.settings.sync()
+        super().closeEvent(event)

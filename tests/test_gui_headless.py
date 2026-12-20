@@ -1,0 +1,271 @@
+"""End-to-end tests of the window, headless, against the stub ORCA executable.
+
+Run from the project folder:  python -m unittest discover -s tests -t .
+
+The window is built with the offscreen Qt platform, a real job is started
+against tests/stub_orca.py, and the summary panel is read back the way a person
+would read it.
+"""
+from __future__ import annotations
+
+import os
+import shutil
+import stat
+import sys
+import tempfile
+import time
+import unittest
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
+
+from PySide6.QtCore import QEventLoop, QSettings, QTimer  # noqa: E402
+
+from orca_workbench.app import build_app  # noqa: E402
+from orca_workbench.main_window import MainWindow  # noqa: E402
+from orca_workbench.settings import Settings, find_orca  # noqa: E402
+
+STUB = os.path.join(HERE, "stub_orca.py")
+WATER_XYZ = os.path.join(HERE, "data", "water.xyz")
+
+
+def make_stub_executable() -> str:
+    """The stub as an executable program, which is what the runner needs."""
+    return STUB if os.access(STUB, os.X_OK) else _chmod_copy()
+
+
+def _chmod_copy() -> str:
+    os.chmod(STUB, os.stat(STUB).st_mode | stat.S_IXUSR | stat.S_IXGRP)
+    return STUB
+
+
+class WindowTestCase(unittest.TestCase):
+    app = None
+
+    @classmethod
+    def setUpClass(cls):
+        cls.app = build_app([])
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.folder = self._tmp.name
+        self.settings = Settings(QSettings(os.path.join(self.folder, "settings.ini"),
+                                           QSettings.IniFormat))
+        self.window = MainWindow(self.settings)
+        self.window.show()
+        self.app.processEvents()
+
+    def tearDown(self):
+        self.window.close()
+        self.app.processEvents()
+        self._tmp.cleanup()
+
+    # -- helpers -------------------------------------------------------
+    def load_water(self) -> str:
+        target = os.path.join(self.folder, "water.xyz")
+        shutil.copy(WATER_XYZ, target)
+        self.assertTrue(self.window.load_xyz_file(target))
+        return target
+
+    def run_and_wait(self, timeout: float = 120.0) -> bool:
+        """Start a job and pump the event loop until it reports finished."""
+        finished = {"done": False}
+        loop = QEventLoop()
+
+        def on_done() -> None:
+            finished["done"] = True
+            loop.quit()
+
+        self.window.job_finished.connect(on_done)
+        self.window.run_job()
+        if not finished["done"]:
+            QTimer.singleShot(int(timeout * 1000), loop.quit)
+            loop.exec()
+        self.window.job_finished.disconnect(on_done)
+        return finished["done"]
+
+    def pump(self, seconds: float) -> None:
+        end = time.time() + seconds
+        while time.time() < end:
+            self.app.processEvents()
+            time.sleep(0.01)
+
+
+class FinishedJobTests(WindowTestCase):
+    def test_finished_job_fills_the_summary_panel(self):
+        self.load_water()
+        self.settings.set_orca_path(make_stub_executable())
+        self.assertEqual(self.run_and_wait(), True)
+
+        summary = self.window.summary
+        self.assertEqual(summary.status_text(), "Terminated normally")
+        self.assertIn("-76.321663221", summary.value_text("energy_eh"))
+        self.assertIn("Eh", summary.value_text("energy_eh"))
+        self.assertIn("kcal/mol", summary.value_text("energy_kcal"))
+        self.assertIn("-47,892", summary.value_text("energy_kcal"))
+        self.assertEqual(summary.value_text("scf"), "Converged after 11 cycles")
+        self.assertIn("9.208", summary.value_text("gap"))
+        self.assertIn("0.33838", summary.value_text("gap"))
+        self.assertIn("printed LUMO", summary.note_text())
+        self.assertEqual(summary.value_text("wall_time"), "12.345 s")
+
+    def test_log_shows_the_run(self):
+        self.load_water()
+        self.settings.set_orca_path(make_stub_executable())
+        self.run_and_wait()
+        log = self.window.log_view.toPlainText()
+        self.assertIn("FINAL SINGLE POINT ENERGY", log)
+        self.assertIn("ORCA TERMINATED NORMALLY", log)
+        self.assertIn("Program Version 7.0.0", log)
+        self.assertIn("--- running:", log)
+        self.assertIn("exit code 0", log)
+
+    def test_input_file_on_disk_is_what_the_pane_shows(self):
+        self.load_water()
+        self.settings.set_orca_path(make_stub_executable())
+        self.window.method_box.setCurrentText("PBE0")
+        self.window.basis_box.setCurrentText("def2-TZVP")
+        self.window.extra_edit.setText("TightSCF")
+        self.run_and_wait()
+        input_path = os.path.join(self.folder, "water_sp.inp")
+        self.assertTrue(os.path.isfile(input_path))
+        with open(input_path, "r", encoding="utf-8") as handle:
+            written = handle.read()
+        self.assertEqual(written, self.window.input_preview.toPlainText())
+        self.assertIn("! PBE0 def2-TZVP TightSCF", written)
+        self.assertIn("* xyz 0 1", written)
+        from orca_workbench.geometry import parse_geometry
+
+        written_atoms = parse_geometry(written)
+        self.assertEqual([atom.symbol for atom in written_atoms], ["O", "H", "H"])
+        self.assertAlmostEqual(written_atoms[0].z, 0.1173, places=6)
+        self.assertTrue(os.path.isfile(os.path.join(self.folder, "water_sp.out")))
+
+    def test_window_is_not_blocked_while_the_job_runs(self):
+        os.environ["STUB_ORCA_DELAY"] = "0.05"
+        try:
+            self.load_water()
+            self.settings.set_orca_path(make_stub_executable())
+            self.window.run_job()
+            self.assertTrue(self.window.runner.is_running())
+            ticks = {"count": 0}
+            loop = QEventLoop()
+
+            def tick() -> None:
+                ticks["count"] += 1
+                loop.quit()
+
+            QTimer.singleShot(80, tick)
+            loop.exec()
+            self.assertEqual(ticks["count"], 1)  # a timer fired during the run
+            self.assertTrue(self.window.runner.is_running())
+            self.assertFalse(self.window.run_action.isEnabled())
+            self.assertTrue(self.window.stop_action.isEnabled())
+            self.assertEqual(self.window.summary.status_text(), "Running…")
+            self.window.stop_job()
+            self.run_and_wait()
+        finally:
+            os.environ.pop("STUB_ORCA_DELAY", None)
+
+    def test_stop_button_ends_the_job(self):
+        os.environ["STUB_ORCA_DELAY"] = "0.05"
+        try:
+            self.load_water()
+            self.settings.set_orca_path(make_stub_executable())
+            self.window.run_job()
+            self.pump(0.4)
+            self.assertTrue(self.window.runner.is_running())
+            self.window.stop_job()
+            self.run_and_wait(timeout=30)
+            self.assertEqual(self.window.state_label.text(), "Stopped")
+            self.assertEqual(self.window.summary.status_text(), "Did not terminate normally")
+            self.assertIn("Stopped by you", self.window.summary.note_text())
+        finally:
+            os.environ.pop("STUB_ORCA_DELAY", None)
+
+
+class MissingOrcaTests(WindowTestCase):
+    def test_missing_configured_executable_is_reported_plainly(self):
+        self.load_water()
+        missing = os.path.join(self.folder, "nowhere", "orca.exe")
+        self.settings.set_orca_path(missing)
+        self.assertEqual(self.run_and_wait(), True)
+
+        banner = self.window.banner.text()
+        self.assertIn("ORCA was not found at", banner)
+        self.assertIn(missing, banner)
+        self.assertIn("Settings > ORCA executable", banner)
+        self.assertTrue(self.window.banner.isVisible())
+        self.assertIn("ORCA was not found at", self.window.summary.status_text())
+        self.assertEqual(self.window.summary.value_text("energy_eh"), "not reported")
+        self.assertEqual(self.window.summary.value_text("scf"), "not reported")
+        self.assertEqual(self.window.summary.value_text("wall_time"), "not reported")
+        self.assertNotIn("FINAL SINGLE POINT ENERGY", self.window.log_view.toPlainText())
+
+    def test_no_setting_searches_and_lists_where_it_looked(self):
+        found, _ = find_orca()
+        if found:
+            self.skipTest(f"this machine has an ORCA at {found}")
+        self.load_water()
+        self.settings.set_orca_path("")
+        self.run_and_wait()
+        banner = self.window.banner.text()
+        self.assertIn("ORCA was not found", banner)
+        self.assertIn(r"C:\ORCA_7.0\orca.exe", banner)
+        self.assertIn("PATH", banner)
+
+    def test_the_users_windows_install_is_searched_first(self):
+        from orca_workbench.settings import candidate_paths
+
+        self.assertEqual(candidate_paths()[0], r"C:\ORCA_7.0\orca.exe")
+
+
+class FailingJobTests(WindowTestCase):
+    def test_failing_job_reports_the_error_and_no_numbers(self):
+        os.environ["STUB_ORCA_MODE"] = "fail"
+        try:
+            self.load_water()
+            self.settings.set_orca_path(make_stub_executable())
+            self.run_and_wait()
+        finally:
+            os.environ.pop("STUB_ORCA_MODE", None)
+
+        self.assertEqual(self.window.summary.status_text(), "ORCA stopped with an error")
+        self.assertEqual(self.window.summary.value_text("energy_eh"), "not reported")
+        self.assertEqual(self.window.summary.value_text("gap"), "not reported")
+        self.assertIn("error termination in SCF", self.window.banner.text())
+        self.assertIn("exit code 1", self.window.banner.text())
+        self.assertIn("exit code 1", self.window.log_view.toPlainText())
+
+
+class FormTests(WindowTestCase):
+    def test_pasted_geometry_fills_the_table(self):
+        self.window.set_atoms(
+            [__import__("orca_workbench.geometry", fromlist=["Atom"]).Atom("O", 0, 0, 0.1173)],
+            "pasted geometry",
+        )
+        self.assertEqual(self.window.atom_model.rowCount(), 1)
+        self.assertEqual(self.window.atom_model.columnCount(), 5)
+        index = self.window.atom_model.index(0, 0)
+        self.assertEqual(self.window.atom_model.data(index), "O")
+
+    def test_bad_multiplicity_disables_the_run(self):
+        self.load_water()
+        self.window.mult_spin.setValue(2)  # 10 electrons cannot be a doublet
+        self.assertFalse(self.window.run_action.isEnabled())
+        self.assertIn("parity", self.window.preview_message.text())
+        self.assertIn("cannot run yet", self.window.input_preview.toPlainText())
+
+    def test_charge_and_multiplicity_reach_the_input(self):
+        self.load_water()
+        self.window.charge_spin.setValue(-1)
+        self.window.mult_spin.setValue(2)
+        self.assertIn("* xyz -1 2", self.window.input_preview.toPlainText())
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

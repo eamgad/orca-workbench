@@ -1,0 +1,218 @@
+"""Two small dialogs: pasting a geometry, and pointing the app at ORCA."""
+from __future__ import annotations
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (
+    QDialog,
+    QGroupBox,
+    QDialogButtonBox,
+    QFileDialog,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QListWidget,
+    QListWidgetItem,
+    QPlainTextEdit,
+    QPushButton,
+    QVBoxLayout,
+)
+
+from .geometry import GeometryError, parse_geometry
+from .settings import (
+    DEFAULT_AVOGADRO_SOCKET,
+    avogadro_candidates,
+    candidate_paths,
+    is_runnable,
+)
+
+
+class PasteGeometryDialog(QDialog):
+    """Paste 'Element x y z' lines (or a whole .xyz) and see them checked."""
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Paste geometry")
+        self.resize(460, 380)
+
+        layout = QVBoxLayout(self)
+        layout.addWidget(
+            QLabel("One atom per line: element, then x, y and z. An .xyz file "
+                   "with its first line and comment line is fine too.")
+        )
+        self.editor = QPlainTextEdit()
+        self.editor.setPlaceholderText("O   0.000000   0.000000   0.117300\n"
+                                       "H   0.000000   0.757200  -0.469200\n"
+                                       "H   0.000000  -0.757200  -0.469200")
+        self.editor.setLineWrapMode(QPlainTextEdit.NoWrap)
+        layout.addWidget(self.editor)
+
+        self.message = QLabel("")
+        self.message.setWordWrap(True)
+        self.message.setObjectName("inlineError")
+        layout.addWidget(self.message)
+
+        self.buttons = QDialogButtonBox(
+            QDialogButtonBox.Ok | QDialogButtonBox.Cancel, Qt.Horizontal, self
+        )
+        self.buttons.button(QDialogButtonBox.Ok).setText("Use this geometry")
+        self.buttons.accepted.connect(self.accept)
+        self.buttons.rejected.connect(self.reject)
+        layout.addWidget(self.buttons)
+
+        self.editor.textChanged.connect(self._check)
+        self._check()
+
+    def _check(self) -> None:
+        text = self.editor.toPlainText()
+        ok = self.buttons.button(QDialogButtonBox.Ok)
+        if not text.strip():
+            self.message.setText("")
+            ok.setEnabled(False)
+            return
+        try:
+            atoms = parse_geometry(text)
+        except GeometryError as error:
+            self.message.setText(str(error))
+            ok.setEnabled(False)
+            return
+        self.message.setText(f"{len(atoms)} atoms read.")
+        ok.setEnabled(True)
+
+    def geometry_text(self) -> str:
+        return self.editor.toPlainText()
+
+
+class SettingsDialog(QDialog):
+    """Where the two programs live: the ORCA executable and Avogadro 2."""
+
+    def __init__(self, orca_path: str, avogadro_path: str, socket_name: str,
+                 parent=None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Programs")
+        self.resize(680, 520)
+
+        layout = QVBoxLayout(self)
+
+        # -- ORCA ------------------------------------------------------
+        orca_box = QGroupBox("ORCA executable")
+        orca_layout = QVBoxLayout(orca_box)
+        orca_layout.addWidget(
+            QLabel("The full path to the ORCA program (orca.exe on Windows). "
+                   "It is remembered between runs.")
+        )
+        orca_row = QHBoxLayout()
+        self.path_edit = QLineEdit(orca_path)
+        orca_browse = QPushButton("Browse…")
+        orca_browse.clicked.connect(lambda: self._browse(self.path_edit, "ORCA executable"))
+        orca_row.addWidget(self.path_edit, 1)
+        orca_row.addWidget(orca_browse)
+        orca_layout.addLayout(orca_row)
+        orca_search_row = QHBoxLayout()
+        orca_search = QPushButton("Search this machine")
+        orca_search.clicked.connect(self._search_orca)
+        orca_search_row.addWidget(orca_search)
+        orca_search_row.addStretch(1)
+        orca_layout.addLayout(orca_search_row)
+        self.found = QListWidget()
+        self.found.itemDoubleClicked.connect(self._use_item)
+        self.found.setMaximumHeight(120)
+        orca_layout.addWidget(self.found)
+        layout.addWidget(orca_box)
+
+        # -- Avogadro --------------------------------------------------
+        avo_box = QGroupBox("Avogadro 2")
+        avo_layout = QVBoxLayout(avo_box)
+        avo_layout.addWidget(
+            QLabel("The 3D view is Avogadro's own window, driven over its local "
+                   "socket. Point this at avogadro2.exe (2.1 or newer).")
+        )
+        avo_row = QHBoxLayout()
+        self.avogadro_edit = QLineEdit(avogadro_path)
+        avo_browse = QPushButton("Browse…")
+        avo_browse.clicked.connect(
+            lambda: self._browse(self.avogadro_edit, "Avogadro executable")
+        )
+        avo_row.addWidget(self.avogadro_edit, 1)
+        avo_row.addWidget(avo_browse)
+        avo_layout.addLayout(avo_row)
+        avo_search_row = QHBoxLayout()
+        avo_search = QPushButton("Search this machine")
+        avo_search.clicked.connect(self._search_avogadro)
+        avo_search_row.addWidget(avo_search)
+        avo_search_row.addStretch(1)
+        avo_layout.addLayout(avo_search_row)
+        self.found_avogadro = QListWidget()
+        self.found_avogadro.itemDoubleClicked.connect(self._use_avogadro_item)
+        self.found_avogadro.setMaximumHeight(110)
+        avo_layout.addWidget(self.found_avogadro)
+
+        socket_row = QHBoxLayout()
+        self.socket_edit = QLineEdit(socket_name)
+        self.socket_edit.setToolTip(
+            "The socket name this window uses. Its own Avogadro listens here, so "
+            "an Avogadro you already have open is left alone."
+        )
+        socket_row.addWidget(QLabel("Socket name"))
+        socket_row.addWidget(self.socket_edit, 1)
+        avo_layout.addLayout(socket_row)
+        layout.addWidget(avo_box)
+
+        self.message = QLabel("")
+        self.message.setWordWrap(True)
+        layout.addWidget(self.message)
+
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+    # -- helpers -------------------------------------------------------
+    def _browse(self, edit: QLineEdit, title: str) -> None:
+        path, _ = QFileDialog.getOpenFileName(self, f"Select the {title}", edit.text())
+        if path:
+            edit.setText(path)
+
+    def _fill(self, widget: QListWidget, paths: list[str]) -> None:
+        widget.clear()
+        runnable = 0
+        for path in paths:
+            usable = is_runnable(path)
+            item = QListWidgetItem(("found: " if usable else "not there: ") + path)
+            item.setData(Qt.UserRole, path)
+            widget.addItem(item)
+            runnable += 1 if usable else 0
+        return runnable
+
+    def _search_orca(self) -> None:
+        runnable = self._fill(self.found, candidate_paths())
+        self.message.setText(
+            f"{runnable} usable ORCA program(s) found. Double-click one to use it."
+            if runnable else
+            "No ORCA program was found in those places. Use Browse… to point at "
+            "orca.exe yourself."
+        )
+
+    def _search_avogadro(self) -> None:
+        runnable = self._fill(self.found_avogadro, avogadro_candidates())
+        self.message.setText(
+            f"{runnable} usable Avogadro program(s) found. Double-click one to use it."
+            if runnable else
+            "No Avogadro program was found in those places. Install Avogadro 2.1 "
+            "from https://two.avogadro.cc/ or use Browse…."
+        )
+
+    def _use_item(self, item: QListWidgetItem) -> None:
+        self.path_edit.setText(str(item.data(Qt.UserRole)))
+
+    def _use_avogadro_item(self, item: QListWidgetItem) -> None:
+        self.avogadro_edit.setText(str(item.data(Qt.UserRole)))
+
+    # -- answers -------------------------------------------------------
+    def chosen_path(self) -> str:
+        return self.path_edit.text().strip()
+
+    def chosen_avogadro_path(self) -> str:
+        return self.avogadro_edit.text().strip()
+
+    def chosen_socket_name(self) -> str:
+        return self.socket_edit.text().strip() or DEFAULT_AVOGADRO_SOCKET
