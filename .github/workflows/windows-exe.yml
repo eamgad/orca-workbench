@@ -24,24 +24,26 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install PySide6 pyinstaller
 
-      - name: Tests that do not need an ORCA executable
-        env:
-          QT_QPA_PLATFORM: offscreen
-        run: |
-          python -m unittest tests.test_parser tests.test_avogadro_rpc -v
+      - name: Tests
+        # test_parser only: the window tests start tests/stub_orca.py as a
+        # program, which Windows will not do for a .py file, and the Avogadro
+        # tests use a Unix-socket fake peer while Windows uses named pipes.
+        run: python -m unittest tests.test_parser -v
 
       - name: Build the exe
         run: python -m PyInstaller --noconfirm --clean packaging/orca_workbench.spec
 
       - name: Start the exe and check the window comes up
-        env:
-          QT_QPA_PLATFORM: offscreen
         shell: pwsh
         run: |
+          # No QT_QPA_PLATFORM: this uses the real qwindows platform, the same
+          # one his desktop will use, so the check covers the plugin that ships.
           $out = & .\dist\ORCAWorkbench.exe --selftest 2>&1 | Out-String
           Write-Output $out
           if ($LASTEXITCODE -ne 0) { throw "the exe exited with $LASTEXITCODE" }
           if ($out -notmatch "SELFTEST OK") { throw "no SELFTEST OK line in the output" }
+          if ($out -notmatch "frozen=True") { throw "the exe is not running frozen" }
+          Write-Output "the window came up under the real Windows platform plugin"
 
       - name: Report the size
         shell: pwsh

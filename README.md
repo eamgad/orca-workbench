@@ -26,6 +26,25 @@ PyInstaller build stays simple.
 python -m orca_workbench
 ```
 
+## The Windows exe
+
+Download `ORCAWorkbench.exe` from the release, put it anywhere (for example
+`C:\ORCA_Workbench`), and double-click it. No Python needed on the machine.
+
+**Windows will warn the first time**, because the file is not signed with a paid
+certificate: click **More info**, then **Run anyway**.
+
+It still needs the two programs it drives: ORCA at `C:\ORCA_7.0\orca.exe`, and
+Avogadro 2.1 or newer for the 3D view. **Settings → Programs** points it
+anywhere else, and remembers.
+
+The exe is built by GitHub Actions on `windows-latest` with PyInstaller, from
+`packaging/orca_workbench.spec`. The workflow runs the tests, builds the exe,
+and then starts it with `ORCAWorkbench.exe --selftest`, which builds the real
+window, loads a water geometry and prints what came up. The build fails if that
+line is not printed. `--selftest` is also there for you: run it from a terminal
+if you ever want to see what the program thinks it has.
+
 ## Installing Avogadro 2 (Windows)
 
 Download the installer from <https://two.avogadro.cc/>. The 2.1.0 release file is
