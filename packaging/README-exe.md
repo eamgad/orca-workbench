@@ -1,4 +1,4 @@
-# ORCA Workbench 1.5.2
+# ORCA Workbench 1.5.3
 
 One file. Double-click `ORCAWorkbench.exe`. No Python needed.
 
@@ -28,6 +28,25 @@ A single window for running ORCA 7 jobs on a molecule you already have as an
   the input, and after a job the coordinates ORCA reports are sent over.
 - The window is bold throughout, and it opens at a size that fits the screen it
   launches on, remembering the size and place you leave it at.
+
+## New in 1.5.3: finding orca_plot, and a message that helps
+
+In 1.5.2 the orbital button looked for `orca_plot` only in the folder named in
+Settings > Programs. With that setting empty, the window said "orca_plot was not
+found beside orca: looked for no ORCA path is set", which is not a sentence and
+did not say what to do.
+
+- **It now looks where your runs actually get ORCA from.** First beside the
+  `orca.exe` set in Settings > Programs when one is set, then beside the ORCA
+  this app found by itself, then in the usual install folders (including
+  `C:\ORCA_7.0`). The window says which path it used.
+- **The message names every place it looked**, in the order it looked, and the
+  one setting that would fix it, in plain words.
+- **When `orca_plot` really is absent it offers the other route in the same
+  message**: press **Write a plot job...** instead, which has ORCA write both
+  cubes itself during a single-point run and needs no `orca_plot` at all.
+
+Nothing else changed.
 
 ## New in 1.5.2: the window opens at a size that fits the screen
 

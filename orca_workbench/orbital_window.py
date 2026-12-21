@@ -112,7 +112,7 @@ class OrbitalWindow(QDialog):
         homo: orbitals.Orbital,
         lumo: orbitals.Orbital | None,
         output_path: str | None,
-        orca_path: str | None,
+        orca_paths,
         bridge=None,
         plotter=None,
         atoms=None,
@@ -127,7 +127,8 @@ class OrbitalWindow(QDialog):
         self.output_text = output_text or ""
         self.log_lines: list[str] = []
         self.log_path = ""
-        self.orca_path = orca_path
+        self.orca_paths = ([orca_paths] if isinstance(orca_paths, str)
+                           else list(orca_paths or []))
         self.bridge = bridge
         self._plotter = plotter
         self.cubes: dict[str, str] = {}
@@ -237,7 +238,7 @@ class OrbitalWindow(QDialog):
             with open(path, "w", encoding="utf-8") as handle:
                 handle.write("ORCA Workbench: HOMO/LUMO picture log\n")
                 handle.write(f"output: {self.output_path}\n")
-                handle.write(f"orca: {self.orca_path}\n")
+                handle.write(f"orca: {', '.join(self.orca_paths) or '(none)'}\n")
                 handle.write(f"gbw: {self._gbw or '(none found)'}\n")
                 handle.write(f"orca_plot: {self._orca_plot or '(none found)'}\n")
                 handle.write("\n".join(self.log_lines))
@@ -270,14 +271,15 @@ class OrbitalWindow(QDialog):
             )
             self._write_log()
             return
-        self._orca_plot, tried = orbitals.find_orca_plot(self.orca_path)
+        self._orca_plot, tried = orbitals.find_orca_plot(self.orca_paths)
         if not self._orca_plot:
-            self._log(f"no orca_plot beside {self.orca_path}; tried {tried}")
+            self._log(f"no orca_plot beside {self.orca_paths}; tried {tried}")
             self.show_problem(
-                orbitals.MISSING_ORCA_PLOT.format(
-                    tried=", ".join(tried) if tried else "no ORCA path is set"
-                )
+                orbitals.missing_orca_plot_message(tried, self.orca_paths)
             )
+            # The plot job route needs no orca_plot, so put it in reach.
+            self.plot_job_button.setDefault(True)
+            self.plot_job_button.setFocus()
             self._write_log()
             return
 

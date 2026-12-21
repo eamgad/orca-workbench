@@ -984,13 +984,30 @@ class MainWindow(QMainWindow):
         for action in self.analysis_actions.values():
             action.setEnabled(loaded)
 
+    def orca_search_paths(self) -> list[str]:
+        """Every orca.exe worth looking beside, in the order the app uses them.
+
+        The runner takes the configured path when it is set, otherwise whatever
+        find_orca() turns up; orca_plot sits in that same folder, so the
+        orbital window has to look in the same places the runs actually use.
+        """
+        paths: list[str] = []
+        configured = self.settings.orca_path().strip()
+        if configured:
+            paths.append(configured)
+        found, tried = find_orca()
+        if found:
+            paths.append(found)
+        paths.extend(tried)
+        return paths
+
     def open_analysis(self, key: str) -> None:
         result = getattr(self, "_last_result", None)
         text = result.output_text if result is not None else ""
         AnalysisDialog(
             analysis.section(key, text or ""), self,
             output_path=getattr(result, "log_path", None),
-            orca_path=self.settings.orca_path(),
+            orca_paths=self.orca_search_paths(),
             bridge=self.avogadro_bridge,
             output_text=text or "",
         ).exec()

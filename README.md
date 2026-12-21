@@ -265,8 +265,9 @@ pictures cannot be confused, and **Save PNG** writes both panels with their
 labels and the isovalue on one sheet.
 
 When a step cannot happen the window names it: the `.gbw` missing beside the
-output (and where it looked), `orca_plot` missing beside `orca.exe` (and the
-paths tried), Avogadro not running, an Avogadro older than 2.1 with no
+output (and where it looked), `orca_plot` missing beside every `orca.exe` the
+app knows about (the one in Settings, the one it found itself, the usual install
+folders) with each path tried and the `Write a plot job...` route offered, Avogadro not running, an Avogadro older than 2.1 with no
 `renderCube`, or `orca_plot` finishing without a cube (with what it printed).
 
 **Write a plot job...** is the other documented route, for when `orca_plot`
@@ -328,7 +329,7 @@ every value in the summary reads "not reported".
 python -m unittest discover -s tests -t .
 ```
 
-279 tests, about 80 seconds. They cover:
+286 tests, about 80 seconds. They cover:
 
 - one test per parser function, plus the cases where a value is absent, printed
   twice, or printed per spin. The parsers for optimisation, frequency,

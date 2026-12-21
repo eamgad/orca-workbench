@@ -101,6 +101,33 @@ class OrcaPlotLocationTests(unittest.TestCase):
         self.assertIsNone(found)
         self.assertEqual(tried, [])
 
+    def test_found_beside_the_second_orca_it_knows_about(self):
+        with tempfile.TemporaryDirectory() as one, tempfile.TemporaryDirectory() as two:
+            plot = os.path.join(two, "orca_plot.exe")
+            open(plot, "w").close()
+            found, tried = orbitals.find_orca_plot(
+                [os.path.join(one, "orca.exe"), os.path.join(two, "orca.exe")]
+            )
+            self.assertEqual(found, plot)
+            self.assertTrue(any(one in path for path in tried))
+
+    def test_same_folder_is_not_looked_in_twice(self):
+        with tempfile.TemporaryDirectory() as folder:
+            orca = os.path.join(folder, "orca.exe")
+            found, tried = orbitals.find_orca_plot([orca, orca, os.path.join(folder, ".", "orca.exe")])
+            self.assertIsNone(found)
+            self.assertEqual(len(tried), 2)  # orca_plot.exe and orca_plot, once
+
+    def test_missing_message_names_the_paths_and_the_way_out(self):
+        text = orbitals.missing_orca_plot_message(
+            ["C:\\ORCA_7.0\\orca_plot.exe"], ["C:\\ORCA_7.0\\orca.exe"]
+        )
+        self.assertIn("C:\\ORCA_7.0\\orca_plot.exe", text)
+        self.assertIn("C:\\ORCA_7.0\\orca.exe", text)
+        self.assertIn("Settings > Programs", text)
+        self.assertIn("Write a plot job", text)
+        self.assertNotIn("no ORCA path is set", text)
+
 
 class InputFileTests(unittest.TestCase):
     """The input file from manual section 9.2.7.7, line for line."""
@@ -345,6 +372,20 @@ class WindowTests(unittest.TestCase):
         self.assertIn("water.gbw", window.message)
         self.assertIn(".gbw", window.message)
 
+    def test_orca_plot_missing_offers_the_plot_job(self):
+        with tempfile.TemporaryDirectory() as folder:
+            out = os.path.join(folder, "water.out")
+            open(out, "w").close()
+            open(os.path.join(folder, "water.gbw"), "w").close()
+            open(os.path.join(folder, "orca.exe"), "w").close()
+            window = OrbitalWindow(HOMO, LUMO, out, [os.path.join(folder, "orca.exe")],
+                                   atoms=ATOMS, output_text=OPT_FREQ)
+            window.draw()
+            self.assertIn("Write a plot job", window.message)
+            self.assertIn("orca_plot.exe", window.message)
+            self.assertTrue(window.plot_job_button.isDefault())
+            self.assertTrue(window.plot_job_button.isEnabled())
+
     def test_missing_orca_plot_says_where_it_looked(self):
         with tempfile.TemporaryDirectory() as folder:
             out = os.path.join(folder, "water.out")
@@ -517,6 +558,41 @@ class DiagnosticsTests(unittest.TestCase):
             self.assertIn("coordinates", window.message)
 
 
+class SearchPathTests(unittest.TestCase):
+    """The orbital window looks where the runs actually get ORCA from."""
+
+    def test_the_resolved_orca_is_among_the_places_looked(self):
+        from PySide6.QtCore import QSettings
+
+        from orca_workbench.main_window import MainWindow
+        from orca_workbench.settings import Settings
+
+        with tempfile.TemporaryDirectory() as folder:
+            settings = Settings(QSettings(os.path.join(folder, "s.ini"),
+                                          QSettings.Format.IniFormat))
+            window = MainWindow(settings)
+            paths = window.orca_search_paths()
+            window.close()
+        self.assertTrue(paths)
+        # the usual install folders come from the same search the runner uses
+        self.assertTrue(any("ORCA" in path.upper() for path in paths))
+
+    def test_a_configured_orca_comes_first(self):
+        from PySide6.QtCore import QSettings
+
+        from orca_workbench.main_window import MainWindow
+        from orca_workbench.settings import Settings
+
+        with tempfile.TemporaryDirectory() as folder:
+            settings = Settings(QSettings(os.path.join(folder, "s.ini"),
+                                          QSettings.Format.IniFormat))
+            settings.set_orca_path(r"C:\ORCA_7.0\orca.exe")
+            window = MainWindow(settings)
+            paths = window.orca_search_paths()
+            window.close()
+        self.assertEqual(paths[0], r"C:\ORCA_7.0\orca.exe")
+
+
 class AnalysisWiringTests(unittest.TestCase):
     def test_mo_section_marks_homo_and_lumo(self):
         section = analysis.mo_energy(OPT_FREQ)
@@ -539,7 +615,8 @@ class AnalysisWiringTests(unittest.TestCase):
 
     def test_button_builds_the_window_with_the_marks(self):
         dialog = AnalysisDialog(analysis.mo_energy(OPT_FREQ), None,
-                                output_path="/tmp/water.out", orca_path="/tmp/orca.exe",
+                                output_path="/tmp/water.out",
+                                orca_paths=["/tmp/orca.exe"],
                                 output_text=OPT_FREQ)
         window = dialog.make_orbital_window()
         self.assertIsNotNone(window)

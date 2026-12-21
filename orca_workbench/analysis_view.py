@@ -70,12 +70,12 @@ class AnalysisDialog(QDialog):
     """One analysis view: a sortable table, or the reason there is none."""
 
     def __init__(self, section: AnalysisSection, parent=None, *,
-                 output_path: str | None = None, orca_path: str | None = None,
+                 output_path: str | None = None, orca_paths=(),
                  bridge=None, output_text: str = "") -> None:
         super().__init__(parent)
         self.section = section
         self.output_path = output_path
-        self.orca_path = orca_path
+        self.orca_paths = list(orca_paths or [])
         self.output_text = output_text or ""
         self.bridge = bridge
         self.orbital_window = None
@@ -205,7 +205,7 @@ class AnalysisDialog(QDialog):
             return None
         homo, lumo = payload
         return OrbitalWindow(
-            homo, lumo, self.output_path, self.orca_path,
+            homo, lumo, self.output_path, self.orca_paths,
             bridge=self.bridge, parent=self,
             atoms=orca_parser.parse_cartesian_coordinates(self.output_text) or [],
             output_text=self.output_text,

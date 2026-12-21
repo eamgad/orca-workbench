@@ -171,19 +171,37 @@ def expected_gbw(output_path: str | None) -> str:
     return os.path.splitext(output_path)[0] + ".gbw"
 
 
-def find_orca_plot(orca_path: str | None) -> tuple[str | None, list[str]]:
-    """orca_plot sits beside orca itself; look there and nowhere else."""
+def _as_paths(orca_paths) -> list[str]:
+    if not orca_paths:
+        return []
+    if isinstance(orca_paths, str):
+        return [orca_paths]
+    return [path for path in orca_paths if path]
+
+
+def find_orca_plot(orca_paths) -> tuple[str | None, list[str]]:
+    """orca_plot sits beside orca itself: look beside every orca we know about.
+
+    ``orca_paths`` is one path or several: the orca.exe in Settings, the one the
+    runner actually found, and the usual install locations. Returns the path it
+    used and every place it looked, in the order it looked, so the window can
+    name them.
+    """
     tried: list[str] = []
-    if not orca_path:
-        return None, tried
-    folder = os.path.dirname(os.path.abspath(orca_path))
-    names = ["orca_plot.exe", "orca_plot"] if os.name == "nt" else ["orca_plot",
-                                                                    "orca_plot.exe"]
-    for name in names:
-        candidate = os.path.join(folder, name)
-        tried.append(candidate)
-        if os.path.isfile(candidate):
-            return candidate, tried
+    seen: set[str] = set()
+    for orca_path in _as_paths(orca_paths):
+        folder = os.path.dirname(os.path.abspath(orca_path))
+        key = os.path.normcase(folder)
+        if key in seen:
+            continue
+        seen.add(key)
+        names = (["orca_plot.exe", "orca_plot"] if os.name == "nt"
+                 else ["orca_plot", "orca_plot.exe"])
+        for name in names:
+            candidate = os.path.join(folder, name)
+            tried.append(candidate)
+            if os.path.isfile(candidate):
+                return candidate, tried
     return None, tried
 
 
@@ -497,11 +515,20 @@ MISSING_GBW = (
     "(any SCF job leaves a .gbw) and press this button on that run."
 )
 
-MISSING_ORCA_PLOT = (
-    "orca_plot was not found beside orca: looked for {tried}. It ships with "
-    "ORCA in the same folder as orca.exe, so either that folder is not the one "
-    "in Settings > Programs, or this ORCA install is incomplete."
-)
+def missing_orca_plot_message(tried: list[str], orca_paths) -> str:
+    """What to say when no orca_plot was found: where, and what to do instead."""
+    places = "\n".join(f"  {path}" for path in tried) if tried else "  (nowhere: no ORCA path is known yet)"
+    used = ", ".join(_as_paths(orca_paths)) or "none"
+    return (
+        "orca_plot was not found. This window looked beside the ORCA program it "
+        f"knows about ({used}), at these files:\n{places}\n\n"
+        "orca_plot ships in the same folder as orca.exe. If ORCA is installed "
+        "somewhere else, set the orca.exe path in Settings > Programs and press "
+        "Draw both again.\n\n"
+        "You do not need orca_plot at all for the other route: press "
+        "Write a plot job... below. That writes a single-point input with a "
+        "%plots block, so ORCA itself writes both cubes when you run it."
+    )
 
 NO_GEOMETRY = (
     "This output has no coordinates this window could read, and the cube box is "
