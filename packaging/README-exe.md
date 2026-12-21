@@ -1,4 +1,4 @@
-# ORCA Workbench 1.5.4
+# ORCA Workbench 1.5.5
 
 One file. Double-click `ORCAWorkbench.exe`. No Python needed.
 
@@ -28,6 +28,46 @@ A single window for running ORCA 7 jobs on a molecule you already have as an
   the input, and after a job the coordinates ORCA reports are sent over.
 - The window is bold throughout, and it opens at a size that fits the screen it
   launches on, remembering the size and place you leave it at.
+
+## New in 1.5.5: the IR y axis, a wavenumber axis that starts at zero, and no fake that turns
+
+**The IR spectrum can now show three quantities**, picked from a **Y axis** box,
+and whichever you pick is named on the plot and on the CSV:
+
+- *Intensity (km/mol)*: the `Int` column of ORCA's IR SPECTRUM table, exactly as
+  ORCA printed it, broadened with the line shape and width you chose. Nothing is
+  converted.
+- *Molar absorption (L mol\*\*-1 cm\*\*-1)*: ORCA's own `eps` column, one value per
+  mode, drawn with a unit-height line shape of the width you chose, so an
+  isolated band peaks at the printed eps. This is the quantity you compare with
+  a measured spectrum. The app applies no conversion of its own: the **eps
+  factor** box multiplies eps before drawing, and 1 means ORCA's numbers
+  unconverted. Use it if your own convention differs, and the factor used is
+  printed on the plot.
+- *Transmittance (%)*: computed from that absorption curve by Beer-Lambert,
+  T = 100 x 10^(-eps x c x l). The two numbers it needs are boxes that appear
+  when you pick it: **c (mol/L)**, starting at 1, and **l (cm)**, starting at 10.
+  Nothing is assumed behind your back, and the caption repeats the values used.
+
+The caption under the plot says which column was read, what was done to it and
+with what width, and that ORCA calculated the intensities rather than measuring
+them. In transmittance mode the Draw control is disabled, because a transmission
+curve is not a sum of peak heights, and its tooltip says so.
+
+**The wavenumber axis starts at 0.** It used to pad around the data, which on a
+run with an imaginary mode left the axis running to a negative wavenumber where
+there is nothing to show. Now the axis covers the real modes and the two ends
+are editable boxes (**x from**, **to**), like the other fields. An imaginary mode
+is named in the note under the plot with its value instead of being drawn on an
+axis where it has no meaning.
+
+**The HOMO and LUMO panels never pretend to turn.** If you pick *Avogadro* as the
+renderer, the picture is a still image from Avogadro's own window, and the panel
+now says so in plain words: the heading reads "still picture from Avogadro
+(cannot be turned here)", each panel carries the same line under it, clicking
+the picture explains it, and **Reset view** is disabled because it does nothing
+there. The renderer is also no longer remembered between windows: every new
+window opens on *This window*, where dragging really does turn the orbitals.
 
 ## New in 1.5.4: turn the orbitals with the mouse
 

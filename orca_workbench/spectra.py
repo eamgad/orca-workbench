@@ -22,6 +22,11 @@ class Peak:
     height: float
     label: str = ""
     imaginary: bool = False
+    # ORCA's own molar absorption coefficient for this mode, in L mol**-1
+    # cm**-1, taken from the "eps" column of the IR SPECTRUM table. Kept beside
+    # the intensity so the absorption axis plots ORCA's number, not one this
+    # app worked out.
+    epsilon: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -60,18 +65,29 @@ def ir_spectrum(frequencies, ir_modes, raman_modes=None) -> Spectrum | None:
     the run has. Returns None when there is nothing with an intensity."""
     if ir_modes:
         peaks = tuple(
-            Peak(row.frequency, row.intensity, f"{row.mode}", row.frequency < 0)
+            Peak(row.frequency, row.intensity, f"{row.mode}", row.frequency < 0,
+                 getattr(row, "epsilon", 0.0))
             for row in ir_modes
         )
-        low, high = _axis_range([peak.position for peak in peaks])
+        # The axis covers the real modes: a negative wavenumber is not a place
+        # on a spectrum, so the default range starts at zero rather than
+        # following an imaginary mode down to -250 cm**-1.
+        real = [peak.position for peak in peaks if peak.position > 0.0]
+        if real:
+            high = max(real) * 1.06
+            low = 0.0
+        else:
+            low, high = _axis_range([peak.position for peak in peaks])
         imaginary = [peak for peak in peaks if peak.imaginary]
         notes = [
             "Intensities are ORCA's own IR intensities, in km/mol.",
         ]
         if imaginary:
+            listed = ", ".join(f"{peak.position:.1f}" for peak in imaginary)
             notes.append(
-                f"{len(imaginary)} imaginary mode(s) are drawn at their negative "
-                "wavenumber, in red, so they are visible and not dropped."
+                f"{len(imaginary)} imaginary mode(s) at {listed} cm**-1: they are "
+                "in the table and not drawn on this axis, which starts at 0. Set "
+                "the left end below zero to see them."
             )
         caption = (
             "IR intensities in km/mol, read from the IR SPECTRUM table ORCA "
@@ -205,25 +221,104 @@ def nmr_spectrum(shieldings, element: str, reference: float | None) -> Spectrum 
 
 
 def broaden(peaks, x_range, function: str = GAUSSIAN, fwhm: float = DEFAULT_FWHM,
-            points: int = 1200):
+            points: int = 1200, attribute: str = "height"):
     """The broadened curve, as (xs, ys) with xs running low to high."""
     low, high = x_range
     if high <= low:
         high = low + 1.0
     fwhm = max(float(fwhm), 1e-6)
+    # A narrow band must not fall between two samples: keep at least eight
+    # points across its half width so a sharp line still reaches its height.
+    needed = int((high - low) / max(fwhm / 8.0, 1e-9)) + 1
+    points = max(int(points), min(needed, 20000))
     xs = [low + (high - low) * index / (points - 1) for index in range(points)]
-    ys = [0.0] * points
+    # Sample each mode's own position too, so a sharp band reaches the height
+    # the calculation gave it instead of whatever the nearest sample allows.
+    inside = {round(peak.position, 9) for peak in peaks if low < peak.position < high}
+    if inside:
+        xs = sorted(set(xs) | inside)
+    ys = [0.0] * len(xs)
     for peak in peaks:
         for index, x in enumerate(xs):
             delta = x - peak.position
+            height = getattr(peak, attribute)
             if function == LORENTZIAN:
                 half = fwhm / 2.0
-                ys[index] += peak.height * half * half / (delta * delta + half * half)
+                ys[index] += height * half * half / (delta * delta + half * half)
             else:
-                ys[index] += peak.height * math.exp(
+                ys[index] += height * math.exp(
                     -4.0 * math.log(2.0) * (delta / fwhm) ** 2
                 )
     return xs, ys
+
+
+# ----------------------------------------------------------------------
+# what the y axis can be, for an IR trace
+# ----------------------------------------------------------------------
+IR_INTENSITY = "intensity"
+IR_ABSORPTION = "absorption"
+IR_TRANSMITTANCE = "transmittance"
+
+IR_QUANTITIES = (
+    (IR_INTENSITY, "Intensity (km/mol)"),
+    (IR_ABSORPTION, "Molar absorption (L mol**-1 cm**-1)"),
+    (IR_TRANSMITTANCE, "Transmittance (%)"),
+)
+
+# Beer-Lambert needs a concentration and a path length. These are the starting
+# values, not measurements of anything: a 0.01 mol/L solution in a 1 mm cell.
+DEFAULT_CONCENTRATION = 1.0      # mol/L
+DEFAULT_PATH_CM = 10.0           # cm
+
+ABSORPTION_NOTE = (
+    "Absorption is ORCA's own eps column, one value per mode, drawn with a "
+    "unit-height line shape of the width you chose, so an isolated band peaks at "
+    "the printed eps. The app applies no conversion of its own: the factor is "
+    "yours to set, and 1 means ORCA's numbers unconverted."
+)
+
+TRANSMITTANCE_NOTE = (
+    "Transmittance is computed from that absorption curve by Beer-Lambert, "
+    "T = 100 x 10**(-eps x c x l), with the concentration and path length you "
+    "set. ORCA calculated the intensities; nothing here is measured, and the "
+    "band width is the one you chose, not an instrument's."
+)
+
+
+def transmittance(epsilon_ys, concentration: float, path_cm: float):
+    """T% = 100 * 10**(-eps * c * l). eps in L mol**-1 cm**-1, c in mol/L."""
+    factor = max(float(concentration), 0.0) * max(float(path_cm), 0.0)
+    return [100.0 * (10.0 ** (-max(value, 0.0) * factor)) for value in epsilon_ys]
+
+
+def ir_curve(spectrum, function: str, fwhm: float, quantity: str = IR_INTENSITY,
+             concentration: float = DEFAULT_CONCENTRATION,
+             path_cm: float = DEFAULT_PATH_CM, points: int = 1200,
+             factor: float = 1.0):
+    """The curve and the words for one choice of y axis.
+
+    Returns (xs, ys, y_label, caption). The x axis is the spectrum's own range,
+    which the window can narrow or widen.
+    """
+    if quantity == IR_ABSORPTION:
+        xs, ys = broaden(spectrum.peaks, spectrum.x_range, function, fwhm,
+                         points, attribute="epsilon")
+        ys = [value * float(factor) for value in ys]
+        return (xs, ys, "Molar absorption (L mol**-1 cm**-1)",
+                ABSORPTION_NOTE + f" Factor applied here: {factor:g}.")
+    if quantity == IR_TRANSMITTANCE:
+        xs, eps = broaden(spectrum.peaks, spectrum.x_range, function, fwhm,
+                          points, attribute="epsilon")
+        eps = [value * float(factor) for value in eps]
+        return (xs, transmittance(eps, concentration, path_cm), "Transmittance (%)",
+                TRANSMITTANCE_NOTE
+                + f" Here c = {concentration:g} mol/L, l = {path_cm:g} cm, "
+                  f"factor {factor:g}.")
+    xs, ys = broaden(spectrum.peaks, spectrum.x_range, function, fwhm, points)
+    return xs, ys, "Intensity (km/mol)", (
+        "Intensity in km/mol, read from the IR SPECTRUM table ORCA printed, and "
+        "broadened with the line shape and width you chose."
+    )
 
 
 def csv_rows(xs, ys) -> list[tuple[str, str]]:

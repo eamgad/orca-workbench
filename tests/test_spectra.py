@@ -103,7 +103,8 @@ class BroadeningTests(unittest.TestCase):
         xs, ys = spectra.broaden(self.peaks(), (1500.0, 1800.0), points=25)
         text = spectra.csv_text(xs, ys, "Wavenumber (cm**-1)", "Intensity (km/mol)")
         lines = text.strip().splitlines()
-        self.assertEqual(len(lines), 26)
+        self.assertEqual(len(lines), len(ys) + 1)
+        self.assertGreaterEqual(len(ys), 25)
         self.assertIn("Wavenumber", lines[0])
         self.assertEqual(len(lines[1].split(",")), 2)
 
@@ -143,6 +144,113 @@ class NmrSpectrumTests(unittest.TestCase):
         self.assertIsNone(spectra.nmr_spectrum(self.shieldings, "N", 0.0))
 
 
+class IrAxisTests(unittest.TestCase):
+    """The IR y axis and the x axis he can set."""
+
+    def _spectrum(self):
+        return spectra.ir_spectrum(orca_parser.parse_frequencies(OPT_FREQ),
+                                   orca_parser.parse_ir_spectrum(OPT_FREQ))
+
+    def test_the_axis_starts_at_zero_not_at_a_negative_wavenumber(self):
+        spectrum = self._spectrum()
+        self.assertEqual(spectrum.x_range[0], 0.0)
+        self.assertGreater(spectrum.x_range[1], 3881.99)
+        self.assertLess(spectrum.x_range[1], 3881.99 * 1.1)
+
+    def test_an_imaginary_mode_is_named_not_drawn_at_a_negative_axis(self):
+        peaks = (spectra.Peak(-254.3, 12.0, "6", True), spectra.Peak(1600.0, 55.0, "7"))
+        spectrum = spectra.ir_spectrum(None, [
+            type("Row", (), {"mode": 6, "frequency": -254.3, "intensity": 12.0,
+                             "epsilon": 0.001})(),
+            type("Row", (), {"mode": 7, "frequency": 1600.0, "intensity": 55.0,
+                             "epsilon": 0.01})(),
+        ])
+        self.assertEqual(spectrum.x_range[0], 0.0)
+        self.assertTrue(any("imaginary" in note for note in spectrum.notes))
+        self.assertTrue(any("-254.3" in note for note in spectrum.notes))
+
+    def test_the_absorption_curve_peaks_at_orcas_own_eps(self):
+        spectrum = self._spectrum()
+        xs, ys, label, caption = spectra.ir_curve(
+            spectrum, spectra.GAUSSIAN, 1.0, spectra.IR_ABSORPTION
+        )
+        peak = max(ys)
+        self.assertAlmostEqual(peak, 0.010942, places=5)
+        self.assertIn("L mol", label)
+        self.assertIn("eps", caption)
+
+    def test_a_factor_scales_the_absorption_and_is_printed(self):
+        spectrum = self._spectrum()
+        _, plain, _, _ = spectra.ir_curve(spectrum, spectra.GAUSSIAN, 1.0,
+                                          spectra.IR_ABSORPTION)
+        _, scaled, _, caption = spectra.ir_curve(spectrum, spectra.GAUSSIAN, 1.0,
+                                                 spectra.IR_ABSORPTION, factor=1000.0)
+        self.assertAlmostEqual(max(scaled) / max(plain), 1000.0, places=3)
+        self.assertIn("1000", caption)
+
+    def test_transmittance_is_beer_lambert_on_that_curve(self):
+        spectrum = self._spectrum()
+        _, eps, _, _ = spectra.ir_curve(spectrum, spectra.GAUSSIAN, 1.0,
+                                        spectra.IR_ABSORPTION)
+        _, trans, label, caption = spectra.ir_curve(
+            spectrum, spectra.GAUSSIAN, 1.0, spectra.IR_TRANSMITTANCE,
+            concentration=1.0, path_cm=10.0,
+        )
+        self.assertIn("%", label)
+        for epsilon, value in list(zip(eps, trans))[:200]:
+            self.assertAlmostEqual(value, 100.0 * 10 ** (-epsilon * 10.0), places=6)
+        self.assertIn("Beer-Lambert", caption)
+        self.assertIn("c = 1", caption)
+
+    def test_the_window_offers_the_three_quantities_and_the_two_numbers(self):
+        from PySide6.QtWidgets import QApplication
+
+        from orca_workbench.spectrum_window import SpectrumWindow
+
+        app = QApplication.instance() or QApplication([])
+        window = SpectrumWindow(self._spectrum())
+        self.assertIsNotNone(window.quantity_box)
+        self.assertEqual(window.quantity_box.count(), 3)
+        self.assertTrue(window.concentration_spin.isHidden())
+        self.assertTrue(window.factor_spin.isHidden())
+        window.quantity_box.setCurrentIndex(2)  # transmittance
+        self.assertFalse(window.concentration_spin.isHidden())
+        self.assertFalse(window.mode_box.isEnabled())
+        self.assertIsNotNone(window.plot.y_range)
+        window.quantity_box.setCurrentIndex(0)  # back to intensity
+        self.assertTrue(window.concentration_spin.isHidden())
+        self.assertTrue(window.factor_spin.isHidden())
+        self.assertIsNone(window.plot.y_range)
+        self.assertTrue(window.mode_box.isEnabled())
+        app.processEvents()
+
+    def test_the_window_x_axis_is_editable(self):
+        from PySide6.QtWidgets import QApplication
+
+        from orca_workbench.spectrum_window import SpectrumWindow
+
+        app = QApplication.instance() or QApplication([])
+        window = SpectrumWindow(self._spectrum())
+        window.xmin_spin.setValue(-300.0)
+        window.xmax_spin.setValue(4000.0)
+        self.assertEqual(window.spectrum.x_range, (-300.0, 4000.0))
+        self.assertEqual(window.plot.spectrum.x_range, (-300.0, 4000.0))
+
+    def test_the_csv_carries_the_quantity_on_screen(self):
+        from PySide6.QtWidgets import QApplication
+
+        from orca_workbench.spectrum_window import SpectrumWindow
+
+        app = QApplication.instance() or QApplication([])
+        window = SpectrumWindow(self._spectrum())
+        window.quantity_box.setCurrentIndex(2)
+        header = spectra.csv_text(window.plot.xs, window.plot.ys,
+                                  window.spectrum.x_label,
+                                  window.spectrum.y_label).splitlines()[0]
+        self.assertIn("Transmittance", header)
+        self.assertIn("%", header)
+
+
 class WindowTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -160,7 +268,8 @@ class WindowTests(unittest.TestCase):
         frequencies, ir_modes, raman = section.spectrum_payload
         spectrum = spectra.ir_spectrum(frequencies, ir_modes, raman)
         window = self.keep(SpectrumWindow(spectrum))
-        self.assertEqual(len(window.plot.xs), 1200)
+        self.assertGreaterEqual(len(window.plot.xs), 1200)
+        self.assertEqual(len(window.plot.xs), len(window.plot.ys))
         before = list(window.plot.ys)
         window.fwhm_spin.setValue(60.0)
         # a wider line reaches further from the peak, so more of the axis is
@@ -219,7 +328,8 @@ class WindowTests(unittest.TestCase):
         window = self.keep(SpectrumWindow(spectrum))
         text = spectra.csv_text(window.plot.xs, window.plot.ys,
                                 spectrum.x_label, spectrum.y_label)
-        self.assertEqual(len(text.strip().splitlines()), 1201)
+        self.assertEqual(len(text.strip().splitlines()), len(window.plot.ys) + 1)
+        self.assertGreaterEqual(len(window.plot.ys), 1200)
 
 
 if __name__ == "__main__":

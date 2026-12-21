@@ -214,11 +214,21 @@ table.
 
 The IR / Raman view and the NMR view carry a **Draw spectrum** button:
 
-- **IR**: intensity in km/mol from ORCA's own IR SPECTRUM table, on a
-  wavenumber axis that runs high to low. When the run has Raman activity but no
-  IR intensities, the Raman activity is plotted instead and labelled as such. A
-  run with neither says so instead of drawing an empty axis. Imaginary modes are
-  drawn at their negative wavenumber and marked, never dropped.
+- **IR**: three choices of y axis, named on the plot. *Intensity (km/mol)* is
+  the `Int` column of ORCA's IR SPECTRUM table exactly as printed. *Molar
+  absorption (L mol\*\*-1 cm\*\*-1)* is the `eps` column, which is the quantity
+  comparable with a measured spectrum. *Transmittance (%)* is computed from that
+  absorption curve by Beer-Lambert, T = 100 x 10^(-eps x c x l), with the
+  concentration and path length you type in the two boxes that appear beside it
+  (1 mol/L and 10 cm to start with). The caption under each plot states which
+  number came from where.
+- **IR, the axis**: the wavenumber axis starts at 0 and runs high to low, and
+  the two ends are editable boxes, so the view can be narrowed to the region you
+  care about. An imaginary mode is not drawn at a negative wavenumber: it is
+  named in the note under the plot, with its value, and left off the axis.
+- **IR, when the run has no IR intensities**: the Raman activity is plotted
+  instead and labelled as such. A run with neither says so instead of drawing an
+  empty axis.
 - **NMR**: ORCA prints absolute shieldings, not shifts, so the window forms the
   shift itself as reference minus shielding. There is a reference box per
   element and a separate trace for each element. The defaults are published TMS
@@ -231,6 +241,10 @@ The IR / Raman view and the NMR view carry a **Draw spectrum** button:
 - Both: Gaussian or Lorentzian broadening with an editable FWHM, sticks or a
   broadened curve, PNG export, and a CSV of the plotted points. The caption on
   the figure states what was plotted, the broadening used and the reference.
+
+![the IR spectrum as molar absorption, with the quantity and its units on the plot](screenshot_ir_absorption.png)
+
+![the same spectrum as transmittance, with the concentration and path length it used](screenshot_ir_transmittance.png)
 
 ### Rotating the orbitals
 

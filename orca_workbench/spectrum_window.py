@@ -1,6 +1,7 @@
 """The window that draws a spectrum, with its broadening controls and export."""
 from __future__ import annotations
 
+import dataclasses
 import os
 
 from PySide6.QtCore import Qt
@@ -9,6 +10,7 @@ from PySide6.QtWidgets import (
     QLineEdit, QMessageBox, QPushButton, QVBoxLayout,
 )
 
+from . import spectra
 from .plot_widget import SpectrumPlot
 from .spectra import (
     FUNCTIONS, DEFAULT_FWHM, NO_REFERENCE_MESSAGE, TMS_NOTE, Spectrum, csv_text,
@@ -36,6 +38,9 @@ class SpectrumWindow(QDialog):
         self.setWindowTitle(f"{spectrum.title}")
         self.resize(880, 640)
         self.spectrum = spectrum
+        self.base_spectrum = spectrum
+        # An IR trace carries ORCA's eps column, so the y axis can be chosen.
+        self.is_ir = any(getattr(peak, "epsilon", 0.0) > 0.0 for peak in spectrum.peaks)
         self.elements = list(elements)
         self.references = dict(references or {})
         self.builder = builder
@@ -92,6 +97,74 @@ class SpectrumWindow(QDialog):
         controls.addStretch(1)
         layout.addLayout(controls)
 
+        # The IR window gets a second row: what the y axis shows, and the two
+        # numbers Beer-Lambert needs when it is transmittance.
+        self.quantity_box = None
+        self.factor_spin = None
+        self.concentration_spin = None
+        self.path_spin = None
+        self.xmin_spin = None
+        self.xmax_spin = None
+        if self.is_ir:
+            axis_row = QHBoxLayout()
+            axis_row.addWidget(QLabel("Y axis"))
+            self.quantity_box = QComboBox()
+            for key, label in spectra.IR_QUANTITIES:
+                self.quantity_box.addItem(label, key)
+            axis_row.addWidget(self.quantity_box)
+
+            axis_row.addSpacing(10)
+            self.factor_label = QLabel("eps factor")
+            axis_row.addWidget(self.factor_label)
+            self.factor_spin = QDoubleSpinBox()
+            self.factor_spin.setDecimals(4)
+            self.factor_spin.setRange(0.0001, 1.0e6)
+            self.factor_spin.setValue(1.0)
+            self.factor_spin.setToolTip(
+                "Multiplies ORCA's eps column before it is drawn. 1 means ORCA's "
+                "own numbers, unconverted."
+            )
+            axis_row.addWidget(self.factor_spin)
+
+            axis_row.addSpacing(10)
+            self.concentration_label = QLabel("c (mol/L)")
+            axis_row.addWidget(self.concentration_label)
+            self.concentration_spin = QDoubleSpinBox()
+            self.concentration_spin.setDecimals(3)
+            self.concentration_spin.setRange(0.0001, 100.0)
+            self.concentration_spin.setValue(spectra.DEFAULT_CONCENTRATION)
+            axis_row.addWidget(self.concentration_spin)
+            self.path_label = QLabel("l (cm)")
+            axis_row.addWidget(self.path_label)
+            self.path_spin = QDoubleSpinBox()
+            self.path_spin.setDecimals(2)
+            self.path_spin.setRange(0.001, 1000.0)
+            self.path_spin.setValue(spectra.DEFAULT_PATH_CM)
+            axis_row.addWidget(self.path_spin)
+
+            axis_row.addSpacing(14)
+            axis_row.addWidget(QLabel("x from"))
+            self.xmin_spin = QDoubleSpinBox()
+            self.xmin_spin.setDecimals(1)
+            self.xmin_spin.setRange(-1000.0, 10000.0)
+            self.xmin_spin.setValue(spectrum.x_range[0])
+            axis_row.addWidget(self.xmin_spin)
+            axis_row.addWidget(QLabel("to"))
+            self.xmax_spin = QDoubleSpinBox()
+            self.xmax_spin.setDecimals(1)
+            self.xmax_spin.setRange(-1000.0, 10000.0)
+            self.xmax_spin.setValue(spectrum.x_range[1])
+            axis_row.addWidget(self.xmax_spin)
+            axis_row.addStretch(1)
+            layout.addLayout(axis_row)
+
+            self.quantity_box.currentIndexChanged.connect(self.apply_settings)
+            self.factor_spin.valueChanged.connect(self.apply_settings)
+            self.concentration_spin.valueChanged.connect(self.apply_settings)
+            self.path_spin.valueChanged.connect(self.apply_settings)
+            self.xmin_spin.valueChanged.connect(self.apply_settings)
+            self.xmax_spin.valueChanged.connect(self.apply_settings)
+
         if self.builder is not None:
             how_to = QLabel(TMS_NOTE)
             how_to.setWordWrap(True)
@@ -127,8 +200,73 @@ class SpectrumWindow(QDialog):
     # -- controls ------------------------------------------------------
     def apply_settings(self, *_args) -> None:
         sticks = self.mode_box.currentText() == "Sticks"
+        if self.is_ir:
+            self.apply_ir()
+            return
         self.plot.set_settings(self.function_box.currentText(), self.fwhm_spin.value(),
                                sticks)
+
+    # -- the IR y axis -------------------------------------------------
+    def quantity(self) -> str:
+        if self.quantity_box is None:
+            return spectra.IR_INTENSITY
+        return self.quantity_box.currentData() or spectra.IR_INTENSITY
+
+    def apply_ir(self) -> None:
+        """Recompute the trace for the chosen y axis, range and settings."""
+        quantity = self.quantity()
+        transmittance = quantity == spectra.IR_TRANSMITTANCE
+        for widget in (self.concentration_label, self.concentration_spin,
+                       self.path_label, self.path_spin):
+            widget.setVisible(transmittance)
+        # The factor only means something once eps is on the axis, so both the
+        # box and its label go away rather than sitting there doing nothing.
+        self.factor_label.setVisible(quantity != spectra.IR_INTENSITY)
+        self.factor_spin.setVisible(quantity != spectra.IR_INTENSITY)
+        # Transmittance is not a sum of peak heights, so sticks make no sense
+        # there and the control says why rather than drawing something wrong.
+        self.mode_box.setEnabled(not transmittance)
+        self.mode_box.setToolTip(
+            "Transmittance is a continuous curve, so sticks are not offered here."
+            if transmittance else ""
+        )
+        if transmittance and self.mode_box.currentText() == "Sticks":
+            self.mode_box.setCurrentIndex(0)
+
+        low = self.xmin_spin.value()
+        high = self.xmax_spin.value()
+        if high <= low:
+            high = low + 1.0
+            self.xmax_spin.blockSignals(True)
+            self.xmax_spin.setValue(high)
+            self.xmax_spin.blockSignals(False)
+
+        base = dataclasses.replace(self.base_spectrum, x_range=(low, high))
+        xs, ys, y_label, caption = spectra.ir_curve(
+            base, self.function_box.currentText(), self.fwhm_spin.value(),
+            quantity, self.concentration_spin.value(), self.path_spin.value(),
+            factor=self.factor_spin.value(),
+        )
+        if quantity == spectra.IR_ABSORPTION:
+            peaks = tuple(
+                dataclasses.replace(peak, height=peak.epsilon * self.factor_spin.value())
+                for peak in base.peaks
+            )
+        else:
+            peaks = base.peaks
+        shown = dataclasses.replace(base, y_label=y_label, caption=caption, peaks=peaks)
+        self.spectrum = shown
+        self.plot.spectrum = shown
+        self.plot.curve = (xs, ys)
+        if transmittance and ys:
+            # A transmittance trace sits near 100 per cent; a 0-100 axis would
+            # flatten every band into a straight line.
+            low_y = max(0.0, min(ys) - 5.0)
+            self.plot.y_range = (low_y, 101.0)
+        else:
+            self.plot.y_range = None
+        self.plot.set_settings(self.function_box.currentText(), self.fwhm_spin.value(),
+                               self.mode_box.currentText() == "Sticks")
 
     def reference_text(self, element: str) -> str:
         value = self.references.get(element)

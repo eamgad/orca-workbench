@@ -32,13 +32,22 @@ class SpectrumPlot(QWidget):
         # Set when there is nothing to draw; the widget then says why instead
         # of showing an axis with no meaning.
         self.message = ""
+        # Set by the window when it has computed the curve itself (an
+        # absorption or transmittance trace cannot be a sum of peak heights).
+        self.curve: tuple[list[float], list[float]] | None = None
+        # Set when the y axis must not start at zero: a transmittance trace
+        # lives between 100 and a few per cent, and a 0-100 axis would flatten it.
+        self.y_range: tuple[float, float] | None = None
         self.setMinimumSize(QSize(560, 380))
         self.recompute()
 
     def recompute(self) -> None:
-        self.xs, self.ys = broaden(
-            self.spectrum.peaks, self.spectrum.x_range, self.function, self.fwhm
-        )
+        if self.curve is not None:
+            self.xs, self.ys = self.curve
+        else:
+            self.xs, self.ys = broaden(
+                self.spectrum.peaks, self.spectrum.x_range, self.function, self.fwhm
+            )
         self.update()
 
     def set_settings(self, function: str, fwhm: float, sticks: bool) -> None:
@@ -55,8 +64,9 @@ class SpectrumPlot(QWidget):
             fraction = 1.0 - fraction
         return rect.left() + fraction * rect.width()
 
-    def _y_to_px(self, y: float, rect: QRect, top: float) -> float:
-        fraction = y / top if top > 0 else 0.0
+    def _y_to_px(self, y: float, rect: QRect, top: float, bottom: float = 0.0) -> float:
+        span = top - bottom
+        fraction = (y - bottom) / span if span > 0 else 0.0
         return rect.bottom() - fraction * rect.height()
 
     def paintEvent(self, event) -> None:  # noqa: N802 (Qt name)
@@ -93,23 +103,27 @@ class SpectrumPlot(QWidget):
             spectrum.title,
         )
 
-        top = max(self.ys) * 1.12 if self.ys else 1.0
-        top = top if top > 0 else 1.0
+        if self.y_range is not None:
+            bottom, top = self.y_range
+        else:
+            bottom = 0.0
+            top = max(self.ys) * 1.12 if self.ys else 1.0
+        top = top if top > bottom else bottom + 1.0
 
         # grid and ticks
         painter.setFont(self.font())
         painter.setPen(QPen(GRID, 1))
         for step in range(6):
-            y = top * step / 5.0
-            px = self._y_to_px(y, rect, top)
+            y = bottom + (top - bottom) * step / 5.0
+            px = self._y_to_px(y, rect, top, bottom)
             painter.drawLine(rect.left(), int(px), rect.right(), int(px))
         painter.setPen(QPen(AXIS, 1))
         painter.drawRect(rect)
 
         painter.setPen(INK)
         for step in range(6):
-            y = top * step / 5.0
-            px = self._y_to_px(y, rect, top)
+            y = bottom + (top - bottom) * step / 5.0
+            px = self._y_to_px(y, rect, top, bottom)
             painter.drawText(QRect(6, int(px) - 9, margin_left - 12, 18),
                              Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
                              f"{y:.3g}")
@@ -140,13 +154,13 @@ class SpectrumPlot(QWidget):
             painter.setPen(QPen(STICK, 2))
             for peak in spectrum.peaks:
                 px = self._x_to_px(peak.position, rect)
-                py = self._y_to_px(peak.height, rect, top)
+                py = self._y_to_px(peak.height, rect, top, bottom)
                 painter.setPen(QPen(IMAGINARY if peak.imaginary else STICK, 2))
                 painter.drawLine(int(px), rect.bottom(), int(px), int(py))
         else:
             painter.setPen(QPen(CURVE, 1.8))
             path_points = [
-                (self._x_to_px(x, rect), self._y_to_px(y, rect, top))
+                (self._x_to_px(x, rect), self._y_to_px(y, rect, top, bottom))
                 for x, y in zip(self.xs, self.ys)
             ]
             for index in range(len(path_points) - 1):
