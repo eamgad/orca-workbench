@@ -232,6 +232,16 @@ The IR / Raman view and the NMR view carry a **Draw spectrum** button:
   broadened curve, PNG export, and a CSV of the plotted points. The caption on
   the figure states what was plotted, the broadening used and the reference.
 
+### Where the window opens
+
+The main window opens at about 70% of the available area of the screen it
+launches on, centred, never below 900x640 unless the screen itself is smaller,
+and never larger than that screen. The size and place it is left at are stored
+(`window/size`, `window/position`) and restored next launch, clamped onto the
+screen it opens on. A maximised window is stored at its normal geometry, so it
+always comes back unmaximised. The selftest builds its own window and is
+untouched by any of this.
+
 ### Drawing the HOMO and the LUMO
 
 The MO Energy view carries a **Draw HOMO and LUMO** button. The orbital is not
@@ -318,7 +328,7 @@ every value in the summary reads "not reported".
 python -m unittest discover -s tests -t .
 ```
 
-267 tests, about 72 seconds. They cover:
+279 tests, about 80 seconds. They cover:
 
 - one test per parser function, plus the cases where a value is absent, printed
   twice, or printed per spin. The parsers for optimisation, frequency,

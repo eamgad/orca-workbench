@@ -53,6 +53,7 @@ from .settings import (
     is_runnable,
 )
 from . import analysis
+from . import window_placement
 from .analysis_view import AnalysisDialog
 from .results import job_rows as job_results
 from .summary import SummaryPanel
@@ -1101,5 +1102,9 @@ class MainWindow(QMainWindow):
     def closeEvent(self, event) -> None:
         if self.runner.is_running():
             self.runner.stop()
+        # Remember the size and place to come back to, taking the normal
+        # geometry so a maximised window still remembers a sane one.
+        self.settings.set_window_size(window_placement.remembered_size(self))
+        self.settings.set_window_position(window_placement.remembered_position(self))
         self.settings.sync()
         super().closeEvent(event)

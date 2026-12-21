@@ -1,4 +1,4 @@
-# ORCA Workbench 1.5.1
+# ORCA Workbench 1.5.2
 
 One file. Double-click `ORCAWorkbench.exe`. No Python needed.
 
@@ -26,7 +26,22 @@ A single window for running ORCA 7 jobs on a molecule you already have as an
 - The 3D view drives Avogadro 2 over its own socket: Send to Avogadro pushes the
   geometry across, Take back brings what you edited back into the table and into
   the input, and after a job the coordinates ORCA reports are sent over.
-- The window is bold throughout.
+- The window is bold throughout, and it opens at a size that fits the screen it
+  launches on, remembering the size and place you leave it at.
+
+## New in 1.5.2: the window opens at a size that fits the screen
+
+The window used to open at a fixed 1400x900, which on a small or scaled display
+ran off the edge. It now opens at about 70% of the area of the screen it
+launches on, centred there, and never smaller than a size the panes fit in.
+
+The size and place you leave it at are remembered, so the next launch opens
+where you had it, clamped back onto whatever screen it lands on: a window left
+on a large monitor opens fitting a smaller one, and a window left half off the
+edge comes back fully on screen. A maximised window is remembered at its normal
+size, because the window does not open maximised.
+
+This version changes nothing else.
 
 ## New in 1.5.1: HOMO and LUMO pictures, and what 1.5.0 got wrong
 

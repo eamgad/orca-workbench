@@ -11,7 +11,7 @@ import os
 import shutil
 import sys
 
-from PySide6.QtCore import QSettings
+from PySide6.QtCore import QPoint, QSettings, QSize
 
 ORG_NAME = "ORCA Workbench"
 APP_NAME = "orca-workbench"
@@ -25,6 +25,8 @@ KEY_CHARGE = "job/charge"
 KEY_MULTIPLICITY = "job/multiplicity"
 KEY_AVOGADRO_PATH = "avogadro/executable"
 KEY_AVOGADRO_SOCKET = "avogadro/socket_name"
+KEY_WINDOW_SIZE = "window/size"
+KEY_WINDOW_POSITION = "window/position"
 
 # Avogadro listens on this name for this window, so it never disturbs an
 # Avogadro session the user already has open.
@@ -206,6 +208,23 @@ class Settings:
     def set_avogadro_socket(self, name: str) -> None:
         self._settings.setValue(KEY_AVOGADRO_SOCKET, name or DEFAULT_AVOGADRO_SOCKET)
         self._settings.sync()
+
+    def window_size(self):
+        """The size the window was left at, or None the first time."""
+        value = self._settings.value(KEY_WINDOW_SIZE, None)
+        if isinstance(value, QSize) and value.width() > 0 and value.height() > 0:
+            return value
+        return None
+
+    def set_window_size(self, size) -> None:
+        self._settings.setValue(KEY_WINDOW_SIZE, size)
+
+    def window_position(self):
+        value = self._settings.value(KEY_WINDOW_POSITION, None)
+        return value if isinstance(value, QPoint) else None
+
+    def set_window_position(self, position) -> None:
+        self._settings.setValue(KEY_WINDOW_POSITION, position)
 
     def last_directory(self) -> str:
         return str(self._settings.value(KEY_LAST_DIR, "") or "")

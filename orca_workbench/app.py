@@ -6,6 +6,7 @@ import sys
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import QApplication
 
+from . import window_placement as placement
 from .main_window import MainWindow
 from .settings import APP_NAME, ORG_NAME
 
@@ -223,5 +224,12 @@ def main(argv: list[str] | None = None) -> int:
         return selftest(arguments)
     app = build_app(arguments)
     window = MainWindow()
+    # Open at a size that fits the screen this launches on, then hand it back to
+    # the size and place it was left at, clamped onto that same screen.
+    placement.place_window(
+        window,
+        saved_size=window.settings.window_size(),
+        saved_position=window.settings.window_position(),
+    )
     window.show()
     return app.exec()
