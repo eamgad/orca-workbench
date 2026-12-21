@@ -231,6 +231,42 @@ class EsdTests(unittest.TestCase):
         self.assertEqual(values["FC / HT share"], "0.00% FC, 100.00% HT")
 
 
+# The Raman table as the ORCA 7.0 manual prints it, 5.19.4 Raman Spectra:
+# https://www.faccts.de/docs/orca/7.0/manual/contents/spectroscopyproperties/vibrations.html
+RAMAN_EXAMPLE = """ --------------
+RAMAN SPECTRUM
+--------------
+ Mode   freq (cm**-1)   Activity   Depolarization
+--------------------------------------------------------------------
+  6:      1278.48      0.007372     0.750000
+  7:      1397.34      3.043255     0.750000
+  8:      1767.09     16.391016     0.707257
+  9:      2099.22      6.705945     0.075596
+"""
+
+
+class RamanTests(unittest.TestCase):
+    def test_manual_table(self):
+        modes = orca_parser.parse_raman_spectrum(RAMAN_EXAMPLE)
+        self.assertIsNotNone(modes)
+        self.assertEqual(len(modes), 4)
+        self.assertEqual(modes[2].mode, 8)
+        self.assertAlmostEqual(modes[2].frequency, 1767.09)
+        self.assertAlmostEqual(modes[2].activity, 16.391016)
+        self.assertAlmostEqual(modes[2].depolarization, 0.707257)
+
+    def test_no_raman_block(self):
+        self.assertIsNone(orca_parser.parse_raman_spectrum("! Freq\n"))
+
+    def test_job_rows(self):
+        rows, block, label = results.job_rows("numfreq_raman", RAMAN_EXAMPLE)
+        values = dict(rows)
+        self.assertEqual(values["Raman modes"], "4")
+        self.assertIn("mode 8", values["Strongest Raman line"])
+        self.assertEqual(label, "Raman spectrum")
+        self.assertEqual(len(block.splitlines()), 4)
+
+
 class StubTests(unittest.TestCase):
     """The stand-in ORCA prints what these parsers read."""
 
@@ -257,6 +293,21 @@ class StubTests(unittest.TestCase):
         values = dict(rows)
         self.assertIn("3 mode(s)", values["Frequencies"])
         self.assertEqual(values["Total enthalpy"], "-76.29686222 Eh")
+
+    def test_stub_raman(self):
+        rows, block, label = results.job_rows(
+            "numfreq_raman", self.run_stub("B3LYP def2-SVP NumFreq Raman")
+        )
+        self.assertEqual(dict(rows)["Raman modes"], "6")
+        self.assertEqual(label, "Raman spectrum")
+
+    def test_stub_esd_shows_the_rate(self):
+        rows, _, _ = results.job_rows(
+            "esd_fluorescence", self.run_stub("B3LYP def2-SVP ESD(FLUOR)")
+        )
+        values = dict(rows)
+        self.assertIn("rate constant", " ".join(values).lower())
+        self.assertEqual(values["FC / HT share"], "0.00% FC, 100.00% HT")
 
     def test_stub_nmr(self):
         rows, block, label = results.job_rows("nmr", self.run_stub("B3LYP def2-SVP NMR"))

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QFormLayout, QGroupBox, QLabel, QPlainTextEdit, QVBoxLayout,
+    QFormLayout, QGroupBox, QLabel, QPlainTextEdit, QScrollArea, QVBoxLayout, QWidget,
 )
 
 from .parser import EH_TO_KCAL_MOL, Summary
@@ -27,7 +27,18 @@ class SummaryPanel(QGroupBox):
         super().__init__("Summary", parent)
         self._values: dict[str, QLabel] = {}
 
-        layout = QVBoxLayout(self)
+        # A job with many result rows can be taller than the panel, so the
+        # contents scroll rather than being cut off at the bottom.
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QScrollArea.NoFrame)
+        inner = QWidget()
+        scroll.setWidget(inner)
+        outer.addWidget(scroll)
+        layout = QVBoxLayout(inner)
+
         form = QFormLayout()
         form.setLabelAlignment(Qt.AlignLeft | Qt.AlignVCenter)
         form.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)

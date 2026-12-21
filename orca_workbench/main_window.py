@@ -252,6 +252,12 @@ class MainWindow(QMainWindow):
         self.job_box.setToolTip("What ORCA should do with this geometry.")
         form.addRow("Job type", self.job_box)
 
+        # Where the chosen job type's input comes from, when that needs saying.
+        self.job_note = QLabel("")
+        self.job_note.setObjectName("hint")
+        self.job_note.setWordWrap(True)
+        self.job_note.hide()
+
         self.method_box = QComboBox()
         self.method_box.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
         self.method_box.setMinimumContentsLength(16)
@@ -288,6 +294,7 @@ class MainWindow(QMainWindow):
         self.extra_edit.setToolTip("Anything else to add to the ! line, as written.")
         form.addRow("Extra keywords", self.extra_edit)
         layout.addLayout(form)
+        layout.addWidget(self.job_note)
 
         # Values only some job types need. Each row is hidden unless the chosen
         # job type asks for it, so the form never shows a field that is ignored.
@@ -311,6 +318,91 @@ class MainWindow(QMainWindow):
         self.hessian_check = QCheckBox("Calculate the Hessian for the transition state")
         self.hessian_check.setChecked(True)
 
+        # ONIOM2
+        self.qm_atoms_edit = QLineEdit()
+        self.qm_atoms_edit.setPlaceholderText("{0:3}   or   {2:3} {6:13}")
+        self.qm_atoms_edit.setToolTip(
+            "The high-level atoms, in braces, counting from zero. Everything "
+            "else is treated at the low level."
+        )
+        self.oniom_level_box = QComboBox()
+        self.oniom_level_box.addItem("XTB (QM/XTB)", "xtb")
+        self.oniom_level_box.addItem("another method (QM/QM2)", "custom")
+        self.oniom_level_box.setToolTip(
+            "XTB keeps the run type QM/XTB. Choosing another method switches to "
+            "QM/QM2 and takes its keywords on the right."
+        )
+        self.oniom_method_edit = QLineEdit()
+        self.oniom_method_edit.setPlaceholderText("PBE D3BJ DEF2-SVP")
+        self.oniom_method_edit.setToolTip(
+            "The low-level method and basis, as ORCA writes them, for example "
+            "'PBE D3BJ DEF2-SVP'."
+        )
+        oniom_level_row = QWidget()
+        oniom_level_layout = QHBoxLayout(oniom_level_row)
+        oniom_level_layout.setContentsMargins(0, 0, 0, 0)
+        oniom_level_layout.addWidget(self.oniom_level_box)
+        oniom_level_layout.addWidget(self.oniom_method_edit, 1)
+        self.total_charge_spin = QSpinBox()
+        self.total_charge_spin.setRange(-9, 9)
+        self.total_mult_spin = QSpinBox()
+        self.total_mult_spin.setRange(1, 10)
+        self.total_charge_spin.setToolTip(
+            "Charge of the whole system. The charge on the form above is the "
+            "high-level region's."
+        )
+        self.total_mult_spin.setToolTip(
+            "Multiplicity of the whole system, which can differ from the "
+            "high-level region's."
+        )
+        oniom_totals_row = QWidget()
+        oniom_totals_layout = QHBoxLayout(oniom_totals_row)
+        oniom_totals_layout.setContentsMargins(0, 0, 0, 0)
+        oniom_totals_layout.addWidget(QLabel("charge"))
+        oniom_totals_layout.addWidget(self.total_charge_spin)
+        oniom_totals_layout.addSpacing(10)
+        oniom_totals_layout.addWidget(QLabel("multiplicity"))
+        oniom_totals_layout.addWidget(self.total_mult_spin)
+        oniom_totals_layout.addStretch(1)
+
+        # ESD: the Hessian files, each with the job type that makes it
+        self.gs_hessian_edit, gs_row = self._hessian_row(
+            "made by ESD: S0 Opt + Hess", "the ground-state Hessian"
+        )
+        self.es_hessian_edit, es_row = self._hessian_row(
+            "made by ESD: S1 Opt + Hess", "the excited-state (S1) Hessian"
+        )
+        self.ts_hessian_edit, ts_row = self._hessian_row(
+            "made by ESD: T1 Opt + Hess", "the triplet (T1) Hessian"
+        )
+        self.isc_i_hessian_edit, isc_i_row = self._hessian_row(
+            "made by ESD: S1 Opt + Hess", "the Hessian of the state the molecule starts in"
+        )
+        self.isc_f_hessian_edit, isc_f_row = self._hessian_row(
+            "made by ESD: T1 Opt + Hess", "the Hessian of the state it ends in"
+        )
+        self.dele_edit = QLineEdit()
+        self.dele_edit.setPlaceholderText("11548")
+        self.dele_edit.setToolTip(
+            "The energy of the starting state minus the energy of the final "
+            "state, in cm**-1. ORCA does not compute it for ISC."
+        )
+        self.socme_re_edit = QLineEdit()
+        self.socme_re_edit.setPlaceholderText("0.0")
+        self.socme_im_edit = QLineEdit()
+        self.socme_im_edit.setPlaceholderText("1.45e-5")
+        socme_row = QWidget()
+        socme_layout = QHBoxLayout(socme_row)
+        socme_layout.setContentsMargins(0, 0, 0, 0)
+        socme_layout.addWidget(QLabel("real"))
+        socme_layout.addWidget(self.socme_re_edit)
+        socme_layout.addSpacing(8)
+        socme_layout.addWidget(QLabel("imaginary"))
+        socme_layout.addWidget(self.socme_im_edit)
+        socme_layout.addStretch(1)
+        self.doht_check = QCheckBox("Include the Herzberg-Teller part (DOHT)")
+        self.doht_check.setChecked(True)
+
         self._extra_rows: dict[str, QWidget] = {}
         for name, text, widget in (
             ("scan", "Scan coordinate", self.scan_edit),
@@ -319,6 +411,17 @@ class MainWindow(QMainWindow):
             ("excited_root", "Optimise state", self.root_spin),
             ("nuclei", "Nuclei", self.nuclei_edit),
             ("hessian", "Hessian", self.hessian_check),
+            ("qm_atoms", "High-level atoms", self.qm_atoms_edit),
+            ("oniom_level", "Low level", oniom_level_row),
+            ("oniom_totals", "Whole system", oniom_totals_row),
+            ("gs_hessian", "Ground Hessian", gs_row),
+            ("es_hessian", "S1 Hessian", es_row),
+            ("ts_hessian", "T1 Hessian", ts_row),
+            ("isc_i_hessian", "Start Hessian", isc_i_row),
+            ("isc_f_hessian", "Final Hessian", isc_f_row),
+            ("dele", "Energy gap (cm**-1)", self.dele_edit),
+            ("socme", "SOCME (a.u.)", socme_row),
+            ("doht", "Herzberg-Teller", self.doht_check),
         ):
             row = QWidget()
             row_layout = QHBoxLayout(row)
@@ -611,6 +714,27 @@ class MainWindow(QMainWindow):
     def current_job_type(self):
         return job_type(self.job_box.currentData())
 
+    def _hessian_row(self, provenance: str, what: str):
+        """A file box for a Hessian, saying which job type produces it."""
+        edit = QLineEdit()
+        edit.setPlaceholderText(provenance)
+        edit.setToolTip(f"Path to {what}. {provenance[0].upper()}{provenance[1:]}.")
+        choose = QPushButton("Choose…")
+        choose.clicked.connect(lambda: self._choose_hessian(edit, what))
+        row = QWidget()
+        row_layout = QHBoxLayout(row)
+        row_layout.setContentsMargins(0, 0, 0, 0)
+        row_layout.addWidget(edit, 1)
+        row_layout.addWidget(choose)
+        return edit, row
+
+    def _choose_hessian(self, edit: QLineEdit, what: str) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self, f"Choose {what}", self.folder or "", "Hessian files (*.hess);;All files (*)"
+        )
+        if path:
+            edit.setText(path)
+
     def current_options(self) -> JobOptions:
         nuclei = [part.strip() for part in self.nuclei_edit.text().split(";")]
         return JobOptions(
@@ -620,12 +744,32 @@ class MainWindow(QMainWindow):
             excited_root=self.root_spin.value(),
             nuclei=[part for part in nuclei if part],
             hessian=self.hessian_check.isChecked(),
+            qm_atoms=self.qm_atoms_edit.text(),
+            oniom_low_level=self.oniom_level_box.currentData(),
+            oniom_custom_method=self.oniom_method_edit.text(),
+            total_charge=self.total_charge_spin.value(),
+            total_multiplicity=self.total_mult_spin.value(),
+            gs_hessian=self.gs_hessian_edit.text(),
+            es_hessian=self.es_hessian_edit.text(),
+            ts_hessian=self.ts_hessian_edit.text(),
+            isc_i_hessian=self.isc_i_hessian_edit.text(),
+            isc_f_hessian=self.isc_f_hessian_edit.text(),
+            dele=self.dele_edit.text(),
+            socme_re=self.socme_re_edit.text(),
+            socme_im=self.socme_im_edit.text(),
+            doht=self.doht_check.isChecked(),
         )
 
     def _update_job_fields(self, *_args) -> None:
         job = self.current_job_type()
         for name, row in self._extra_rows.items():
             row.setVisible(name in job.needs)
+        self.oniom_method_edit.setEnabled(
+            self.oniom_level_box.currentData() == "custom"
+        )
+        note = job.note or ""
+        self.job_note.setText(note)
+        self.job_note.setVisible(bool(note))
         self._refresh_preview()
 
     def current_job(self) -> SinglePointJob:

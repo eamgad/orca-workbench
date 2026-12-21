@@ -134,30 +134,44 @@ Each case gets a red line in the pane saying what is wrong and what to do:
 
 ## Job types
 
-The **Job type** list holds 25 entries. Fifteen write real ORCA 7 input, each
-with the `%`-blocks and keywords that job needs:
+All 25 entries write real ORCA 7 input, each with the `%`-blocks and keywords
+that job needs:
 
 Single Point · Optimization · Frequency · Opt + Freq · OptTS + Freq · IRC ·
-Freq + IRC · OptTS + IRC · OptTS + Freq + IRC · Relaxed Scan · ScanTS ·
-ScanTS + Freq · NMR Shielding · TDDFT Absorption · TDDFT Fluorescence / S1 Opt
+Freq + IRC · OptTS + IRC · OptTS + Freq + IRC · NumFreq + Raman ·
+Relaxed Scan · Unrelaxed Scan · ScanTS · ScanTS + Freq · NMR Shielding ·
+TDDFT Absorption · TDDFT Fluorescence / S1 Opt · ESD: S0 / S1 / T1 Opt + Hess ·
+ESD Absorption · ESD Fluorescence · ESD Phosphorescence · ESD Intersystem
+Crossing · Multiscale QM/XTB (ONIOM2)
 
-A type asks for the extra field it needs and only then: the scan or IRC
-coordinate, the number of roots and the excited root, the nuclei to shield, a
-Hessian file. If a field a type needs is empty, the window says so and does not
-write the file, rather than writing input that is missing half of what the job
-needs.
+A type asks for the extra field it needs and only then, and it refuses to write
+the file when a needed field is empty rather than writing half an input:
 
-Ten entries are shown greyed, with the reason in the tooltip, because their
-keyword is not confirmed in the ORCA 7 manual. None of them is guessed at:
-
-| Entry | Why it does not run |
+| Family | What the form asks for |
 | --- | --- |
-| NumFreq + Raman | the Raman switch is not confirmed, and a numerical frequency job that silently drops intensities is worse than no button |
-| Unrelaxed Scan | the rigid-scan keyword is not confirmed |
-| ESD: S0 / S1 / T1 Opt + Hess (3 entries) | the ESD job keywords beyond `ESD(ISC)` are not confirmed |
-| ESD Absorption / Fluorescence / Phosphorescence (3 entries) | same |
-| ESD Intersystem Crossing | `ESD(ISC)` is confirmed, but it needs two Hessian files and a SOCME that the form does not collect yet |
-| Multiscale QM/XTB (ONIOM2) | the ONIOM2 layer block is not confirmed, and a layer definition guessed wrong runs the wrong chemistry |
+| Scans | the coordinate, for example `B 0 1 = 1.35, 1.10, 12` |
+| IRC | the direction: both, forward or backward |
+| NMR | the nuclei, for example `all H { shift }` |
+| TDDFT | how many excited states, and which one to optimise |
+| ESD Opt + Hess | how many excited states; S1 also asks which state |
+| ESD Absorption / Fluorescence | how many states, the ground-state and the S1 Hessian files, and whether to include the Herzberg-Teller part |
+| ESD Phosphorescence | how many states, the ground-state and the T1 Hessian files, and the Herzberg-Teller part |
+| ESD ISC | the two Hessian files, the energy gap in cm**-1 and the SOC matrix element as real and imaginary parts in atomic units |
+| ONIOM2 | the high-level atoms in braces, the low-level method, and the charge and multiplicity of the whole system |
+
+Each Hessian picker says which job type produces that file, in its placeholder
+and its tooltip: the ground-state Hessian comes from ESD: S0 Opt + Hess, the S1
+Hessian from ESD: S1 Opt + Hess, the T1 Hessian from ESD: T1 Opt + Hess.
+
+Two things about provenance, kept in the window rather than in a changelog:
+
+- **Unrelaxed Scan** shows a note under the job type saying that `Scan` is the
+  manual's unrelaxed geometry-parameter scan, that the coordinate block is the
+  same one the relaxed scan uses, and that the manual shows no worked unrelaxed
+  example.
+- **ESD ISC** takes the energy gap because ORCA does not compute it for ISC,
+  and the SOCME as one complex number because that is the form the manual's
+  input takes. Several transitions mean several runs.
 
 ## Method and basis lists
 
@@ -199,6 +213,7 @@ from the same output:
 | NMR | how many nuclei and the isotropic range, with every nucleus and its anisotropy listed |
 | TDDFT | how many states are in the absorption table and the strongest transition, with the whole table below |
 | ESD | the rate constant ORCA_ESD printed, its FC/HT split, and the spectrum file name |
+| NumFreq + Raman | how many Raman lines and the strongest one, with the whole table below |
 
 Two rules hold everywhere in the panel:
 
@@ -219,7 +234,7 @@ every value in the summary reads "not reported".
 python -m unittest discover -s tests -t .
 ```
 
-166 tests, about 40 seconds. They cover:
+191 tests, about 60 seconds. They cover:
 
 - one test per parser function, plus the cases where a value is absent, printed
   twice, or printed per spin. The parsers for optimisation, frequency,

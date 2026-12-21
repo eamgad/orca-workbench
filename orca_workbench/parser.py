@@ -350,6 +350,32 @@ _RE_ESD_SPLIT = re.compile(
 _RE_ESD_SPECTRUM = re.compile(r"The (\w+) spectrum was saved in\s+(\S+)")
 
 
+_RE_RAMAN_ROW = re.compile(
+    r"^\s*(\d+):\s+(-?\d+\.\d+)\s+(-?\d+\.\d+)\s+(-?\d+\.\d+)", re.M
+)
+
+
+@dataclass(frozen=True)
+class RamanMode:
+    mode: int
+    frequency: float
+    activity: float
+    depolarization: float
+
+
+def parse_raman_spectrum(text: str) -> list[RamanMode] | None:
+    """The RAMAN SPECTRUM table: mode, cm**-1, activity, depolarization."""
+    start = text.find("RAMAN SPECTRUM")
+    if start == -1:
+        return None
+    block = text[start:]
+    rows = [
+        RamanMode(int(mode), float(freq), float(activity), float(depol))
+        for mode, freq, activity, depol in _RE_RAMAN_ROW.findall(block)
+    ]
+    return rows or None
+
+
 @dataclass(frozen=True)
 class Shielding:
     index: int

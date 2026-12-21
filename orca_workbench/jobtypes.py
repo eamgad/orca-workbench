@@ -28,6 +28,7 @@ class JobType:
     status: str = READY
     reason: str = ""
     source: str = ""
+    note: str = ""
 
 
 JOB_TYPES: tuple[JobType, ...] = (
@@ -70,13 +71,8 @@ JOB_TYPES: tuple[JobType, ...] = (
         source="4.4 / 4.6",
     ),
     JobType(
-        "numfreq_raman", "NumFreq + Raman",
-        status=NOT_GROUNDED,
-        reason=(
-            "Raman intensities need a switch I have not confirmed in the ORCA 7 "
-            "manual, and a numerical frequency job that silently drops them "
-            "would be worse than no button."
-        ),
+        "numfreq_raman", "NumFreq + Raman", ("NumFreq", "Raman"),
+        source="5.19.4 Raman Spectra",
     ),
     JobType(
         "relaxed_scan", "Relaxed Scan", ("Opt",),
@@ -84,11 +80,15 @@ JOB_TYPES: tuple[JobType, ...] = (
         source="4.2 Surface Scans",
     ),
     JobType(
-        "unrelaxed_scan", "Unrelaxed Scan",
-        status=NOT_GROUNDED,
-        reason=(
-            "The unrelaxed (rigid) scan keyword for ORCA 7 is not confirmed in "
-            "the manual sections I have read, so I will not guess at it."
+        "unrelaxed_scan", "Unrelaxed Scan", ("Scan",),
+        needs=("scan",),
+        source="2.3.3 Run Types, 4.2 Surface Scans",
+        note=(
+            "The Scan run type is listed in the manual's keyword table as the "
+            "unrelaxed geometry parameter scan, and the coordinate block is the "
+            "same one the relaxed scan uses. The manual shows no worked "
+            "unrelaxed example, so the keyword is confirmed but the behaviour "
+            "is not demonstrated there."
         ),
     ),
     JobType(
@@ -117,47 +117,44 @@ JOB_TYPES: tuple[JobType, ...] = (
         source="5.7 Excited States via RPA, CIS, TD-DFT",
     ),
     JobType(
-        "esd_s0_opt", "ESD: S0 Opt + Hess",
-        status=NOT_GROUNDED,
-        reason=(
-            "The ESD job-type keywords beyond ESD(ISC) are not confirmed yet; "
-            "the ESD chapter of the manual is long and I have only verified one."
-        ),
+        "esd_s0_opt", "ESD: S0 Opt + Hess", ("Opt", "Freq"),
+        source="5.6.1 ESD: the ground-state Hessian",
     ),
     JobType(
-        "esd_s1_opt", "ESD: S1 Opt + Hess", status=NOT_GROUNDED,
-        reason="Same as ESD: S0 Opt + Hess: the job keyword is not confirmed.",
+        "esd_s1_opt", "ESD: S1 Opt + Hess", ("Opt", "Freq"),
+        needs=("roots", "excited_root"),
+        source="5.6.1 ESD: the excited-state Hessian",
     ),
     JobType(
-        "esd_t1_opt", "ESD: T1 Opt + Hess", status=NOT_GROUNDED,
-        reason="Same as ESD: S0 Opt + Hess: the job keyword is not confirmed.",
+        "esd_t1_opt", "ESD: T1 Opt + Hess", ("Opt", "Freq"),
+        needs=("roots",),
+        source="5.6.3 ESD Phosphorescence: the triplet Hessian",
     ),
     JobType(
-        "esd_absorption", "ESD Absorption (FC/HT)", status=NOT_GROUNDED,
-        reason="The ESD absorption job keyword is not confirmed yet.",
+        "esd_absorption", "ESD Absorption (FC/HT)", ("ESD(ABS)",),
+        needs=("roots", "gs_hessian", "es_hessian", "doht"),
+        source="5.6.1 ESD Absorption Spectrum",
     ),
     JobType(
-        "esd_fluorescence", "ESD Fluorescence (FC/HT)", status=NOT_GROUNDED,
-        reason="The ESD fluorescence job keyword is not confirmed yet.",
+        "esd_fluorescence", "ESD Fluorescence (FC/HT)", ("ESD(FLUOR)",),
+        needs=("roots", "gs_hessian", "es_hessian", "doht"),
+        source="5.6.2 ESD Fluorescence Rates and Spectrum",
     ),
     JobType(
         "esd_phosphorescence", "ESD Phosphorescence (FC/HT + SOC)",
-        status=NOT_GROUNDED,
-        reason="The ESD phosphorescence job keyword is not confirmed yet.",
+        ("ESD(PHOSP)",),
+        needs=("roots", "gs_hessian", "ts_hessian", "doht"),
+        source="5.6.3 ESD Phosphorescence Rates and Spectrum",
     ),
     JobType(
-        "esd_isc", "ESD Intersystem Crossing (ISC)", status=NOT_GROUNDED,
-        reason=(
-            "ESD(ISC) is confirmed, but it needs the two Hessian files and a "
-            "SOCME the form does not collect yet."
-        ),
+        "esd_isc", "ESD Intersystem Crossing (ISC)", ("ESD(ISC)",),
+        needs=("isc_i_hessian", "isc_f_hessian", "dele", "socme"),
+        source="5.6.4 ESD Intersystem Crossing",
     ),
     JobType(
-        "oniom2", "Multiscale QM/XTB (ONIOM2)", status=NOT_GROUNDED,
-        reason=(
-            "The ONIOM2 layer definition block for ORCA 7 is not confirmed, and "
-            "a layer definition guessed wrong would run the wrong chemistry."
-        ),
+        "oniom2", "Multiscale QM/XTB (ONIOM2)", ("QM/XTB",),
+        needs=("qm_atoms", "oniom_level", "oniom_totals"),
+        source="6.2.3 Subtractive QM/QM2 Method (ONIOM2)",
     ),
 )
 
@@ -171,6 +168,17 @@ NEEDS_TEXT = {
     "roots": "how many excited states to compute",
     "excited_root": "which excited state to optimise (1 = S1)",
     "nuclei": "which nuclei to shield, for example 'all H { shift }'",
+    "qm_atoms": "the high-level atoms, for example '{0:3}'",
+    "oniom_level": "the low-level method for the rest of the system",
+    "oniom_totals": "the charge and multiplicity of the whole system",
+    "gs_hessian": "the ground-state Hessian file",
+    "es_hessian": "the excited-state Hessian file",
+    "ts_hessian": "the triplet Hessian file",
+    "isc_i_hessian": "the Hessian of the state the molecule starts in",
+    "isc_f_hessian": "the Hessian of the state it ends in",
+    "dele": "the energy difference between the two states, in cm**-1",
+    "socme": "the spin-orbit coupling matrix element, real and imaginary parts",
+    "doht": "whether to include the Herzberg-Teller part",
 }
 
 
@@ -184,6 +192,22 @@ class JobOptions:
     excited_root: int = 1
     nuclei: list[str] = field(default_factory=lambda: ["all H { shift }", "all C { shift }"])
     hessian: bool = True
+    # ONIOM2
+    qm_atoms: str = ""
+    oniom_low_level: str = "XTB"
+    oniom_custom_method: str = ""
+    total_charge: int = 0
+    total_multiplicity: int = 1
+    # ESD
+    gs_hessian: str = ""
+    es_hessian: str = ""
+    ts_hessian: str = ""
+    isc_i_hessian: str = ""
+    isc_f_hessian: str = ""
+    dele: str = ""
+    socme_re: str = ""
+    socme_im: str = ""
+    doht: bool = False
 
 
 def job_type(key: str) -> JobType:
@@ -193,8 +217,19 @@ def job_type(key: str) -> JobType:
         raise InputError(f"Unknown job type {key!r}.") from error
 
 
-def keyword_line(job: JobType, method: str, basis: str, extra: str = "") -> str:
+def keyword_line(job: JobType, method: str, basis: str, extra: str = "",
+                 options: "JobOptions | None" = None) -> str:
     """The ! line for a job type, without the coordinates."""
+    if job.key == "oniom2":
+        # ONIOM2 names its run type first, then the high-level method and
+        # basis: "!QM/XTB BP86 def2-TZVP def2/J" or "!QM/QM2 <method> <basis>".
+        options = options or JobOptions()
+        run_type = "QM/QM2" if options.oniom_low_level == "custom" else "QM/XTB"
+        parts = [run_type, method.strip(), basis.strip()]
+        tail = " ".join(extra.split())
+        if tail:
+            parts.append(tail)
+        return "! " + " ".join(part for part in parts if part)
     parts = [method.strip(), basis.strip()]
     parts.extend(job.keywords)
     tail = " ".join(extra.split())
@@ -241,11 +276,94 @@ def _tddft_block(job: JobType, options: JobOptions) -> list[str]:
     if roots < 1:
         raise InputError("The number of excited states has to be 1 or more.")
     lines = ["%tddft", f"  NRoots {roots}"]
-    if job.key == "tddft_fluorescence":
+    if job.key in ("tddft_fluorescence", "esd_s1_opt"):
         root = int(options.excited_root)
         if root < 1:
             raise InputError("The excited state to optimise has to be 1 or more.")
         lines.append(f"  IRoot {root}")
+    if job.key == "esd_t1_opt":
+        # 5.6.3: the triplet Hessian comes from an Opt + Freq on the triplets.
+        lines.append("  IRootMult TRIPLET")
+    lines.append("end")
+    return lines
+
+
+def _quoted(path: str, what: str) -> str:
+    name = (path or "").strip()
+    if not name:
+        raise InputError(
+            f"This job needs {what}. Pick the file, or run the job type that "
+            "produces it first."
+        )
+    return '"' + name.replace('"', "") + '"'
+
+
+def _qmmm_block(options: JobOptions) -> list[str]:
+    atoms = " ".join((options.qm_atoms or "").split())
+    if not atoms:
+        raise InputError(
+            "ONIOM2 needs the high-level atoms, for example '{0:3}' or "
+            "'{2:3} {6:13}' (atom indices counting from zero)."
+        )
+    if "{" not in atoms or "}" not in atoms:
+        raise InputError(
+            "The high-level atoms are written in braces, for example '{0:3}'."
+        )
+    lines = ["%qmmm", f"  QMAtoms {atoms} end"]
+    if options.oniom_low_level == "custom":
+        method = " ".join((options.oniom_custom_method or "").split())
+        if not method:
+            raise InputError(
+                "A custom low-level method needs its keywords, for example "
+                "'PBE D3BJ DEF2-SVP'."
+            )
+        lines.append(f'  QM2CustomMethod "{method}"')
+    lines.append(f"  Charge_Total {int(options.total_charge)}")
+    lines.append(f"  Mult_Total {int(options.total_multiplicity)}")
+    lines.append("end")
+    return lines
+
+
+def _esd_block(job: JobType, options: JobOptions) -> list[str]:
+    """The %esd block, with the Hessian files the manual names for that job."""
+    lines = ["%esd"]
+    if job.key in ("esd_absorption", "esd_fluorescence"):
+        lines.append(f"  GSHESSIAN {_quoted(options.gs_hessian, 'the ground-state Hessian')}")
+        lines.append(f"  ESHESSIAN {_quoted(options.es_hessian, 'the excited-state Hessian')}")
+    elif job.key == "esd_phosphorescence":
+        lines.append(f"  GSHESSIAN {_quoted(options.gs_hessian, 'the ground-state Hessian')}")
+        lines.append(f"  TSHESSIAN {_quoted(options.ts_hessian, 'the triplet Hessian')}")
+    elif job.key == "esd_isc":
+        lines.append(
+            f"  ISCISHESSIAN {_quoted(options.isc_i_hessian, 'the initial-state Hessian')}"
+        )
+        lines.append(
+            f"  ISCFSHESSIAN {_quoted(options.isc_f_hessian, 'the final-state Hessian')}"
+        )
+        # 5.6.11.3.2: DELE is not computed automatically and must be given.
+        dele = (options.dele or "").strip()
+        try:
+            value = float(dele)
+        except ValueError:
+            raise InputError(
+                "ISC needs the energy difference between the two states (DELE) "
+                "in cm**-1; the manual says it is not computed automatically."
+            ) from None
+        lines.append(f"  DELE {value:g}")
+        re_part = (options.socme_re or "").strip()
+        im_part = (options.socme_im or "").strip()
+        try:
+            re_value = float(re_part)
+            im_value = float(im_part or "0")
+        except ValueError:
+            raise InputError(
+                "ISC needs the spin-orbit coupling matrix element as its real "
+                "and imaginary parts, in atomic units, for example 0.0 and "
+                "1.45e-5."
+            ) from None
+        lines.append(f"  SOCME {re_value:g}, {im_value:g}")
+    if "doht" in job.needs and options.doht:
+        lines.append("  DOHT true")
     lines.append("end")
     return lines
 
@@ -298,6 +416,11 @@ def blocks_for(job: JobType, options: JobOptions | None = None) -> list[str]:
         lines.extend(_irc_block(options))
     if "roots" in job.needs:
         lines.extend(_tddft_block(job, options))
+    if "qm_atoms" in job.needs:
+        lines.extend(_qmmm_block(options))
+    if any(name.endswith("hessian") and name != "hessian" for name in job.needs) \
+            or "socme" in job.needs:
+        lines.extend(_esd_block(job, options))
     if "nuclei" in job.needs:
         lines.extend(_eprnmr_block(options))
     return lines
@@ -309,7 +432,7 @@ def input_text(job: JobType, method: str, basis: str, extra: str, charge: int,
     """The whole ORCA input file for a job type."""
     if not atoms:
         raise InputError("There is no geometry loaded, so there is nothing to run.")
-    lines = [keyword_line(job, method, basis, extra)]
+    lines = [keyword_line(job, method, basis, extra, options)]
     blocks = blocks_for(job, options)
     if blocks:
         lines.append("")

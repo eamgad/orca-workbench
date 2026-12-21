@@ -85,6 +85,25 @@ def job_rows(key: str, text: str) -> tuple[list[tuple[str, str | None]], str, st
         rows.append(("Final Gibbs free energy",
                      None if thermo.gibbs is None else f"{thermo.gibbs:.8f} Eh"))
 
+    if key == "numfreq_raman":
+        modes = orca_parser.parse_raman_spectrum(text)
+        if modes is None:
+            rows.append(("Raman spectrum", None))
+        else:
+            strongest = max(modes, key=lambda mode: mode.activity)
+            rows.append(("Raman modes", str(len(modes))))
+            rows.append((
+                "Strongest Raman line",
+                f"mode {strongest.mode}: {strongest.frequency:.2f} cm**-1, "
+                f"activity {strongest.activity:.6f}",
+            ))
+            geometry = "\n".join(
+                f"mode {mode.mode:>3d}  {mode.frequency:9.2f} cm**-1  "
+                f"activity {mode.activity:10.6f}  depol. {mode.depolarization:.4f}"
+                for mode in modes
+            )
+            block_label = "Raman spectrum"
+
     if key in NMR_JOBS:
         shieldings = orca_parser.parse_nmr_shieldings(text)
         if shieldings is None:

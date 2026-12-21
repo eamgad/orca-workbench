@@ -161,11 +161,165 @@ class BlockTests(unittest.TestCase):
         blocks = blocks_for(job_type("nmr"), JobOptions(nuclei=["13 C { shift }"]))
         self.assertIn("  Nuclei = 13 C { shift }", blocks)
 
-    def test_a_job_type_that_is_not_grounded_refuses_to_write_anything(self):
+    def test_every_job_type_now_writes_input(self):
+        """Nothing is greyed any more: each type has a keyword and a source."""
+        for job in JOB_TYPES:
+            self.assertEqual(job.status, "ready", job.label)
+            self.assertTrue(job.source, job.label)
+        self.assertEqual(len(JOB_TYPES), 25)
+
+    def test_the_unrelaxed_scan_carries_its_provenance(self):
+        note = job_type("unrelaxed_scan").note
+        self.assertIn("no worked", note)
+        self.assertIn("Scan", note)
+
+    def test_esd_absorption_refuses_without_hessians(self):
         with self.assertRaises(InputError) as caught:
-            blocks_for(job_type("oniom2"))
-        self.assertIn("not available yet", str(caught.exception))
-        self.assertIn("layer definition", str(caught.exception))
+            blocks_for(job_type("esd_absorption"), JobOptions())
+        self.assertIn("ground-state Hessian", str(caught.exception))
+
+    def test_esd_absorption_refuses_without_the_excited_hessian(self):
+        with self.assertRaises(InputError) as caught:
+            blocks_for(job_type("esd_absorption"), JobOptions(gs_hessian="gs.hess"))
+        self.assertIn("excited-state Hessian", str(caught.exception))
+
+    def test_esd_phosphorescence_wants_the_triplet_hessian(self):
+        with self.assertRaises(InputError) as caught:
+            blocks_for(
+                job_type("esd_phosphorescence"),
+                JobOptions(gs_hessian="gs.hess", es_hessian="s1.hess"),
+            )
+        self.assertIn("triplet Hessian", str(caught.exception))
+
+    def test_isc_refuses_without_the_energy_gap(self):
+        with self.assertRaises(InputError) as caught:
+            blocks_for(
+                job_type("esd_isc"),
+                JobOptions(isc_i_hessian="i.hess", isc_f_hessian="f.hess"),
+            )
+        self.assertIn("DELE", str(caught.exception))
+
+    def test_isc_refuses_without_a_socme(self):
+        with self.assertRaises(InputError) as caught:
+            blocks_for(
+                job_type("esd_isc"),
+                JobOptions(isc_i_hessian="i.hess", isc_f_hessian="f.hess", dele="11548"),
+            )
+        self.assertIn("spin-orbit coupling", str(caught.exception))
+
+    def test_oniom2_refuses_without_the_high_level_atoms(self):
+        with self.assertRaises(InputError) as caught:
+            blocks_for(job_type("oniom2"), JobOptions())
+        self.assertIn("high-level atoms", str(caught.exception))
+
+    def test_oniom2_refuses_a_layer_that_is_not_in_braces(self):
+        with self.assertRaises(InputError) as caught:
+            blocks_for(job_type("oniom2"), JobOptions(qm_atoms="0:3"))
+        self.assertIn("braces", str(caught.exception))
+
+    def test_oniom2_custom_low_level_needs_its_keywords(self):
+        with self.assertRaises(InputError) as caught:
+            blocks_for(
+                job_type("oniom2"),
+                JobOptions(qm_atoms="{0:3}", oniom_low_level="custom"),
+            )
+        self.assertIn("low-level method", str(caught.exception))
+
+
+class NewJobTypeInputTests(unittest.TestCase):
+    """The ten types that were greyed, written out."""
+
+    def text_for(self, key, options=None, method="B3LYP", basis="def2-SVP", extra=""):
+        return input_text(
+            job_type(key), method, basis, extra, 0, 1, WATER, options or JobOptions()
+        )
+
+    def test_numfreq_raman(self):
+        text = self.text_for("numfreq_raman")
+        self.assertTrue(text.startswith("! B3LYP def2-SVP NumFreq Raman"))
+
+    def test_unrelaxed_scan(self):
+        text = self.text_for("unrelaxed_scan", JobOptions(scan_coordinate="B 0 1 = 1.35, 1.10, 12"))
+        self.assertIn("! B3LYP def2-SVP Scan", text)
+        self.assertIn("%geom", text)
+        self.assertIn("B 0 1 = 1.35, 1.10, 12", text)
+
+    def test_esd_s0_opt_is_an_ordinary_opt_freq(self):
+        text = self.text_for("esd_s0_opt")
+        self.assertTrue(text.startswith("! B3LYP def2-SVP Opt Freq"))
+        self.assertNotIn("%tddft", text)
+
+    def test_esd_s1_opt_asks_for_the_excited_state(self):
+        text = self.text_for("esd_s1_opt", JobOptions(roots=3, excited_root=1))
+        self.assertIn("NRoots 3", text)
+        self.assertIn("IRoot 1", text)
+
+    def test_esd_t1_opt_asks_for_the_triplet(self):
+        text = self.text_for("esd_t1_opt", JobOptions(roots=5))
+        self.assertIn("IRootMult TRIPLET", text)
+
+    def test_esd_absorption_block(self):
+        text = self.text_for(
+            "esd_absorption",
+            JobOptions(roots=5, gs_hessian="ben.hess", es_hessian="ben_s1.hess", doht=True),
+        )
+        self.assertIn("ESD(ABS)", text)
+        self.assertIn('GSHESSIAN "ben.hess"', text)
+        self.assertIn('ESHESSIAN "ben_s1.hess"', text)
+        self.assertIn("DOHT true", text)
+
+    def test_esd_fluorescence_without_doht(self):
+        text = self.text_for(
+            "esd_fluorescence",
+            JobOptions(gs_hessian="gs.hess", es_hessian="s1.hess", doht=False),
+        )
+        self.assertIn("ESD(FLUOR)", text)
+        self.assertNotIn("DOHT", text)
+
+    def test_esd_phosphorescence_uses_the_triplet_hessian(self):
+        text = self.text_for(
+            "esd_phosphorescence",
+            JobOptions(gs_hessian="gs.hess", ts_hessian="t1.hess"),
+        )
+        self.assertIn("ESD(PHOSP)", text)
+        self.assertIn('TSHESSIAN "t1.hess"', text)
+        self.assertNotIn("ESHESSIAN", text)
+
+    def test_esd_isc_block(self):
+        text = self.text_for(
+            "esd_isc",
+            JobOptions(
+                isc_i_hessian="a_s1.hess", isc_f_hessian="a_t1.hess",
+                dele="11548", socme_re="0.0", socme_im="2.33e-5",
+            ),
+        )
+        self.assertIn("ESD(ISC)", text)
+        self.assertIn('ISCISHESSIAN "a_s1.hess"', text)
+        self.assertIn('ISCFSHESSIAN "a_t1.hess"', text)
+        self.assertIn("DELE 11548", text)
+        self.assertIn("SOCME 0, 2.33e-05", text)
+
+    def test_oniom2_with_xtb(self):
+        text = self.text_for(
+            "oniom2", JobOptions(qm_atoms="{0:3}"), method="BP86", basis="def2-TZVP",
+            extra="def2/J",
+        )
+        self.assertTrue(text.startswith("! QM/XTB BP86 def2-TZVP def2/J"))
+        self.assertIn("QMAtoms {0:3} end", text)
+        self.assertIn("Charge_Total 0", text)
+        self.assertIn("Mult_Total 1", text)
+
+    def test_oniom2_with_a_custom_low_level(self):
+        text = self.text_for(
+            "oniom2",
+            JobOptions(qm_atoms="{2:3} {6:13}", oniom_low_level="custom",
+                       oniom_custom_method="PBE D3BJ DEF2-SVP", total_charge=1,
+                       total_multiplicity=2),
+        )
+        self.assertTrue(text.startswith("! QM/QM2"))
+        self.assertIn('QM2CustomMethod "PBE D3BJ DEF2-SVP"', text)
+        self.assertIn("Charge_Total 1", text)
+        self.assertIn("Mult_Total 2", text)
 
 
 class WholeInputTests(unittest.TestCase):

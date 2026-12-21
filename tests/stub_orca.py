@@ -270,6 +270,47 @@ State   Energy    Wavelength   fosc         T2          TX        TY        TZ
 """
 
 
+# The Raman table, in the layout the ORCA 7 manual prints (5.19.4 Raman
+# Spectra), with that example's numbers.
+RAMAN_TABLE = """ --------------
+RAMAN SPECTRUM
+--------------
+ Mode   freq (cm**-1)   Activity   Depolarization
+--------------------------------------------------------------------
+  6:      1278.48      0.007372     0.750000
+  7:      1397.34      3.043255     0.750000
+  8:      1767.09     16.391016     0.707257
+  9:      2099.22      6.705945     0.075596
+ 10:      3498.63     38.680606     0.186523
+ 11:      3645.52     24.528982     0.750000
+"""
+
+# The end of an ESD run, as the ORCA 6.0 manual prints it (Rates and Examples).
+ESD_TAIL = """The calculated fluorescence rate constant is 1.688355e+06 s-1*
+with 0.00% from FC and 100.00% from HT
+*The rate is multiplied by the square of the refractive index
+The fluorescence spectrum was saved in water.spectrum
+"""
+
+
+def emit_raman() -> None:
+    emit()
+    for line in RAMAN_TABLE.splitlines():
+        emit(line)
+    emit()
+
+
+def emit_esd() -> None:
+    emit()
+    emit("***Everything is set, now computing the correlation function***")
+    emit("Homogeneous linewidht is: 50.00 cm-1")
+    emit("Calculating correlation function: ...done")
+    emit("Computing the Fourier Transform: ...done")
+    for line in ESD_TAIL.splitlines():
+        emit(line)
+    emit()
+
+
 def emit_nmr() -> None:
     emit()
     emit("------------------")
@@ -443,6 +484,10 @@ def main() -> int:
     if "FREQ" in keywords.upper():
         emit_frequency()
     upper = keywords.upper()
+    if "RAMAN" in upper:
+        emit_raman()
+    if "ESD(" in upper:
+        emit_esd()
     if "NMR" in upper:
         emit_nmr()
     whole = ""
