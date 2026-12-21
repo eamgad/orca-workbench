@@ -148,6 +148,51 @@ def selftest(argv: list[str] | None = None) -> int:
     window.show()
     app.processEvents()
 
+    # The plots are the new surface in 1.4.0, and a screenshot taken on a Linux
+    # machine says nothing about whether they draw under the Windows platform
+    # plugin. Build one of each and rasterise it here, so a plot that fails to
+    # draw fails this check instead of the user's click.
+    from types import SimpleNamespace
+
+    from .spectra import ir_spectrum, nmr_spectrum
+    from .spectrum_window import SpectrumWindow
+
+    def inked(widget) -> int:
+        widget.resize(700, 420)
+        widget.recompute()
+        image = widget.grab().toImage()
+        return sum(
+            1
+            for y in range(0, image.height(), 3)
+            for x in range(0, image.width(), 3)
+            if image.pixelColor(x, y).lightness() < 250
+        )
+
+    ir_window = SpectrumWindow(
+        ir_spectrum(
+            [1637.67, 3787.04, 3881.99],
+            [
+                SimpleNamespace(mode=6, frequency=1637.67, intensity=55.30),
+                SimpleNamespace(mode=7, frequency=3787.04, intensity=12.10),
+                SimpleNamespace(mode=8, frequency=3881.99, intensity=61.70),
+            ],
+        )
+    )
+    nmr_window = SpectrumWindow(
+        nmr_spectrum(
+            [
+                SimpleNamespace(element="H", index=2, isotropic=21.89),
+                SimpleNamespace(element="H", index=3, isotropic=25.31),
+            ],
+            "H",
+            31.8821,
+        )
+    )
+    ir_ink = inked(ir_window.plot)
+    nmr_ink = inked(nmr_window.plot)
+    ir_window.close()
+    nmr_window.close()
+
     orca, orca_places = find_orca()
     avogadro, avogadro_places = find_avogadro()
     parts = [
@@ -163,6 +208,8 @@ def selftest(argv: list[str] | None = None) -> int:
         f"fontweight={int(app.font().weight())}",
         f"summaryfontweight={int(window.summary._values['energy_eh'].font().weight())}",
         f"frozen={getattr(sys, 'frozen', False)}",
+        f"ir_plot={ir_ink}px",
+        f"nmr_plot={nmr_ink}px",
     ]
     print("SELFTEST OK | " + " | ".join(parts))
     window.close()
