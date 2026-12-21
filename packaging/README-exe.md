@@ -1,4 +1,4 @@
-# ORCA Workbench 1.2.0
+# ORCA Workbench 1.3.0
 
 One file. Double-click `ORCAWorkbench.exe`. No Python needed.
 
@@ -16,18 +16,42 @@ A single window for running ORCA 7 jobs on a molecule you already have as an
   written, `%`-blocks included.
 - F5 runs it. ORCA's output streams into the window live, Shift+F5 stops it.
 - The summary reads the numbers out of the output, and each job type gets its
-  own rows: optimisation convergence and the final geometry, frequencies with
-  thermochemistry, IRC and scan endpoints, NMR shieldings, TDDFT states with
-  oscillator strengths, the Raman spectrum, the ESD rate line. A number the
-  output does not contain is shown as "not reported", never as a zero.
+  own rows.
+- **Job → Output analysis** gives five views of the run that is loaded, each a
+  sortable table rather than the log scrolled to a place.
 - The 3D view drives Avogadro 2 over its own socket: Send to Avogadro pushes the
   geometry across, Take back brings what you edited back into the table and into
   the input, and after a job the coordinates ORCA reports are sent over.
 - The window is bold throughout.
 
-## All 25 job types now write input, but they are not equally proved
+## New in 1.3.0: Output analysis
 
-This is the part to read carefully.
+**Job → Output analysis** holds five entries:
+
+| Entry | What it shows |
+| --- | --- |
+| MO Energy | every orbital ORCA printed: index, occupation, energy in Eh and eV, and which one is HOMO and which is LUMO |
+| IR / Raman Modes | each mode with its wavenumber, and Raman activity and depolarization when the output has a RAMAN SPECTRUM table |
+| Thermodynamic | the thermochemistry block as labelled rows, in the order ORCA prints them |
+| TD DFT | the excited states with wavenumbers, wavelengths and oscillator strengths |
+| 1H / 13C NMR / J | the shieldings per nucleus with isotropic and anisotropic values, and the spin-spin coupling constants per nucleus pair |
+
+Two parsers are new in this release:
+
+- **Orbital table.** HOMO and LUMO are marked by the rule the view states under
+  the table: HOMO is the highest orbital printed with an occupation above zero,
+  LUMO the lowest with an occupation of zero. ORCA prints no gap line of its
+  own, and nothing here invents one.
+- **Spin-spin coupling constants.** One row per nucleus pair: the isotropic J,
+  the three principal values of the total J tensor, and the distance between the
+  two nuclei. This was checked against a published ORCA output for formaldehyde,
+  where the C0-H2 coupling comes out at 233.477 Hz and H2-H3 at 33.519 Hz.
+
+With no run loaded the five entries are disabled and the submenu says why. When
+the loaded run has no such section, the view says exactly that and names the job
+type that would produce it, rather than showing an empty table.
+
+## All 25 job types write input, but they are not equally proved
 
 **Fifteen types are proved against the manual and exercised in the test suite**
 against a stand-in ORCA that prints what the manual documents:
@@ -36,9 +60,9 @@ Single Point · Optimization · Frequency · Opt + Freq · OptTS + Freq · IRC �
 Freq + IRC · OptTS + IRC · OptTS + Freq + IRC · Relaxed Scan · ScanTS ·
 ScanTS + Freq · NMR Shielding · TDDFT Absorption · TDDFT Fluorescence / S1 Opt
 
-**Ten types are new in this release. Their input is taken from the manual, but
-no real ORCA run of any of them has ever happened.** Treat these as unproven
-until your own run of each one works:
+**Ten types have input taken from the manual, but no real ORCA run of any of
+them has ever happened.** Treat these as unproven until your own run of each one
+works:
 
 - **NumFreq + Raman**: `!NumFreq Raman`.
 - **Unrelaxed Scan**: `!Scan` with the `%geom Scan` block. The run type is in
@@ -52,20 +76,16 @@ until your own run of each one works:
   gap (`DELE`) and the spin-orbit coupling matrix element.
 - **Multiscale QM/XTB (ONIOM2)**: `!QM/XTB` or `!QM/QM2` with a `%qmmm` block.
 
-Two things that follow from that, and one that is easy to trip over:
+**The ESD spectroscopy jobs need Hessian files first.** Absorption and
+fluorescence want the ground-state Hessian and the S1 Hessian; phosphorescence
+wants the ground-state and the T1 Hessian; ISC wants the Hessians of the two
+states it connects. Each picker in the form names the job type that produces
+that file: ESD: S0 Opt + Hess, ESD: S1 Opt + Hess, ESD: T1 Opt + Hess. Run those
+first, then point the picker at the `.hess` file.
 
-- **The ESD spectroscopy jobs need Hessian files first.** Absorption and
-  fluorescence want the ground-state Hessian and the S1 Hessian; phosphorescence
-  wants the ground-state and the T1 Hessian; ISC wants the Hessians of the two
-  states it connects. Each picker in the form names the job type that produces
-  that file: ESD: S0 Opt + Hess, ESD: S1 Opt + Hess, ESD: T1 Opt + Hess. Run
-  those first, then point the picker at the `.hess` file.
-- **ISC asks for the energy gap because ORCA does not compute it** for ISC, and
-  for the SOC matrix element as one complex number because that is the form the
-  manual's input takes. Several transitions mean several runs.
-- **The ESD results panel has only ever been shown the manual's own printed
-  example**, not a real ESD run. If the rate line is not in your output, the
-  panel says "not reported" rather than guessing.
+**The ESD results panel has only ever been shown the manual's own printed
+example**, not a real ESD run. If the rate line is not in your output, the panel
+says "not reported" rather than guessing.
 
 ## The method and basis lists
 
