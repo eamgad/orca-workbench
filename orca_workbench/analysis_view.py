@@ -44,10 +44,18 @@ def _table(headers, rows) -> QTableWidget:
     table.setEditTriggers(QAbstractItemView.NoEditTriggers)
     table.setSelectionBehavior(QAbstractItemView.SelectRows)
     table.verticalHeader().setVisible(False)
-    table.setSortingEnabled(True)
-    # an explicit order, so the first column is not left in whatever order the
-    # widget happened to sort in
-    table.sortItems(0, Qt.SortOrder.AscendingOrder)
+    # Numeric first columns (orbitals, modes, states) read best in order; a
+    # table of labelled rows keeps the order the output printed them in.
+    numeric = all(
+        isinstance(table.item(row, 0), _Item) and table.item(row, 0).number is not None
+        for row in range(table.rowCount())
+    )
+    if numeric:
+        table.setSortingEnabled(True)
+        table.sortItems(0, Qt.SortOrder.AscendingOrder)
+    else:
+        table.horizontalHeader().setSortIndicator(-1, Qt.SortOrder.AscendingOrder)
+        table.setSortingEnabled(True)
     # widths last: the sort indicator takes room in the header, and measuring
     # before it appears leaves the first column too narrow
     table.resizeColumnsToContents()
