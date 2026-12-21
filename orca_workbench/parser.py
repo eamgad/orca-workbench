@@ -102,6 +102,34 @@ class Summary:
         return self.final_energy_eh * EH_TO_KCAL_MOL
 
 
+_INPUT_REJECTIONS = (
+    (re.compile(r"non-ASCII character\(s\) found in words on line\s+(\d+)", re.I),
+     "ORCA rejected the input before it started: it found a non-ASCII character "
+     "on line {0} of the input file."),
+    (re.compile(r"Unknown keyword\s*:?\s*(\S+)", re.I),
+     "ORCA rejected the input before it started: it does not know the keyword "
+     "{0}."),
+    (re.compile(r"could not open the input file", re.I),
+     "ORCA could not open the input file, so nothing ran."),
+)
+
+
+def parse_input_rejection(text: str) -> str:
+    """ORCA's own words when it refused the input file, or an empty string.
+
+    A rejected input means the run never started, which is a different thing
+    from a calculation that stopped part-way, and the window says so.
+    """
+    if not text:
+        return ""
+    for pattern, sentence in _INPUT_REJECTIONS:
+        match = pattern.search(text)
+        if match:
+            groups = [group for group in match.groups() if group]
+            return sentence.format(*groups) if groups else sentence
+    return ""
+
+
 def parse_terminated_normally(text: str) -> bool:
     """True when ORCA printed its normal-termination banner."""
     return _RE_TERMINATED.search(text) is not None

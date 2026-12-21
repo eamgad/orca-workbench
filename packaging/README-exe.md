@@ -1,4 +1,4 @@
-# ORCA Workbench 1.5.9
+# ORCA Workbench 1.5.10
 
 One file. Double-click `ORCAWorkbench.exe`. No Python needed.
 
@@ -29,6 +29,35 @@ A single window for running ORCA 7 jobs on a molecule you already have as an
   the input, and after a job the coordinates ORCA reports are sent over.
 - The window is bold throughout, and it opens at a size that fits the screen it
   launches on, remembering the size and place you leave it at.
+
+## New in 1.5.10: group headings can never reach the input, and no non-ASCII text either
+
+A heading in the Method or Basis list could be selected, and the app then wrote
+it into the `!` line. His run died on it: `! — GGA — — Pople — D4`, and ORCA
+refused the file with "non-ASCII character(s) found in words on line 1", exit
+code 50, before anything started.
+
+- **Headings are not items you can land on.** They are drawn in the lists but
+  they are disabled and unselectable, and both boxes now refuse to keep one: if
+  a heading arrives by the wheel, by the keyboard or from a program, the box puts
+  back the method or basis you last had, rather than jumping to the top of the
+  list.
+- **An empty or heading value stops the run.** The window says which of the two
+  is wrong in one line, in the pane where the input is shown, and Run stays
+  disabled.
+- **No non-ASCII character can reach the input file.** The check runs on the
+  finished text, so it covers the simple line, the `%` blocks and the
+  coordinates, and it names the line and the character (for example `'—'`
+  U+2014) instead of writing a file ORCA will reject. The one place the window
+  writes text of its own, the comment line, is made ASCII first, so a file name
+  with an accent in it cannot block a run: the name is still shown in full in the
+  window.
+- **A rejected input is reported as a rejected input.** When ORCA refuses the
+  file, the summary and the banner now say that the input was rejected and which
+  line ORCA named, instead of "did not terminate normally" with an exit code for
+  a run that never began. ORCA's own words are used.
+
+Nothing else changed.
 
 ## New in 1.5.9: File > New
 

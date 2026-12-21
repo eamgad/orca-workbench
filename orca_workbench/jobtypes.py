@@ -12,7 +12,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from .geometry import ATOMIC_NUMBER
-from .orca_input import InputError
+from .orca_input import InputError, check_method_and_basis, require_ascii
 
 READY = "ready"            # the form has everything it needs
 NEEDS_INPUT = "needs-input"  # ready, but asks the form for one more value
@@ -445,4 +445,7 @@ def input_text(job: JobType, method: str, basis: str, extra: str, charge: int,
     lines.append(f"* xyz {charge} {multiplicity}")
     lines.extend(atom.as_xyz_line() for atom in atoms)
     lines.append("*")
-    return "\n".join(lines) + "\n"
+    text = "\n".join(lines) + "\n"
+    check_method_and_basis(method, basis)
+    require_ascii(text)
+    return text

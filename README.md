@@ -220,6 +220,13 @@ Two things about provenance, kept in the window rather than in a changelog:
 
 ## Method and basis lists
 
+The two lists are grouped under headings, and the headings are there to read,
+not to pick: they are disabled, they cannot be reached with the keyboard or the
+wheel, and a box that somehow receives one puts your last real choice back. An
+empty or heading value stops the run with one plain line naming which of the two
+is wrong, and no input is ever written with a non-ASCII character in it, because
+ORCA rejects those outright.
+
 Both fields are free text, and both offer a list built from the manual's own
 tables rather than from memory. The lists are offers: typing anything else is
 allowed and is written to the input as typed.

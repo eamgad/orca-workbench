@@ -57,7 +57,13 @@ from . import pubchem
 from .jobtypes import JOB_TYPES, NOT_GROUNDED, JobOptions, job_type
 from .jobtypes import input_text as job_input_text
 from .lists import basis_groups, method_groups_with_d4
-from .orca_input import InputError, SinglePointJob, safe_stem
+from .orca_input import (
+    InputError,
+    SinglePointJob,
+    ascii_only,
+    looks_like_heading,
+    safe_stem,
+)
 from .runner import OrcaRunner, RunResult
 from .settings import (
     KEY_BASIS,
@@ -91,12 +97,75 @@ def mono_font() -> QFont:
     return font
 
 
+def is_heading_item(box: QComboBox, index: int) -> bool:
+    """True when the item at index is one of the group headings."""
+    if index < 0:
+        return False
+    item = box.model().item(index)
+    if item is None:
+        return False
+    return not bool(item.flags() & Qt.ItemFlag.ItemIsEnabled)
+
+
+def restore_real_text(box: QComboBox) -> None:
+    """Put back the last real entry, so a heading never displaces his choice."""
+    remembered = getattr(box, "_last_real_text", "")
+    if remembered:
+        index = box.findText(remembered)
+        if index >= 0:
+            box.setCurrentIndex(index)
+        else:
+            box.setCurrentText(remembered)
+        return
+    for candidate in range(box.count()):
+        if not is_heading_item(box, candidate):
+            box.setCurrentIndex(candidate)
+            return
+
+
+def set_combo_text(box: QComboBox, text: str) -> None:
+    """Set an editable box to a real entry, keeping its index honest too."""
+    index = box.findText(text)
+    if index >= 0 and not is_heading_item(box, index):
+        box.setCurrentIndex(index)
+    else:
+        box.setCurrentText(text)
+
+
+def remember_real_text(box: QComboBox, text: str) -> None:
+    if text and not looks_like_heading(text):
+        box._last_real_text = text
+
+
+def leave_heading(box: QComboBox, index: int) -> None:
+    """A heading may never stay the current item: step to the nearest real one.
+
+    A disabled item is skipped by the keyboard and cannot be clicked, but the
+    wheel and a programmatic setCurrentIndex can still land on one, and a
+    heading that stays in the box is a heading that gets written into the input.
+    """
+    if not is_heading_item(box, index):
+        return
+    restore_real_text(box)
+
+
+def leave_heading_text(box: QComboBox, text: str) -> None:
+    """An editable box must not keep a heading in its line edit either."""
+    if not looks_like_heading(text):
+        return
+    restore_real_text(box)
+
+
 def fill_grouped(box: QComboBox, groups) -> None:
     """Fill a combo box with a heading per group, which cannot be picked."""
     for label, entries in groups:
         box.addItem(f"— {label} —")
-        box.model().item(box.count() - 1).setEnabled(False)
+        item = box.model().item(box.count() - 1)
+        item.setFlags(Qt.ItemFlag.NoItemFlags)
         box.addItems(list(entries))
+    box.currentTextChanged.connect(lambda text: remember_real_text(box, text))
+    box.currentIndexChanged.connect(lambda index: leave_heading(box, index))
+    box.editTextChanged.connect(lambda text: leave_heading_text(box, text))
 
 
 class AtomTableModel(QAbstractTableModel):
@@ -658,11 +727,11 @@ class MainWindow(QMainWindow):
         self.statusBar().addWidget(self.state_label)
 
     def _restore_form(self) -> None:
-        self.method_box.setCurrentText(
-            str(self.settings.value(KEY_METHOD, "B3LYP") or "B3LYP")
+        set_combo_text(
+            self.method_box, str(self.settings.value(KEY_METHOD, "B3LYP") or "B3LYP")
         )
-        self.basis_box.setCurrentText(
-            str(self.settings.value(KEY_BASIS, "def2-SVP") or "def2-SVP")
+        set_combo_text(
+            self.basis_box, str(self.settings.value(KEY_BASIS, "def2-SVP") or "def2-SVP")
         )
         self.charge_spin.setValue(int(self.settings.value(KEY_CHARGE, 0) or 0))
         self.mult_spin.setValue(int(self.settings.value(KEY_MULTIPLICITY, 1) or 1))
@@ -771,7 +840,8 @@ class MainWindow(QMainWindow):
         state = {}
         for widget in widgets:
             if isinstance(widget, QComboBox):
-                state[id(widget)] = widget.currentIndex()
+                state[id(widget)] = (widget.currentText() if widget.isEditable()
+                                     else widget.currentIndex())
             elif isinstance(widget, QSpinBox):
                 state[id(widget)] = widget.value()
             elif isinstance(widget, QLineEdit):
@@ -796,7 +866,10 @@ class MainWindow(QMainWindow):
                 continue
             value = state[id(widget)]
             if isinstance(widget, QComboBox):
-                widget.setCurrentIndex(int(value))
+                if widget.isEditable():
+                    set_combo_text(widget, str(value))
+                else:
+                    widget.setCurrentIndex(int(value))
             elif isinstance(widget, QSpinBox):
                 widget.setValue(int(value))
             elif isinstance(widget, QLineEdit):
@@ -999,9 +1072,9 @@ class MainWindow(QMainWindow):
             if index >= 0:
                 self.job_box.setCurrentIndex(index)
         if mapping.method:
-            self.method_box.setCurrentText(mapping.method)
+            set_combo_text(self.method_box, mapping.method)
         if mapping.basis:
-            self.basis_box.setCurrentText(mapping.basis)
+            set_combo_text(self.basis_box, mapping.basis)
         self.extra_edit.setText(mapping.extra)
         if mapping.charge is not None:
             self.charge_spin.setValue(max(-9, min(9, mapping.charge)))
@@ -1277,7 +1350,10 @@ class MainWindow(QMainWindow):
         """The input file for the form as it stands, or an InputError."""
         job = job or self.current_job()
         kind = self.current_job_type()
-        label = self.source_name or "no file"
+        # The comment is this window's own text, so a file name with an accent
+        # in it must not be able to make the input non-ASCII. The name is still
+        # shown in full in the window itself.
+        label = ascii_only(self.source_name or "no file")
         return job_input_text(
             kind, job.method, job.basis, job.extra_keywords, job.charge,
             job.multiplicity, job.atoms, self.current_options(),
@@ -1492,9 +1568,16 @@ class MainWindow(QMainWindow):
         elif summary.terminated_normally:
             self.summary.show_summary(summary, end_line)
         else:
-            self.summary.show_summary(summary, end_line)
-            headline = self._failure_headline(result, summary)
-            self.show_banner(headline)
+            rejection = orca_parser.parse_input_rejection(result.output_text)
+            if rejection:
+                # The run never started, so the summary would only say "did not
+                # terminate normally", which is true and useless.
+                self.summary.show_problem(rejection)
+                self.show_banner(f"{rejection} {end_line}")
+            else:
+                self.summary.show_summary(summary, end_line)
+                headline = self._failure_headline(result, summary)
+                self.show_banner(headline)
 
         if not result.stopped_by_user and summary.terminated_normally:
             rows, block, block_label = job_results(
@@ -1567,6 +1650,9 @@ class MainWindow(QMainWindow):
         self.job_finished.emit()
 
     def _failure_headline(self, result: RunResult, summary: orca_parser.Summary) -> str:
+        rejection = orca_parser.parse_input_rejection(result.output_text)
+        if rejection:
+            return f"{rejection} {result.describe_end()}"
         if summary.error_line:
             return (
                 f"ORCA stopped with an error: {summary.error_line}. "
