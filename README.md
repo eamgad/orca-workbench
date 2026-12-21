@@ -232,6 +232,31 @@ The IR / Raman view and the NMR view carry a **Draw spectrum** button:
   broadened curve, PNG export, and a CSV of the plotted points. The caption on
   the figure states what was plotted, the broadening used and the reference.
 
+### Drawing the HOMO and the LUMO
+
+The MO Energy view carries a **Draw HOMO and LUMO** button. The orbital is not
+in the output text, so the picture is a chain of two programs, and the window
+says so rather than implying the app drew an orbital:
+
+1. `orca_plot` reads the run's `.gbw` and writes a Gaussian cube for each of the
+   two orbitals the table marks, HOMO and LUMO by the rule stated under the
+   table. The answers fed to orca_plot's prompts are the ones the ORCA 7.0
+   manual prints in its own worked example ("orca_plot" then "Perform Orbital
+   Plots": option 2 orbital, 3 operator, 4 grid, 8 MO, 11 generate, 12 exit).
+   The manual documents no batch mode, so those answers go in on standard input
+   and the app then checks for the cube file the manual names.
+2. Avogadro opens that cube and draws its isosurface over RPC (`openFile` then
+   `renderCube`), at an isovalue you can change in the window.
+
+Each panel is labelled with the orbital number and its energy, so the two
+pictures cannot be confused, and **Save PNG** writes both panels with their
+labels and the isovalue on one sheet.
+
+When a step cannot happen the window names it: the `.gbw` missing beside the
+output (and where it looked), `orca_plot` missing beside `orca.exe` (and the
+paths tried), Avogadro not running, an Avogadro older than 2.1 with no
+`renderCube`, or `orca_plot` finishing without a cube (with what it printed).
+
 ## What the summary shows, and where it comes from
 
 | Row | Source in the output |
@@ -275,7 +300,7 @@ every value in the summary reads "not reported".
 python -m unittest discover -s tests -t .
 ```
 
-227 tests, about 70 seconds. They cover:
+253 tests, about 73 seconds. They cover:
 
 - one test per parser function, plus the cases where a value is absent, printed
   twice, or printed per spin. The parsers for optimisation, frequency,

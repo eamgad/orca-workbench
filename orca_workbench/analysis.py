@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from . import orbitals as orbital_tools
 from . import parser as orca_parser
 from . import spectra
 
@@ -32,6 +33,9 @@ class AnalysisSection:
     # What the "Draw spectrum" button needs, when the view has one.
     spectrum_kind: str = ""          # "ir" or "nmr"
     spectrum_payload: object = None
+    # What the "Draw HOMO and LUMO" button needs: the two orbitals the table
+    # marks, with the index and energy that identify them in the cube file.
+    orbital_payload: object = None
 
     @property
     def present(self) -> bool:
@@ -73,10 +77,20 @@ def mo_energy(text: str) -> AnalysisSection:
         "zero, LUMO the lowest with an occupation of zero. ORCA prints no "
         "HOMO-LUMO gap line of its own."
     )
+    payload = None
+    if homo is not None:
+        homo_row = next(row for row in orbitals if row[0] == homo)
+        lumo_row = next((row for row in orbitals if row[0] == lumo), None)
+        payload = (
+            orbital_tools.Orbital("HOMO", homo, homo_row[2], homo_row[3]),
+            None if lumo_row is None else orbital_tools.Orbital(
+                "LUMO", lumo_row[0], lumo_row[2], lumo_row[3]
+            ),
+        )
     return AnalysisSection(
         MO_ENERGY, "MO Energy",
         headers=("Orbital", "Occupation", "E (Eh)", "E (eV)", "Role"),
-        rows=tuple(rows), note=note,
+        rows=tuple(rows), note=note, orbital_payload=payload,
     )
 
 

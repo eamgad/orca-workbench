@@ -39,6 +39,7 @@ class AvogadroBridge(QObject):
     sent = Signal(str)            # confirmation after a push
     pulled = Signal(object)       # list[Atom] taken back from Avogadro
     picture = Signal(str)         # path of the PNG Avogadro rendered
+    cube_rendered = Signal(str, str)  # cube path, PNG path of its isosurface
     busy = Signal(bool)
 
     def __init__(self, settings: Settings, parent: QObject | None = None) -> None:
@@ -82,6 +83,12 @@ class AvogadroBridge(QObject):
     def refresh_picture(self, width: int = 900, height: int = 560) -> None:
         self._picture_width, self._picture_height = width, height
         self._run(self._op_picture)
+
+    def render_cube(self, cube_path: str, isovalue: float, width: int = 520,
+                    height: int = 420) -> None:
+        """Load one cube file and draw its isosurface."""
+        self._picture_width, self._picture_height = width, height
+        self._run(lambda: self._op_cube(cube_path, isovalue))
 
     def stop_instance(self) -> None:
         """End the Avogadro this window started, if it is still running."""
@@ -231,6 +238,60 @@ class AvogadroBridge(QObject):
         note = self._render(client)
         if note:
             self.state.emit(note, "warn")
+
+    def _op_cube(self, cube_path: str, isovalue: float) -> None:
+        client = self._ensure_connected()
+        if client is None:
+            return
+        try:
+            client.open_file(cube_path)
+        except RpcError as error:
+            self.problem.emit(self._explain(error, "open the cube file"))
+            return
+        except AvogadroError as error:
+            self.problem.emit(self._plain_error(error))
+            return
+        try:
+            client.render_cube(1, isovalue)
+        except RpcError as error:
+            if error.method_missing:
+                self.problem.emit(
+                    "This Avogadro has no renderCube command, so it cannot draw "
+                    "an isosurface of a cube file. That command arrived in "
+                    f"Avogadro 2.1; install 2.1 or newer from {AVOGADRO_DOWNLOAD}."
+                )
+                return
+            self.problem.emit(self._explain(error, "draw the orbital"))
+            return
+        except AvogadroError as error:
+            self.problem.emit(self._plain_error(error))
+            return
+        os.makedirs(self._picture_dir, exist_ok=True)
+        self._picture_count += 1
+        image = os.path.join(
+            self._picture_dir, f"avogadro-orbital-{self._picture_count}.png"
+        )
+        try:
+            client.render_image(image)
+        except RpcError as error:
+            if error.method_missing:
+                self.problem.emit(
+                    "It cannot render a picture of the view: that needs "
+                    "Avogadro 2.1 or newer."
+                )
+                return
+            self.problem.emit(self._explain(error, "render a picture"))
+            return
+        except AvogadroError as error:
+            self.problem.emit(self._plain_error(error))
+            return
+        if not os.path.isfile(image):
+            self.problem.emit(
+                f"Avogadro answered the picture request but no file appeared at {image}."
+            )
+            return
+        self.picture.emit(image)
+        self.cube_rendered.emit(cube_path, image)
 
     # ------------------------------------------------------------------
     # helpers (worker thread)

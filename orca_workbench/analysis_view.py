@@ -7,8 +7,9 @@ from PySide6.QtWidgets import (
     QTableWidget, QTableWidgetItem, QVBoxLayout,
 )
 
-from . import spectra
+from . import analysis, spectra
 from .analysis import AnalysisSection
+from .orbital_window import OrbitalWindow
 from .spectrum_window import SpectrumWindow
 
 
@@ -68,9 +69,18 @@ def _table(headers, rows) -> QTableWidget:
 class AnalysisDialog(QDialog):
     """One analysis view: a sortable table, or the reason there is none."""
 
-    def __init__(self, section: AnalysisSection, parent=None) -> None:
+    def __init__(self, section: AnalysisSection, parent=None, *,
+                 output_path: str | None = None, orca_path: str | None = None,
+                 bridge=None) -> None:
         super().__init__(parent)
         self.section = section
+        self.output_path = output_path
+        self.orca_path = orca_path
+        self.bridge = bridge
+        self.orbital_window = None
+        self.orbital_button = None
+        self.orbital_message = None
+        self.spectrum_button = None
         self.setWindowTitle(section.title)
         self.resize(820, 600)
 
@@ -91,7 +101,6 @@ class AnalysisDialog(QDialog):
             return
 
         self.tables = []
-        self.spectrum_button = None
         if section.spectrum_kind:
             button_row = QHBoxLayout()
             self.spectrum_button = QPushButton("Draw spectrum")
@@ -110,6 +119,23 @@ class AnalysisDialog(QDialog):
             self.spectrum_message.setObjectName("analysisMissing")
             self.spectrum_message.hide()
             layout.addWidget(self.spectrum_message)
+        if section.key == analysis.MO_ENERGY and section.orbital_payload:
+            orbital_row = QHBoxLayout()
+            self.orbital_button = QPushButton("Draw HOMO and LUMO")
+            self.orbital_button.setToolTip(
+                "Write a cube for each of the two orbitals the table marks, with "
+                "ORCA's orca_plot, and have Avogadro draw the isosurfaces."
+            )
+            self.orbital_button.clicked.connect(self.draw_orbitals)
+            orbital_row.addWidget(self.orbital_button)
+            orbital_row.addStretch(1)
+            layout.addLayout(orbital_row)
+            self.orbital_message = QLabel("")
+            self.orbital_message.setWordWrap(True)
+            self.orbital_message.setObjectName("analysisMissing")
+            self.orbital_message.hide()
+            layout.addWidget(self.orbital_message)
+
         if section.rows:
             self.tables.append(_table(section.headers, section.rows))
             layout.addWidget(self.tables[-1], 1)
@@ -164,6 +190,30 @@ class AnalysisDialog(QDialog):
                 shieldings=shieldings,
             )
         return None
+
+    # -- the orbitals --------------------------------------------------
+    def make_orbital_window(self):
+        """The HOMO/LUMO window, or None with the reason already shown."""
+        payload = self.section.orbital_payload
+        if not payload:
+            self.orbital_message.setText(
+                "This output printed no orbital energies, so there is no HOMO or "
+                "LUMO to draw."
+            )
+            self.orbital_message.show()
+            return None
+        homo, lumo = payload
+        return OrbitalWindow(
+            homo, lumo, self.output_path, self.orca_path,
+            bridge=self.bridge, parent=self,
+        )
+
+    def draw_orbitals(self) -> None:
+        window = self.make_orbital_window()
+        if window is not None:
+            self.orbital_window = window
+            window.draw()
+            window.exec()
 
     def draw_spectrum(self) -> None:
         window = self.make_spectrum_window()

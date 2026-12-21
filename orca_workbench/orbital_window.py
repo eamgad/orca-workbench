@@ -1,0 +1,374 @@
+"""The HOMO and LUMO window: two cubes from orca_plot, drawn by Avogadro.
+
+Nothing here draws an orbital. The chain is ORCA's own orca_plot writing a cube
+from the run's .gbw, then Avogadro reading that cube and drawing its isosurface
+over its RPC socket. What this window adds is the part that must not be guessed:
+which two orbitals the MO table marked, what the files are called, an isovalue
+you can change, and a plain sentence when a step cannot happen.
+"""
+from __future__ import annotations
+
+import os
+
+from PySide6.QtCore import QThread, Qt, Signal
+from PySide6.QtGui import QFont, QImage, QPainter, QPixmap
+from PySide6.QtWidgets import (
+    QDialog,
+    QDoubleSpinBox,
+    QFileDialog,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
+)
+
+from . import orbitals
+
+DEFAULT_ISOVALUE = 0.03
+
+NO_AVOGADRO = (
+    "Avogadro is not running, so there is no picture yet. The cube files were "
+    "written; press Open Avogadro in the main window and press Draw again."
+)
+
+
+class _PlotWorker(QThread):
+    """Runs orca_plot off the window thread; it can take a few seconds."""
+
+    done = Signal(object)     # list[(Orbital, cube path)]
+    failed = Signal(str, str)  # message, what orca_plot printed
+
+    def __init__(self, job, parent=None) -> None:
+        super().__init__(parent)
+        self._job = job
+
+    def run(self) -> None:  # pragma: no cover - exercised through the window
+        try:
+            self.done.emit(self._job())
+        except orbitals.OrbitalPlotError as error:
+            self.failed.emit(str(error), error.output)
+        except Exception as error:  # noqa: BLE001 - reported, never swallowed
+            self.failed.emit(str(error), "")
+
+
+class OrbitalPanel(QWidget):
+    """One orbital: its name and numbers, then the picture Avogadro drew."""
+
+    def __init__(self, orbital: orbitals.Orbital, parent=None) -> None:
+        super().__init__(parent)
+        self.orbital = orbital
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+
+        title = QLabel(orbital.label)
+        title.setObjectName("analysisHeading")
+        layout.addWidget(title)
+
+        self.image = QLabel("Not drawn yet.")
+        self.image.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.image.setMinimumSize(320, 280)
+        self.image.setFrameShape(QLabel.Shape.Box)
+        layout.addWidget(self.image, 1)
+
+        self.status = QLabel("")
+        self.status.setWordWrap(True)
+        self.status.setObjectName("summaryNote")
+        layout.addWidget(self.status)
+
+        self.image_path = ""
+
+    def show_image(self, path: str) -> None:
+        picture = QPixmap(path)
+        if picture.isNull():
+            self.show_status(f"Avogadro reported {path}, but it holds no picture.")
+            return
+        self.image_path = path
+        self.image.setPixmap(
+            picture.scaled(
+                self.image.size(),
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+        )
+        self.status.setText("")
+
+    def show_status(self, text: str) -> None:
+        self.status.setText(text)
+
+    def clear(self) -> None:
+        self.image_path = ""
+        self.image.setPixmap(QPixmap())
+        self.image.setText("Not drawn yet.")
+        self.status.setText("")
+
+
+class OrbitalWindow(QDialog):
+    """Draw the HOMO and the LUMO the MO table marks."""
+
+    def __init__(
+        self,
+        homo: orbitals.Orbital,
+        lumo: orbitals.Orbital | None,
+        output_path: str | None,
+        orca_path: str | None,
+        bridge=None,
+        plotter=None,
+        parent=None,
+    ) -> None:
+        super().__init__(parent)
+        self.homo = homo
+        self.lumo = lumo
+        self.output_path = output_path
+        self.orca_path = orca_path
+        self.bridge = bridge
+        self._plotter = plotter
+        self.cubes: dict[str, str] = {}
+        self.message = ""
+        self._worker: _PlotWorker | None = None
+        self._pending: list[orbitals.Orbital] = []
+        self._gbw = ""
+        self._orca_plot = ""
+
+        self.setWindowTitle("HOMO and LUMO")
+        self.resize(760, 620)
+
+        layout = QVBoxLayout(self)
+        heading = QLabel("HOMO and LUMO")
+        heading.setObjectName("analysisHeading")
+        layout.addWidget(heading)
+
+        controls = QHBoxLayout()
+        controls.addWidget(QLabel("Isovalue"))
+        self.isovalue_box = QDoubleSpinBox()
+        self.isovalue_box.setDecimals(4)
+        self.isovalue_box.setSingleStep(0.005)
+        self.isovalue_box.setRange(0.0005, 1.0)
+        self.isovalue_box.setValue(DEFAULT_ISOVALUE)
+        self.isovalue_box.setKeyboardTracking(False)
+        self.isovalue_box.setMinimumWidth(90)
+        self.isovalue_box.setToolTip(
+            "The value Avogadro draws the isosurface at, in the cube's own units. "
+            "0.03 is Avogadro's own default."
+        )
+        self.isovalue_box.valueChanged.connect(self._isovalue_changed)
+        controls.addWidget(self.isovalue_box)
+        self.draw_button = QPushButton("Draw both")
+        self.draw_button.clicked.connect(self.draw)
+        controls.addWidget(self.draw_button)
+        controls.addStretch(1)
+        self.save_button = QPushButton("Save PNG...")
+        self.save_button.clicked.connect(self.save_png)
+        self.save_button.setEnabled(False)
+        controls.addWidget(self.save_button)
+        close_button = QPushButton("Close")
+        close_button.clicked.connect(self.close)
+        controls.addWidget(close_button)
+        layout.addLayout(controls)
+
+        self.message_label = QLabel("")
+        self.message_label.setWordWrap(True)
+        self.message_label.setObjectName("analysisMissing")
+        self.message_label.hide()
+        layout.addWidget(self.message_label)
+
+        panels = QHBoxLayout()
+        self.homo_panel = OrbitalPanel(homo)
+        panels.addWidget(self.homo_panel, 1)
+        self.lumo_panel = OrbitalPanel(lumo) if lumo is not None else None
+        if self.lumo_panel is not None:
+            panels.addWidget(self.lumo_panel, 1)
+        layout.addLayout(panels, 1)
+
+        note = QLabel(self._note())
+        note.setWordWrap(True)
+        note.setObjectName("summaryNote")
+        layout.addWidget(note)
+
+        if self.lumo_panel is None:
+            self.message_label.setText(
+                "This output printed no unoccupied orbital, so there is no LUMO "
+                "to draw: only the HOMO will be shown."
+            )
+            self.message_label.show()
+
+        if self.bridge is not None:
+            self.bridge.cube_rendered.connect(self._on_cube_rendered)
+            self.bridge.problem.connect(self.show_problem)
+
+    # ------------------------------------------------------------------
+    def _note(self) -> str:
+        return (
+            "The orbital is not in the output text: ORCA keeps it in the .gbw "
+            "beside the input. orca_plot reads that file and writes a cube for "
+            "each orbital, and Avogadro draws the isosurface at the isovalue "
+            "above. Avogadro holds the cube afterwards rather than your "
+            "molecule; Send to Avogadro in the main window puts the geometry "
+            "back."
+        )
+
+    # -- drawing -------------------------------------------------------
+    def draw(self) -> None:
+        self.message = ""
+        self.message_label.hide()
+        for panel in self._panels():
+            panel.clear()
+
+        self._gbw = orbitals.gbw_path(self.output_path) or ""
+        if not self._gbw:
+            self.show_problem(
+                orbitals.MISSING_GBW.format(path=orbitals.expected_gbw(self.output_path))
+            )
+            return
+        self._orca_plot, tried = orbitals.find_orca_plot(self.orca_path)
+        if not self._orca_plot:
+            self.show_problem(
+                orbitals.MISSING_ORCA_PLOT.format(
+                    tried=", ".join(tried) if tried else "no ORCA path is set"
+                )
+            )
+            return
+
+        job = self._plotter or self._default_plotter()
+        self.draw_button.setEnabled(False)
+        for panel in self._panels():
+            panel.show_status("Writing the cube with orca_plot...")
+        self._worker = _PlotWorker(job, self)
+        self._worker.done.connect(self._plots_done)
+        self._worker.failed.connect(self._plots_failed)
+        self._worker.start()
+
+    def _default_plotter(self):
+        homo, lumo = self.homo, self.lumo
+        orca_plot, gbw = self._orca_plot, self._gbw
+        return lambda: orbitals.plot_pair(orca_plot, gbw, homo, lumo)
+
+    def wait_for_plots(self, timeout_ms: int = 30000) -> None:
+        """Wait for the orca_plot step. Used by tests and before saving."""
+        if self._worker is not None:
+            self._worker.wait(timeout_ms)
+
+    def _plots_done(self, cubes) -> None:
+        self.cubes = {orbital.role: path for orbital, path in cubes}
+        self.draw_button.setEnabled(True)
+        self._pending = [orbital for orbital, _ in cubes]
+        if self.bridge is None or not self.bridge.is_connected():
+            for panel in self._panels():
+                panel.show_status(NO_AVOGADRO)
+            self.save_button.setEnabled(bool(self.cubes))
+            return
+        self._render_next()
+
+    def _plots_failed(self, message: str, output: str) -> None:
+        self.draw_button.setEnabled(True)
+        text = message
+        if output:
+            text = f"{message} orca_plot printed:\n{output}"
+        self.show_problem(text)
+
+    def _render_next(self) -> None:
+        if not self._pending:
+            self.save_button.setEnabled(bool(self.cubes))
+            return
+        orbital = self._pending.pop(0)
+        cube = self.cubes.get(orbital.role)
+        panel = self._panel_for(orbital.role)
+        if cube is None or panel is None:
+            self._render_next()
+            return
+        panel.show_status("Asking Avogadro to draw the isosurface...")
+        self.bridge.render_cube(cube, self.isovalue_box.value())
+
+    def _on_cube_rendered(self, cube_path: str, image_path: str) -> None:
+        for role, path in self.cubes.items():
+            if path == cube_path:
+                panel = self._panel_for(role)
+                if panel is not None:
+                    panel.show_image(image_path)
+                break
+        self._render_next()
+
+    def _isovalue_changed(self, _value: float) -> None:
+        if not self.cubes:
+            return
+        if self.bridge is None or not self.bridge.is_connected():
+            return
+        self._pending = [self.homo] + ([self.lumo] if self.lumo else [])
+        self._render_next()
+
+    # -- helpers -------------------------------------------------------
+    def _panels(self) -> list[OrbitalPanel]:
+        return [panel for panel in (self.homo_panel, self.lumo_panel) if panel]
+
+    def _panel_for(self, role: str) -> OrbitalPanel | None:
+        if role == self.homo.role:
+            return self.homo_panel
+        if self.lumo is not None and role == self.lumo.role:
+            return self.lumo_panel
+        return None
+
+    def show_problem(self, text: str) -> None:
+        self.message = text
+        self.message_label.setText(text)
+        self.message_label.show()
+
+    # -- saving --------------------------------------------------------
+    def compose_image(self) -> QImage:
+        """The two pictures with their labels and the isovalue, on one sheet."""
+        width = 980
+        panel_w = (width - 60) // 2
+        header = 44
+        caption = 66
+        height = 520
+        sheet = QImage(width, header + height + caption, QImage.Format.Format_ARGB32)
+        sheet.fill(Qt.GlobalColor.white)
+        painter = QPainter(sheet)
+        try:
+            font = QFont(self.font())
+            font.setBold(True)
+            painter.setFont(font)
+            painter.drawText(20, 28, "ORCA Workbench: HOMO and LUMO")
+            font.setBold(False)
+            font.setPointSizeF(max(7.0, font.pointSizeF() - 1))
+            painter.setFont(font)
+            for column, panel in enumerate(self._panels()):
+                x = 20 + column * (panel_w + 20)
+                painter.drawText(x, header + 14, panel.orbital.label)
+                if panel.image_path:
+                    picture = QPixmap(panel.image_path)
+                    if not picture.isNull():
+                        scaled = picture.scaled(
+                            panel_w, height - 40,
+                            Qt.AspectRatioMode.KeepAspectRatio,
+                            Qt.TransformationMode.SmoothTransformation,
+                        )
+                        painter.drawPixmap(x, header + 24, scaled)
+            note = (
+                f"Isosurface at {self.isovalue_box.value():g} in the cube's own "
+                "units. The cube was written by ORCA's orca_plot from "
+                f"{os.path.basename(self._gbw) or 'the .gbw'} and drawn by "
+                "Avogadro; the orbital itself is not in the output text."
+            )
+            painter.drawText(
+                20, header + height + 24, width - 40, 40,
+                Qt.TextFlag.TextWordWrap, note,
+            )
+        finally:
+            painter.end()
+        return sheet
+
+    def save_png(self) -> None:
+        self.wait_for_plots()
+        if not any(panel.image_path for panel in self._panels()):
+            self.show_problem("There is no picture to save yet: press Draw both.")
+            return
+        folder = os.path.dirname(self.output_path or "") or os.getcwd()
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Save the HOMO and LUMO picture",
+            os.path.join(folder, "homo_lumo.png"), "PNG image (*.png)",
+        )
+        if path:
+            self.save_png_to(path)
+
+    def save_png_to(self, path: str) -> bool:
+        return self.compose_image().save(path)

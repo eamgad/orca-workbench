@@ -986,7 +986,12 @@ class MainWindow(QMainWindow):
     def open_analysis(self, key: str) -> None:
         result = getattr(self, "_last_result", None)
         text = result.output_text if result is not None else ""
-        AnalysisDialog(analysis.section(key, text or ""), self).exec()
+        AnalysisDialog(
+            analysis.section(key, text or ""), self,
+            output_path=getattr(result, "log_path", None),
+            orca_path=self.settings.orca_path(),
+            bridge=self.avogadro_bridge,
+        ).exec()
 
     def _on_failed_to_start(self, message: str) -> None:
         self.run_action.setEnabled(True)

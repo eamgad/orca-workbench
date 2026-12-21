@@ -288,6 +288,24 @@ class AvogadroClient:
             params["height"] = int(height)
         return self.call("renderImage", params, timeout=max(self.timeout, 60.0))
 
+    def open_file(self, path: str) -> bool:
+        """Open a file by name, letting Avogadro pick the reader from it."""
+        return self.call(
+            "openFile", {"fileName": path}, timeout=max(self.timeout, 60.0)
+        ) is True
+
+    def render_cube(self, index: int = 1, isovalue: float = 0.03,
+                    resolution: float | None = None) -> dict:
+        """Draw an isosurface of a cube already loaded, counting from 1.
+
+        From the Avogadro 2.1 RPC reference: renderCube takes index, isovalue
+        and resolution, and is the command for "a cube already in the file".
+        """
+        params: dict = {"index": int(index), "isovalue": float(isovalue)}
+        if resolution:
+            params["resolution"] = float(resolution)
+        return self.run_command("renderCube", **params)
+
     def run_command(self, name: str, timeout: float | None = None, **params) -> dict:
         """A plugin command, waited for, so its data comes back."""
         params["wait"] = True
