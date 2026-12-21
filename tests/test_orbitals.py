@@ -779,6 +779,74 @@ class AppRendererTests(unittest.TestCase):
             self.assertNotEqual(one, two)
 
 
+class ModeClarityTests(unittest.TestCase):
+    """A still picture must never look like a panel that can be turned."""
+
+    def _window(self, folder):
+        out = os.path.join(folder, "water.out")
+        open(out, "w").close()
+        open(os.path.join(folder, "water.gbw"), "w").close()
+        open(os.path.join(folder, "orca_plot.exe"), "w").close()
+        cubes = []
+        for index in (4, 5):
+            cubes.append(_write_cube(os.path.join(folder, f"water.mo{index}a.cube")))
+        image = _picture(os.path.join(folder, "orbital.png"))
+        bridge = FakeBridge(image=image)
+        window = OrbitalWindow(
+            HOMO, LUMO, out, os.path.join(folder, "orca.exe"),
+            bridge=bridge,
+            plotter=lambda: [(HOMO, cubes[0]), (LUMO, cubes[1])],
+            atoms=ATOMS, output_text=OPT_FREQ,
+        )
+        return window
+
+    def test_a_fresh_window_starts_with_the_interactive_panels(self):
+        with tempfile.TemporaryDirectory() as folder:
+            window = self._window(folder)
+            self.assertEqual(window.mode_box.currentData(), "app")
+            self.assertIn("turn them with the mouse", window.heading.text())
+
+    def test_avogadro_mode_says_it_is_a_still_picture(self):
+        with tempfile.TemporaryDirectory() as folder:
+            window = self._window(folder)
+            window.mode_box.setCurrentIndex(1)
+            self.assertIn("still picture", window.heading.text())
+            window.draw()
+            window.wait_for_plots()
+            _app.processEvents()
+            self.assertIn("dragging does nothing", window.homo_panel.status.text())
+            self.assertIn("This window", window.homo_panel.status.text())
+
+    def test_clicking_the_still_picture_explains_itself(self):
+        with tempfile.TemporaryDirectory() as folder:
+            window = self._window(folder)
+            window.mode_box.setCurrentIndex(1)
+            window.draw()
+            window.wait_for_plots()
+            _app.processEvents()
+            window.homo_panel.image.clicked.emit()
+            self.assertIn("cannot be turned", window.message)
+            self.assertIn("This window", window.message)
+
+    def test_reset_view_is_offered_only_where_it_does_something(self):
+        with tempfile.TemporaryDirectory() as folder:
+            window = self._window(folder)
+            self.assertTrue(window.reset_button.isEnabled())
+            window.mode_box.setCurrentIndex(1)
+            self.assertFalse(window.reset_button.isEnabled())
+            window.mode_box.setCurrentIndex(0)
+            self.assertTrue(window.reset_button.isEnabled())
+
+    def test_the_interactive_mode_carries_no_such_warning(self):
+        with tempfile.TemporaryDirectory() as folder:
+            window = self._window(folder)
+            window.draw()
+            window.wait_for_plots()
+            _app.processEvents()
+            self.assertNotIn("dragging does nothing", window.homo_panel.status.text())
+            self.assertNotIn("still picture", window.heading.text())
+
+
 class SearchPathTests(unittest.TestCase):
     """The orbital window looks where the runs actually get ORCA from."""
 

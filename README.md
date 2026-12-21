@@ -241,6 +241,12 @@ at 80 cubed) and `orbital_view.py` (shaded triangles, depth sorted, CPU only, so
 no OpenGL is involved). *Avogadro* keeps the older route, which asks Avogadro to
 open the cube and render a picture; it is unchanged.
 
+The mode is not remembered: every new window opens on *This window*, so a press
+never silently hands back a picture that cannot be turned. In Avogadro mode the
+heading says "still picture from Avogadro (cannot be turned here)", each panel
+carries the same line under it, clicking the picture explains it, and Reset view
+is disabled because it does nothing there.
+
 One camera is shared by both panels, so the HOMO and the LUMO cannot end up at
 different angles. Left-drag turns it, shift-drag or middle-drag rolls about the
 view axis, the wheel zooms between a quarter and four times, and **Reset view**
@@ -349,7 +355,7 @@ every value in the summary reads "not reported".
 python -m unittest discover -s tests -t .
 ```
 
-300 tests, about 82 seconds. They cover:
+305 tests, about 82 seconds. They cover:
 
 - one test per parser function, plus the cases where a value is absent, printed
   twice, or printed per spin. The parsers for optimisation, frequency,

@@ -59,6 +59,22 @@ class _PlotWorker(QThread):
             self.failed.emit(str(error), "")
 
 
+STILL_PICTURE = (
+    "Still picture from Avogadro: dragging does nothing here. Choose "
+    "\"This window\" in Draw with and press Draw both to get panels you can turn."
+)
+
+
+class PictureLabel(QLabel):
+    """The Avogadro picture: a still image, and it says so when clicked."""
+
+    clicked = Signal()
+
+    def mousePressEvent(self, event) -> None:  # noqa: N802 - Qt's name
+        self.clicked.emit()
+        super().mousePressEvent(event)
+
+
 class OrbitalPanel(QWidget):
     """One orbital: its name and numbers, then the picture Avogadro drew."""
 
@@ -72,7 +88,8 @@ class OrbitalPanel(QWidget):
         title.setObjectName("analysisHeading")
         layout.addWidget(title)
 
-        self.image = QLabel("Not drawn yet.")
+        self.image = PictureLabel("Not drawn yet.")
+        self.image.clicked.connect(self._picture_clicked)
         self.image.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.image.setMinimumSize(320, 280)
         self.image.setFrameShape(QLabel.Shape.Box)
@@ -95,6 +112,12 @@ class OrbitalPanel(QWidget):
 
         self.image_path = ""
         self.canvas_mode = False
+        self.still_picture = False
+        self.picture_clicked = None
+
+    def _picture_clicked(self) -> None:
+        if self.picture_clicked is not None:
+            self.picture_clicked()
 
     def show_image(self, path: str) -> None:
         picture = QPixmap(path)
@@ -109,7 +132,7 @@ class OrbitalPanel(QWidget):
                 Qt.TransformationMode.SmoothTransformation,
             )
         )
-        self.status.setText("")
+        self.status.setText(STILL_PICTURE if self.still_picture else "")
 
     def show_status(self, text: str) -> None:
         self.status.setText(text)
@@ -182,9 +205,9 @@ class OrbitalWindow(QDialog):
         self.resize(760, 620)
 
         layout = QVBoxLayout(self)
-        heading = QLabel("HOMO and LUMO")
-        heading.setObjectName("analysisHeading")
-        layout.addWidget(heading)
+        self.heading = QLabel("HOMO and LUMO")
+        self.heading.setObjectName("analysisHeading")
+        layout.addWidget(self.heading)
 
         controls = QHBoxLayout()
         controls.addWidget(QLabel("Isovalue"))
@@ -253,6 +276,8 @@ class OrbitalWindow(QDialog):
         for panel in self._panels():
             panel.canvas.set_camera(self.camera)
             panel.canvas.view_changed.connect(self._sync_views)
+            panel.picture_clicked = self._still_picture_clicked
+        self._update_mode_texts()
         layout.addLayout(panels, 1)
 
         self.note_label = QLabel(self._note())
@@ -310,9 +335,40 @@ class OrbitalWindow(QDialog):
         self._sync_views()
         self._log("reset the view")
 
-    def _mode_changed(self, _index: int) -> None:
+    def _update_mode_texts(self) -> None:
+        """Say, in the heading and under each panel, what the panels are."""
+        interactive = self.mode_box.currentData() == "app"
+        self.heading.setText(
+            "HOMO and LUMO - turn them with the mouse"
+            if interactive else
+            "HOMO and LUMO - still picture from Avogadro (cannot be turned here)"
+        )
         if hasattr(self, "note_label"):
             self.note_label.setText(self._note())
+        if hasattr(self, "reset_button"):
+            self.reset_button.setEnabled(interactive)
+            self.reset_button.setToolTip(
+                "" if interactive else
+                "Reset view only applies to the panels this window draws."
+            )
+        for panel in self._panels():
+            panel.still_picture = not interactive
+            if not interactive and panel.image_path:
+                panel.show_status(STILL_PICTURE)
+            elif interactive and panel.status.text() == STILL_PICTURE:
+                panel.show_status("")
+
+    def _still_picture_clicked(self) -> None:
+        if self.mode_box.currentData() == "app":
+            return
+        self.show_problem(
+            "That is Avogadro's picture of the orbital, so it cannot be turned "
+            "in this window. Set Draw with to \"This window\" and press Draw both "
+            "to get panels you can drag."
+        )
+
+    def _mode_changed(self, _index: int) -> None:
+        self._update_mode_texts()
         if self.mode_box.currentData() == "app":
             self._show_surfaces()
         else:
