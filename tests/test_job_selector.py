@@ -169,6 +169,19 @@ class AboutMenuTests(SelectorTestCase):
         self.assertTrue(any("eamgad.github.io" in entry for entry in entries), entries)
 
 
+    def test_the_window_is_bold(self):
+        """The weight is set once on the application font and inherited."""
+        from PySide6.QtGui import QFont, QFontInfo
+        from PySide6.QtWidgets import QApplication
+        window = self.window
+        bold = QFont.Weight.Bold
+        self.assertEqual(QApplication.font().weight(), bold)
+        self.assertEqual(window.summary._values["energy_eh"].font().weight(), bold)
+        self.assertEqual(window.atoms_table.font().weight(), bold)
+        self.assertEqual(window.input_preview.font().weight(), bold)
+        self.assertEqual(window.log_view.font().weight(), bold)
+        self.assertTrue(QFontInfo(window.summary._values["energy_eh"].font()).bold())
+
     def test_two_jobs_in_one_window_keep_their_rows(self):
         """The summary is refilled per run; the second run must not lose rows."""
         from orca_workbench import results

@@ -160,6 +160,8 @@ def selftest(argv: list[str] | None = None) -> int:
         f"orca={orca or 'not found'} ({len(orca_places)} places)",
         f"avogadro={avogadro or 'not found'} ({len(avogadro_places)} places)",
         f"qt={qVersion()}",
+        f"fontweight={int(app.font().weight())}",
+        f"summaryfontweight={int(window.summary._values['energy_eh'].font().weight())}",
         f"frozen={getattr(sys, 'frozen', False)}",
     ]
     print("SELFTEST OK | " + " | ".join(parts))
