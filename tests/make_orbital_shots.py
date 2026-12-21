@@ -25,6 +25,7 @@ from PySide6.QtGui import QColor, QFont, QImage, QPainter  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from orca_workbench import analysis, orbitals  # noqa: E402
+from orca_workbench import parser as orca_parser  # noqa: E402
 from orca_workbench.analysis_view import AnalysisDialog  # noqa: E402
 from orca_workbench.orbital_window import OrbitalWindow  # noqa: E402
 
@@ -81,10 +82,15 @@ def main(out_dir: str) -> None:
 
     image = stand_in(os.path.join(folder, "stand-in.png"))
 
+    with open(os.path.join(HERE, "fixtures", "water_optfreq.out"), encoding="utf-8",
+              errors="replace") as handle:
+        water_text = handle.read()
+    atoms = orca_parser.parse_cartesian_coordinates(water_text) or []
     window = OrbitalWindow(
         HOMO, LUMO, out, os.path.join(folder, "orca.exe"),
         bridge=FakeBridge(image),
         plotter=lambda: [(HOMO, cubes[0]), (LUMO, cubes[1])],
+        atoms=atoms, output_text=water_text,
     )
     window.resize(860, 700)
     window.show()

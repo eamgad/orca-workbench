@@ -9,6 +9,7 @@ you can change, and a plain sentence when a step cannot happen.
 from __future__ import annotations
 
 import os
+import time
 
 from PySide6.QtCore import QThread, Qt, Signal
 from PySide6.QtGui import QFont, QImage, QPainter, QPixmap
@@ -114,12 +115,18 @@ class OrbitalWindow(QDialog):
         orca_path: str | None,
         bridge=None,
         plotter=None,
+        atoms=None,
+        output_text: str = "",
         parent=None,
     ) -> None:
         super().__init__(parent)
         self.homo = homo
         self.lumo = lumo
         self.output_path = output_path
+        self.atoms = list(atoms or [])
+        self.output_text = output_text or ""
+        self.log_lines: list[str] = []
+        self.log_path = ""
         self.orca_path = orca_path
         self.bridge = bridge
         self._plotter = plotter
@@ -156,6 +163,14 @@ class OrbitalWindow(QDialog):
         self.draw_button = QPushButton("Draw both")
         self.draw_button.clicked.connect(self.draw)
         controls.addWidget(self.draw_button)
+        self.plot_job_button = QPushButton("Write a plot job...")
+        self.plot_job_button.setToolTip(
+            "Write a single-point input on this run's final geometry with a "
+            "%plots block, so ORCA writes the cubes itself during the run. One "
+            "SCF, not the whole job."
+        )
+        self.plot_job_button.clicked.connect(self.write_plot_job)
+        controls.addWidget(self.plot_job_button)
         controls.addStretch(1)
         self.save_button = QPushButton("Save PNG...")
         self.save_button.clicked.connect(self.save_png)
@@ -207,26 +222,63 @@ class OrbitalWindow(QDialog):
             "back."
         )
 
+    # -- the log -------------------------------------------------------
+    def _log(self, line: str) -> None:
+        stamp = time.strftime("%H:%M:%S")
+        self.log_lines.append(f"[{stamp}] {line}")
+
+    def _write_log(self) -> str:
+        """Everything the orbital chain did, beside the output for sending on."""
+        if not self.output_path:
+            return ""
+        stem, _ = os.path.splitext(self.output_path)
+        path = stem + "-orbitals.log"
+        try:
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write("ORCA Workbench: HOMO/LUMO picture log\n")
+                handle.write(f"output: {self.output_path}\n")
+                handle.write(f"orca: {self.orca_path}\n")
+                handle.write(f"gbw: {self._gbw or '(none found)'}\n")
+                handle.write(f"orca_plot: {self._orca_plot or '(none found)'}\n")
+                handle.write("\n".join(self.log_lines))
+                handle.write("\n")
+        except OSError as error:
+            self._log(f"could not write the log: {error}")
+            return ""
+        self.log_path = path
+        return path
+
     # -- drawing -------------------------------------------------------
     def draw(self) -> None:
         self.message = ""
         self.message_label.hide()
+        self.log_lines = []
+        self._log("pressed Draw both")
         for panel in self._panels():
             panel.clear()
 
+        if not self.atoms:
+            self.show_problem(orbitals.NO_GEOMETRY)
+            self._write_log()
+            return
+
         self._gbw = orbitals.gbw_path(self.output_path) or ""
         if not self._gbw:
+            self._log(f"no .gbw beside {self.output_path}")
             self.show_problem(
                 orbitals.MISSING_GBW.format(path=orbitals.expected_gbw(self.output_path))
             )
+            self._write_log()
             return
         self._orca_plot, tried = orbitals.find_orca_plot(self.orca_path)
         if not self._orca_plot:
+            self._log(f"no orca_plot beside {self.orca_path}; tried {tried}")
             self.show_problem(
                 orbitals.MISSING_ORCA_PLOT.format(
                     tried=", ".join(tried) if tried else "no ORCA path is set"
                 )
             )
+            self._write_log()
             return
 
         job = self._plotter or self._default_plotter()
@@ -241,7 +293,10 @@ class OrbitalWindow(QDialog):
     def _default_plotter(self):
         homo, lumo = self.homo, self.lumo
         orca_plot, gbw = self._orca_plot, self._gbw
-        return lambda: orbitals.plot_pair(orca_plot, gbw, homo, lumo)
+        atoms, log = self.atoms, self._log
+        return lambda: orbitals.plot_pair(
+            orca_plot, gbw, homo, lumo, atoms=atoms, log=log
+        )
 
     def wait_for_plots(self, timeout_ms: int = 30000) -> None:
         """Wait for the orca_plot step. Used by tests and before saving."""
@@ -261,9 +316,13 @@ class OrbitalWindow(QDialog):
 
     def _plots_failed(self, message: str, output: str) -> None:
         self.draw_button.setEnabled(True)
+        self._log(f"orca_plot failed: {message}")
         text = message
         if output:
             text = f"{message} orca_plot printed:\n{output}"
+        path = self._write_log()
+        if path:
+            text = f"{text}\nThe whole attempt, with the command and its output, is in {path}"
         self.show_problem(text)
 
     def _render_next(self) -> None:
@@ -277,9 +336,14 @@ class OrbitalWindow(QDialog):
             self._render_next()
             return
         panel.show_status("Asking Avogadro to draw the isosurface...")
+        self._log(
+            f"asking Avogadro for renderCube on {os.path.basename(cube)} "
+            f"at isovalue {self.isovalue_box.value():g}"
+        )
         self.bridge.render_cube(cube, self.isovalue_box.value())
 
     def _on_cube_rendered(self, cube_path: str, image_path: str) -> None:
+        self._log(f"Avogadro drew {os.path.basename(cube_path)} -> {image_path}")
         for role, path in self.cubes.items():
             if path == cube_path:
                 panel = self._panel_for(role)
@@ -308,9 +372,47 @@ class OrbitalWindow(QDialog):
         return None
 
     def show_problem(self, text: str) -> None:
+        self._log(f"problem shown: {text.splitlines()[0]}")
         self.message = text
         self.message_label.setText(text)
         self.message_label.show()
+
+    # -- the %plots route ----------------------------------------------
+    def plot_job_text(self) -> str | None:
+        """The single-point input that writes both cubes, or None."""
+        stem = os.path.splitext(os.path.basename(self.output_path or "plot"))[0]
+        return orbitals.plot_job_input(
+            self.output_text, self.atoms, self.homo.index,
+            self.lumo.index if self.lumo is not None else None,
+            stem=f"{stem}_plots",
+        )
+
+    def write_plot_job(self) -> str:
+        text = self.plot_job_text()
+        if text is None:
+            self.show_problem(
+                "This output does not carry the input file ORCA echoes at the "
+                "top, so the method and basis of the run are not known here and "
+                "a plot job cannot be written from it."
+            )
+            return ""
+        stem, _ = os.path.splitext(self.output_path or "plot")
+        path = stem + "_plots.inp"
+        try:
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write(text)
+        except OSError as error:
+            self.show_problem(f"The plot job could not be written: {error}")
+            return ""
+        self._log(f"wrote the plot job {path}")
+        self.message_label.setText(
+            f"Wrote {path}. It is a single point on this run's final geometry "
+            "with a %plots block, so ORCA writes the two cubes itself; the "
+            "method and basis are copied from the run. Run it (one SCF, not the "
+            "whole job), open that run, and press Draw both there."
+        )
+        self.message_label.show()
+        return path
 
     # -- saving --------------------------------------------------------
     def compose_image(self) -> QImage:

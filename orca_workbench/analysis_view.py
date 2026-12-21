@@ -7,7 +7,7 @@ from PySide6.QtWidgets import (
     QTableWidget, QTableWidgetItem, QVBoxLayout,
 )
 
-from . import analysis, spectra
+from . import analysis, parser as orca_parser, spectra
 from .analysis import AnalysisSection
 from .orbital_window import OrbitalWindow
 from .spectrum_window import SpectrumWindow
@@ -71,11 +71,12 @@ class AnalysisDialog(QDialog):
 
     def __init__(self, section: AnalysisSection, parent=None, *,
                  output_path: str | None = None, orca_path: str | None = None,
-                 bridge=None) -> None:
+                 bridge=None, output_text: str = "") -> None:
         super().__init__(parent)
         self.section = section
         self.output_path = output_path
         self.orca_path = orca_path
+        self.output_text = output_text or ""
         self.bridge = bridge
         self.orbital_window = None
         self.orbital_button = None
@@ -206,6 +207,8 @@ class AnalysisDialog(QDialog):
         return OrbitalWindow(
             homo, lumo, self.output_path, self.orca_path,
             bridge=self.bridge, parent=self,
+            atoms=orca_parser.parse_cartesian_coordinates(self.output_text) or [],
+            output_text=self.output_text,
         )
 
     def draw_orbitals(self) -> None:

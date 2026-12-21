@@ -240,11 +240,13 @@ says so rather than implying the app drew an orbital:
 
 1. `orca_plot` reads the run's `.gbw` and writes a Gaussian cube for each of the
    two orbitals the table marks, HOMO and LUMO by the rule stated under the
-   table. The answers fed to orca_plot's prompts are the ones the ORCA 7.0
-   manual prints in its own worked example ("orca_plot" then "Perform Orbital
-   Plots": option 2 orbital, 3 operator, 4 grid, 8 MO, 11 generate, 12 exit).
-   The manual documents no batch mode, so those answers go in on standard input
-   and the app then checks for the cube file the manual names.
+   table. It is driven the documented way, `orca_plot <gbw> <inputfile>` with
+   the fixed-syntax input file from manual section 9.2.7.7 ("Running orca_plot
+   via input file"): plot type 1, format 7 for a Gaussian cube, the orbital
+   number and operator, the output file name, the grid dimensions, the box in
+   bohr and the orientation vectors. The box is the atoms plus the manual's 7
+   bohr. The interactive menu (`orca_plot <gbw> -i`) is documented as
+   interactive only, so the app does not type into it.
 2. Avogadro opens that cube and draws its isosurface over RPC (`openFile` then
    `renderCube`), at an isovalue you can change in the window.
 
@@ -256,6 +258,22 @@ When a step cannot happen the window names it: the `.gbw` missing beside the
 output (and where it looked), `orca_plot` missing beside `orca.exe` (and the
 paths tried), Avogadro not running, an Avogadro older than 2.1 with no
 `renderCube`, or `orca_plot` finishing without a cube (with what it printed).
+
+**Write a plot job...** is the other documented route, for when `orca_plot`
+cannot produce a cube: it writes `<run>_plots.inp`, a single point on the run's
+final geometry with a `%plots` block (`Format Gaussian_Cube` plus one `MO(...)`
+line per orbital, manual section 9.1.2) so ORCA writes both cubes itself. The
+keyword line and the charge come from the input file ORCA echoes into the
+output, with job-type keywords dropped, so it costs one SCF rather than the
+whole job. The orbital numbers come from the table; `homo_lumo_indices` can also
+derive them from the electron count, which is only sound for a closed-shell
+all-electron calculation, and the app says so instead of deriving when the
+multiplicity is above one or the count is odd.
+
+Every attempt writes `<run>-orbitals.log` beside the output: the command line,
+the working directory, the orca_plot input file, the exit code, orca_plot's
+whole stdout and stderr, whether the cube appeared and its size, and each
+Avogadro call. That file is what to send when a step fails.
 
 ## What the summary shows, and where it comes from
 
@@ -300,7 +318,7 @@ every value in the summary reads "not reported".
 python -m unittest discover -s tests -t .
 ```
 
-253 tests, about 73 seconds. They cover:
+267 tests, about 72 seconds. They cover:
 
 - one test per parser function, plus the cases where a value is absent, printed
   twice, or printed per spin. The parsers for optimisation, frequency,

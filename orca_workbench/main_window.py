@@ -991,6 +991,7 @@ class MainWindow(QMainWindow):
             output_path=getattr(result, "log_path", None),
             orca_path=self.settings.orca_path(),
             bridge=self.avogadro_bridge,
+            output_text=text or "",
         ).exec()
 
     def _on_failed_to_start(self, message: str) -> None:

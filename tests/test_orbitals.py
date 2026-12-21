@@ -20,12 +20,15 @@ from PySide6.QtGui import QColor, QImage  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from orca_workbench import analysis, orbitals  # noqa: E402
+from orca_workbench import parser as orca_parser  # noqa: E402
 from orca_workbench.analysis_view import AnalysisDialog  # noqa: E402
 from orca_workbench.orbital_window import NO_AVOGADRO, OrbitalWindow  # noqa: E402
 
 with open(os.path.join(HERE, "fixtures", "water_optfreq.out"), encoding="utf-8",
           errors="replace") as handle:
     OPT_FREQ = handle.read()
+
+ATOMS = orca_parser.parse_cartesian_coordinates(OPT_FREQ) or []
 
 HOMO = orbitals.Orbital("HOMO", 4, -0.288390, -7.8475)
 LUMO = orbitals.Orbital("LUMO", 5, 0.049987, 1.3602)
@@ -99,42 +102,133 @@ class OrcaPlotLocationTests(unittest.TestCase):
         self.assertEqual(tried, [])
 
 
-class SequenceTests(unittest.TestCase):
-    def test_cube_name_follows_the_manual(self):
+class InputFileTests(unittest.TestCase):
+    """The input file from manual section 9.2.7.7, line for line."""
+
+    def test_cube_name_is_the_one_we_ask_for(self):
         self.assertEqual(orbitals.cube_name("/x/pyridine_scf.gbw", 20), "pyridine_scf.mo20a.cube")
         self.assertEqual(orbitals.cube_name("/x/pyridine_scf.gbw", 20, 1), "pyridine_scf.mo20b.cube")
 
-    def test_sequence_is_the_manuals_own_order(self):
-        self.assertEqual(
-            orbitals.plot_sequence(20, 0, 80),
-            "2\n20\n3\n0\n4\n80\n8\n0\n11\n12\n",
-        )
+    def test_lines_are_in_the_manuals_order(self):
+        text = orbitals.plot_input_text(20, 0, "pyridine_scf.mo20a.cube", 80,
+                                        ((-10.0, 10.0), (-11.0, 11.0), (-12.0, 12.0)))
+        lines = text.splitlines()
+        self.assertEqual(lines[0], "1")          # plot type: MO
+        self.assertEqual(lines[1], "7")          # format: Gaussian cube
+        self.assertEqual(lines[2], "20 0")       # orbital, operator
+        self.assertEqual(lines[3], "0")          # state
+        self.assertEqual(lines[4], "-")          # input file
+        self.assertEqual(lines[5], "pyridine_scf.mo20a.cube")
+        self.assertEqual(lines[11], "80 80 80")
+        self.assertEqual(lines[12], "-10.000000 10.000000")
+        self.assertEqual(lines[15], "0 1 2")
+        self.assertEqual(lines[18], "0.0 0.0 1.0")
+        self.assertEqual(len(lines), 19)
 
-    def test_sequence_carries_the_beta_operator(self):
-        self.assertEqual(orbitals.plot_sequence(7, 1, 60).splitlines()[:4],
-                         ["2", "7", "3", "1"])
+    def test_box_is_the_atoms_plus_seven_bohr(self):
+        extents = orbitals.box_extents(ATOMS)
+        (x0, x1), (y0, y1), (z0, z1) = extents
+        # water's oxygens sit at the origin; the box is symmetric about it
+        self.assertAlmostEqual(x0, -7.0, places=6)
+        self.assertAlmostEqual(y1, 0.757134 * orbitals.BOHR_PER_ANGSTROM + 7.0, places=5)
+
+    def test_box_needs_a_geometry(self):
+        with self.assertRaises(orbitals.OrbitalPlotError):
+            orbitals.box_extents([])
+
+
+class IndexDerivationTests(unittest.TestCase):
+    def test_electrons_from_the_atoms_and_the_charge(self):
+        self.assertEqual(orbitals.electrons_for(ATOMS, 0), 10)
+        self.assertEqual(orbitals.electrons_for(ATOMS, 2), 8)
+        self.assertEqual(orbitals.electrons_for(ATOMS, -1), 11)
+
+    def test_closed_shell_numbers_match_the_table(self):
+        derived = orbitals.homo_lumo_indices(10, 1)
+        self.assertTrue(derived.ok)
+        self.assertEqual((derived.homo, derived.lumo, derived.operator), (4, 5, 0))
+        # and the table in the real output marks exactly those two
+        section = analysis.mo_energy(OPT_FREQ)
+        self.assertEqual(section.orbital_payload[0].index, derived.homo)
+        self.assertEqual(section.orbital_payload[1].index, derived.lumo)
+
+    def test_open_shell_is_refused_with_a_reason(self):
+        derived = orbitals.homo_lumo_indices(10, 3)
+        self.assertFalse(derived.ok)
+        self.assertIn("open-shell", derived.reason)
+
+    def test_odd_electrons_with_multiplicity_one_is_refused(self):
+        derived = orbitals.homo_lumo_indices(11, 1)
+        self.assertFalse(derived.ok)
+        self.assertIn("closed shell", derived.reason)
+
+
+class InputEchoTests(unittest.TestCase):
+    def test_echo_and_charge_are_read_from_the_output(self):
+        echoed = orbitals.input_echo(OPT_FREQ)
+        self.assertTrue(any(line.startswith("!") for line in echoed))
+        self.assertEqual(orbitals.charge_and_multiplicity(echoed), (0, 1))
+
+    def test_no_echo_no_answer(self):
+        self.assertEqual(orbitals.input_echo("nothing"), [])
+        self.assertIsNone(orbitals.charge_and_multiplicity([]))
+
+
+class PlotJobTests(unittest.TestCase):
+    def test_plots_block_syntax(self):
+        block = orbitals.plots_block(4, 5, stem="water_plots")
+        self.assertIn("%plots", block)
+        self.assertIn("Format Gaussian_Cube", block)
+        self.assertIn("dim1 80", block)
+        self.assertIn('MO("water_plots.mo4a.cube", 4, 0)', block)
+        self.assertIn('MO("water_plots.mo5a.cube", 5, 0)', block)
+        self.assertTrue(block.rstrip().endswith("end"))
+
+    def test_job_is_a_single_point_with_the_runs_own_keywords(self):
+        text = orbitals.plot_job_input(OPT_FREQ, ATOMS, 4, 5, stem="water_plots")
+        self.assertIsNotNone(text)
+        header = [line for line in text.splitlines() if line.startswith("!")][0]
+        self.assertIn("SP", header.split())
+        self.assertIn("B3LYP", header)
+        self.assertIn("def2-SVP", header)
+        self.assertNotIn("Freq", header)
+        self.assertNotIn("TightOpt", header)
+        self.assertIn("* xyz 0 1", text)
+        self.assertIn('MO("water_plots.mo5a.cube", 5, 0)', text)
+        self.assertEqual(sum(1 for line in text.splitlines() if line.startswith("O ")), 1)
+
+    def test_no_echo_means_no_job(self):
+        self.assertIsNone(orbitals.plot_job_input("nothing", ATOMS, 4, 5))
 
 
 class PlotOrbitalTests(unittest.TestCase):
-    def test_cube_written_and_returned(self):
+    def test_input_file_written_and_cube_returned(self):
         with tempfile.TemporaryDirectory() as folder:
             gbw = os.path.join(folder, "water.gbw")
             open(gbw, "w").close()
             seen = {}
+            lines = []
 
             def fake_run(command, **kwargs):
                 seen["command"] = command
-                seen["input"] = kwargs["input"]
                 seen["cwd"] = kwargs["cwd"]
                 with open(os.path.join(folder, "water.mo4a.cube"), "w") as handle:
                     handle.write("cube")
                 return subprocess.CompletedProcess(command, 0, "done", "")
 
-            cube = orbitals.plot_orbital("orca_plot.exe", gbw, 4, 80, run=fake_run)
+            cube = orbitals.plot_orbital("orca_plot.exe", gbw, 4, ATOMS,
+                                         run=fake_run, log=lines.append)
             self.assertEqual(cube, os.path.join(folder, "water.mo4a.cube"))
-            self.assertEqual(seen["command"], ["orca_plot.exe", gbw, "-i"])
-            self.assertEqual(seen["input"], orbitals.plot_sequence(4, 0, 80))
+            self.assertEqual(seen["command"][0], "orca_plot.exe")
+            self.assertEqual(seen["command"][1], gbw)
+            self.assertTrue(seen["command"][2].endswith("water.mo4a.plotinp"))
             self.assertEqual(seen["cwd"], folder)
+            self.assertTrue(os.path.isfile(seen["command"][2]))
+            with open(seen["command"][2], encoding="utf-8") as handle:
+                text = handle.read().splitlines()
+            self.assertEqual(text[2], "4 0")
+            self.assertIn("command: ", lines[0])
+            self.assertTrue(any("exit code: 0" in line for line in lines))
 
     def test_stale_cube_is_not_mistaken_for_a_new_one(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -147,7 +241,7 @@ class PlotOrbitalTests(unittest.TestCase):
                 return subprocess.CompletedProcess(command, 0, "no plot", "")
 
             with self.assertRaises(orbitals.OrbitalPlotError):
-                orbitals.plot_orbital("orca_plot.exe", gbw, 4, run=fake_run)
+                orbitals.plot_orbital("orca_plot.exe", gbw, 4, ATOMS, run=fake_run)
             self.assertFalse(os.path.exists(stale))
 
     def test_no_cube_keeps_what_orca_plot_said(self):
@@ -159,7 +253,7 @@ class PlotOrbitalTests(unittest.TestCase):
                 return subprocess.CompletedProcess(command, 0, "some output\n*** error ***", "")
 
             with self.assertRaises(orbitals.OrbitalPlotError) as caught:
-                orbitals.plot_orbital("orca_plot.exe", gbw, 4, run=fake_run)
+                orbitals.plot_orbital("orca_plot.exe", gbw, 4, ATOMS, run=fake_run)
             self.assertIn("*** error ***", caught.exception.output)
             self.assertIn("water.mo4a.cube", str(caught.exception))
 
@@ -172,7 +266,7 @@ class PlotOrbitalTests(unittest.TestCase):
                 raise FileNotFoundError(command[0])
 
             with self.assertRaises(orbitals.OrbitalPlotError):
-                orbitals.plot_orbital("nowhere/orca_plot.exe", gbw, 4, run=fake_run)
+                orbitals.plot_orbital("nowhere/orca_plot.exe", gbw, 4, ATOMS, run=fake_run)
 
     def test_pair_writes_both_cubes(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -180,15 +274,46 @@ class PlotOrbitalTests(unittest.TestCase):
             open(gbw, "w").close()
 
             def fake_run(command, **kwargs):
-                index = kwargs["input"].splitlines()[1]
+                with open(command[2], encoding="utf-8") as handle:
+                    text = handle.read().splitlines()
+                index = text[2].split()[0]
                 with open(os.path.join(folder, f"water.mo{index}a.cube"), "w") as handle:
                     handle.write("cube")
                 return subprocess.CompletedProcess(command, 0, "", "")
 
-            cubes = orbitals.plot_pair("orca_plot.exe", gbw, HOMO, LUMO, run=fake_run)
+            cubes = orbitals.plot_pair("orca_plot.exe", gbw, HOMO, LUMO, ATOMS,
+                                       run=fake_run)
             self.assertEqual([orbital.role for orbital, _ in cubes], ["HOMO", "LUMO"])
             self.assertTrue(cubes[0][1].endswith("water.mo4a.cube"))
             self.assertTrue(cubes[1][1].endswith("water.mo5a.cube"))
+
+
+class RealSubprocessTests(unittest.TestCase):
+    """The same call the app makes, against a stand-in orca_plot on disk."""
+
+    def test_stand_in_orca_plot_writes_the_cube_it_is_asked_for(self):
+        with tempfile.TemporaryDirectory() as folder:
+            script = os.path.join(folder, "orca_plot")
+            with open(script, "w", encoding="utf-8") as handle:
+                handle.write(
+                    "#!/bin/sh\n"
+                    "# stand-in: read the input file, write the cube it names\n"
+                    'cube=$(sed -n "6p" "$2")\n'
+                    'orb=$(sed -n "3p" "$2" | cut -d" " -f1)\n'
+                    'echo "plot type 1, orbital $orb"\n'
+                    'printf "cube for orbital %s\\n" "$orb" > "$cube"\n'
+                )
+            os.chmod(script, 0o755)
+            gbw = os.path.join(folder, "water.gbw")
+            open(gbw, "w").close()
+            lines = []
+            cube = orbitals.plot_orbital(script, gbw, 4, ATOMS, log=lines.append)
+            self.assertTrue(os.path.isfile(cube))
+            with open(cube, encoding="utf-8") as handle:
+                self.assertIn("orbital 4", handle.read())
+            joined = "\n".join(lines)
+            self.assertIn("command:", joined)
+            self.assertIn("plot type 1, orbital 4", joined)
 
 
 class WindowTests(unittest.TestCase):
@@ -197,7 +322,8 @@ class WindowTests(unittest.TestCase):
         out = os.path.join(folder, "water.out")
         open(out, "w").close()
         return OrbitalWindow(HOMO, lumo, out, os.path.join(folder, "orca.exe"),
-                             bridge=bridge, plotter=plotter), folder
+                             bridge=bridge, plotter=plotter, atoms=ATOMS,
+                             output_text=OPT_FREQ), folder
 
     def _cubes(self, folder):
         cubes = []
@@ -224,7 +350,8 @@ class WindowTests(unittest.TestCase):
             out = os.path.join(folder, "water.out")
             open(out, "w").close()
             open(os.path.join(folder, "water.gbw"), "w").close()
-            window = OrbitalWindow(HOMO, LUMO, out, os.path.join(folder, "orca.exe"))
+            window = OrbitalWindow(HOMO, LUMO, out, os.path.join(folder, "orca.exe"),
+                                   atoms=ATOMS, output_text=OPT_FREQ)
             window.draw()
             self.assertIn("orca_plot", window.message)
             self.assertIn("orca_plot.exe", window.message)
@@ -242,6 +369,7 @@ class WindowTests(unittest.TestCase):
                 HOMO, LUMO, out, os.path.join(folder, "orca.exe"),
                 bridge=bridge,
                 plotter=lambda: [(HOMO, cubes[0]), (LUMO, cubes[1])],
+                atoms=ATOMS, output_text=OPT_FREQ,
             )
             window.draw()
             window.wait_for_plots()
@@ -265,6 +393,7 @@ class WindowTests(unittest.TestCase):
                 HOMO, LUMO, out, os.path.join(folder, "orca.exe"),
                 bridge=bridge,
                 plotter=lambda: [(HOMO, cubes[0]), (LUMO, cubes[1])],
+                atoms=ATOMS, output_text=OPT_FREQ,
             )
             window.draw()
             window.wait_for_plots()
@@ -285,6 +414,7 @@ class WindowTests(unittest.TestCase):
                 HOMO, LUMO, out, os.path.join(folder, "orca.exe"),
                 bridge=bridge,
                 plotter=lambda: [(HOMO, cubes[0]), (LUMO, cubes[1])],
+                atoms=ATOMS, output_text=OPT_FREQ,
             )
             window.draw()
             window.wait_for_plots()
@@ -307,7 +437,8 @@ class WindowTests(unittest.TestCase):
                 raise orbitals.OrbitalPlotError("no cube", "orca_plot said this")
 
             window = OrbitalWindow(HOMO, LUMO, out,
-                                   os.path.join(folder, "orca.exe"), plotter=failing)
+                                   os.path.join(folder, "orca.exe"), plotter=failing,
+                                   atoms=ATOMS, output_text=OPT_FREQ)
             window.draw()
             window.wait_for_plots()
             _app.processEvents()
@@ -331,6 +462,7 @@ class WindowTests(unittest.TestCase):
                 HOMO, LUMO, out, os.path.join(folder, "orca.exe"),
                 bridge=bridge,
                 plotter=lambda: [(HOMO, cubes[0]), (LUMO, cubes[1])],
+                atoms=ATOMS, output_text=OPT_FREQ,
             )
             window.draw()
             window.wait_for_plots()
@@ -342,6 +474,47 @@ class WindowTests(unittest.TestCase):
             self.assertTrue(window.save_png_to(target))
             self.assertTrue(os.path.isfile(target))
             self.assertGreater(os.path.getsize(target), 1000)
+
+
+class DiagnosticsTests(unittest.TestCase):
+    def test_failed_draw_writes_a_log_beside_the_output(self):
+        with tempfile.TemporaryDirectory() as folder:
+            out = os.path.join(folder, "water.out")
+            open(out, "w").close()
+            window = OrbitalWindow(HOMO, LUMO, out, os.path.join(folder, "orca.exe"),
+                                   atoms=ATOMS, output_text=OPT_FREQ)
+            window.draw()
+            log = os.path.join(folder, "water-orbitals.log")
+            self.assertTrue(os.path.isfile(log))
+            with open(log, encoding="utf-8") as handle:
+                text = handle.read()
+            self.assertIn("pressed Draw both", text)
+            self.assertIn("no .gbw", text)
+            self.assertIn("orca:", text)
+
+    def test_plot_job_button_writes_the_input(self):
+        with tempfile.TemporaryDirectory() as folder:
+            out = os.path.join(folder, "water.out")
+            open(out, "w").close()
+            window = OrbitalWindow(HOMO, LUMO, out, os.path.join(folder, "orca.exe"),
+                                   atoms=ATOMS, output_text=OPT_FREQ)
+            path = window.write_plot_job()
+            self.assertTrue(path.endswith("water_plots.inp"))
+            self.assertTrue(os.path.isfile(path))
+            with open(path, encoding="utf-8") as handle:
+                text = handle.read()
+            self.assertIn("%plots", text)
+            self.assertIn("MO(\"water_plots.mo4a.cube\", 4, 0)", text)
+            self.assertIn("SP", text.splitlines()[4])
+
+    def test_no_geometry_is_said_plainly(self):
+        with tempfile.TemporaryDirectory() as folder:
+            out = os.path.join(folder, "water.out")
+            open(out, "w").close()
+            open(os.path.join(folder, "water.gbw"), "w").close()
+            window = OrbitalWindow(HOMO, LUMO, out, os.path.join(folder, "orca.exe"))
+            window.draw()
+            self.assertIn("coordinates", window.message)
 
 
 class AnalysisWiringTests(unittest.TestCase):
@@ -366,7 +539,8 @@ class AnalysisWiringTests(unittest.TestCase):
 
     def test_button_builds_the_window_with_the_marks(self):
         dialog = AnalysisDialog(analysis.mo_energy(OPT_FREQ), None,
-                                output_path="/tmp/water.out", orca_path="/tmp/orca.exe")
+                                output_path="/tmp/water.out", orca_path="/tmp/orca.exe",
+                                output_text=OPT_FREQ)
         window = dialog.make_orbital_window()
         self.assertIsNotNone(window)
         self.assertEqual(window.homo.index, 4)
