@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
     QGroupBox,
     QHBoxLayout,
     QHeaderView,
+    QInputDialog,
     QLabel,
     QLineEdit,
     QMainWindow,
@@ -36,6 +37,7 @@ from .avogadro_bridge import AvogadroBridge
 from .avogadro_pane import AvogadroPane
 from .dialogs import PasteGeometryDialog, SettingsDialog
 from .geometry import Atom, GeometryError, parse_geometry, read_xyz_file
+from .molfiles import MolRecord, read_mol_file
 from .jobtypes import JOB_TYPES, NOT_GROUNDED, JobOptions, job_type
 from .jobtypes import input_text as job_input_text
 from .lists import basis_groups, method_groups_with_d4
@@ -196,8 +198,12 @@ class MainWindow(QMainWindow):
         row = QHBoxLayout()
         self.file_label = QLabel("No file loaded")
         self.file_label.setObjectName("fileLabel")
-        open_button = QPushButton("Open .xyz…")
-        open_button.clicked.connect(self.open_xyz_dialog)
+        open_button = QPushButton("Open geometry…")
+        open_button.setToolTip(
+            "Read a geometry from .xyz, .mol or .sdf (an SD file may hold several "
+            "molecules; you are asked which one)."
+        )
+        open_button.clicked.connect(self.open_geometry_dialog)
         paste_button = QPushButton("Paste…")
         paste_button.clicked.connect(self.paste_geometry_dialog)
         row.addWidget(self.file_label, 1)
@@ -502,9 +508,9 @@ class MainWindow(QMainWindow):
 
     def _build_actions(self) -> None:
         file_menu = self.menuBar().addMenu("&File")
-        open_action = QAction("&Open .xyz…", self)
+        open_action = QAction("&Open geometry…", self)
         open_action.setShortcut(QKeySequence.Open)
-        open_action.triggered.connect(self.open_xyz_dialog)
+        open_action.triggered.connect(self.open_geometry_dialog)
         paste_action = QAction("&Paste geometry…", self)
         paste_action.triggered.connect(self.paste_geometry_dialog)
         save_action = QAction("Save input &as…", self)
@@ -676,13 +682,100 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------
     # geometry
     # ------------------------------------------------------------------
-    def open_xyz_dialog(self) -> None:
+    def open_geometry_dialog(self) -> None:
         start = self.folder or self.settings.last_directory() or os.getcwd()
         path, _ = QFileDialog.getOpenFileName(
-            self, "Open a geometry", start, "XYZ files (*.xyz);;All files (*)"
+            self,
+            "Open a geometry",
+            start,
+            "Geometries (*.xyz *.mol *.sdf *.sd);;"
+            "XYZ files (*.xyz);;"
+            "Molfiles and SD files (*.mol *.sdf *.sd);;"
+            "All files (*)",
         )
         if path:
-            self.load_xyz_file(path)
+            self.load_geometry_file(path)
+
+    def load_geometry_file(self, path: str) -> bool:
+        """Read .xyz, .mol or .sdf, choosing the extension's reader."""
+        extension = os.path.splitext(path)[1].lower()
+        if extension in (".mol", ".sdf", ".sd"):
+            return self.load_mol_file(path)
+        return self.load_xyz_file(path)
+
+    def load_mol_file(self, path: str) -> bool:
+        """A molfile or an SD file: one molecule, or a choice of several."""
+        try:
+            records = read_mol_file(path)
+        except (OSError, GeometryError) as error:
+            self.show_problem(f"{path} could not be read: {error}")
+            return False
+        if not records:
+            self.show_problem(f"{path} holds no molecules.")
+            return False
+        index = 0
+        record = records[0]
+        if len(records) > 1:
+            chosen = self.choose_record(path, records)
+            if chosen is None:
+                return False
+            index, record = chosen
+        self.folder = os.path.dirname(os.path.abspath(path)) or self.folder
+        self.settings.set_last_directory(self.folder)
+        self.set_atoms(list(record.atoms), os.path.basename(path))
+        self._apply_record(record, len(records), index)
+        return True
+
+    def choose_record(self, path: str,
+                      records: list[MolRecord]) -> tuple[int, MolRecord] | None:
+        """Ask which molecule of an SD file to load; None means he cancelled."""
+        items = [f"{number}. {record.describe()}"
+                 for number, record in enumerate(records, start=1)]
+        title, accepted = QInputDialog.getItem(
+            self,
+            "Which molecule?",
+            f"{os.path.basename(path)} holds {len(records)} molecules. "
+            "Choose the one to load:",
+            items,
+            0,
+            False,
+        )
+        if not accepted:
+            return None
+        index = items.index(title)
+        return index, records[index]
+
+    def _apply_record(self, record: MolRecord, total: int, index: int = 0) -> None:
+        """Say what the file stated, and set the charge it gave."""
+        where = f"record {index + 1} of {total}" if total > 1 else "one record"
+        self.log_view.appendPlainText(
+            f"--- {record.version} molfile, {where}: {record.atom_count} atoms, "
+            f"{record.bonds} bonds"
+        )
+        if record.charge is None:
+            self.log_view.appendPlainText(
+                "--- the file states no charge, so the charge box is unchanged."
+            )
+        else:
+            self.charge_spin.setValue(max(-9, min(9, record.charge)))
+            self.log_view.appendPlainText(
+                f"--- charge {record.charge:+d} taken from the file's own charge "
+                "records."
+            )
+        self.log_view.appendPlainText(
+            "--- a molfile has no multiplicity, so the multiplicity box is "
+            "unchanged; check it against the charge before running."
+        )
+        if record.flat:
+            self.show_problem(
+                "Every z in this file is 0, so it is a flat drawing rather than a "
+                "3D structure. ORCA needs a geometry, not a drawing: run a "
+                "geometry optimization (or fix the z values) before a single point."
+            )
+        if record.radicals:
+            self.log_view.appendPlainText(
+                f"--- the file marks {record.radicals} atom(s) as radical centres."
+            )
 
     def load_xyz_file(self, path: str) -> bool:
         try:

@@ -1,4 +1,4 @@
-# ORCA Workbench 1.5.5
+# ORCA Workbench 1.5.6
 
 One file. Double-click `ORCAWorkbench.exe`. No Python needed.
 
@@ -10,7 +10,8 @@ certificate. Click **More info**, then **Run anyway**.
 A single window for running ORCA 7 jobs on a molecule you already have as an
 .xyz file, with Avogadro 2 as the 3D view.
 
-- Open or paste a geometry: the atoms and coordinates appear in a table.
+- Open or paste a geometry: .xyz, .mol and .sdf all work, and the atoms and
+  coordinates appear in a table.
 - Pick a job type from the list of 25, set method, basis, charge, multiplicity
   and any extra keywords. The ORCA input pane shows the exact file that will be
   written, `%`-blocks included.
@@ -28,6 +29,35 @@ A single window for running ORCA 7 jobs on a molecule you already have as an
   the input, and after a job the coordinates ORCA reports are sent over.
 - The window is bold throughout, and it opens at a size that fits the screen it
   launches on, remembering the size and place you leave it at.
+
+## New in 1.5.6: open .mol and .sdf as well as .xyz
+
+**Open geometry...** now reads MDL molfiles (`.mol`) and SD files (`.sdf`, `.sd`)
+alongside `.xyz`. Both molfile dialects are read, V2000 with its fixed columns
+and V3000 with `M  V30` lines, and a molfile's own numbers are checked rather
+than trusted: if the counts line disagrees with the atom or bond block, the
+window says which line and stops instead of loading a molecule that is not
+there.
+
+- **Charge**: read from whichever place the file states it (the atom-block
+  charge code, `M  CHG` lines, or `CHG=` on V3000 atoms), summed, and put in the
+  Charge box. The log says the charge came from the file. When the file states
+  no charge, the box is left exactly as it was and the log says that instead.
+- **Multiplicity**: a molfile cannot hold one, so it is not guessed. The box is
+  left alone and the log says to check it against the charge.
+- **Several molecules in one SD file**: you are asked which one, with a list of
+  titles and sizes, so nothing is chosen silently. Cancelling loads nothing.
+- **A flat drawing** (every z is 0, which is what most 2D drawing programs
+  export) loads, and the window says plainly that it is a drawing rather than a
+  geometry and that a geometry optimization is needed first. No z value is
+  invented.
+- **Bond orders** are read and checked (1 to 4, where 4 is aromatic) so a broken
+  bond block is reported, but they are not carried into the ORCA input: ORCA's
+  coordinate block is symbols and coordinates, and ORCA works out connectivity
+  itself. If you ever want the file's connectivity to reach ORCA, its own
+  `* ctfile` input does that.
+
+Nothing else changed.
 
 ## New in 1.5.5: the IR y axis, a wavenumber axis that starts at zero, and no fake that turns
 

@@ -1,7 +1,7 @@
 # ORCA Workbench
 
 A small desktop window for running ORCA jobs on a molecule you already have as
-an .xyz file, with Avogadro 2 as the 3D view. It covers single points,
+an .xyz, .mol or .sdf file, with Avogadro 2 as the 3D view. It covers single points,
 optimisations, frequencies, IRC, scans, NMR shieldings, TDDFT and the ESD rate
 line, and it reads each job type's own results back out of the output.
 
@@ -84,10 +84,16 @@ Avogadro search order when no path is set:
 
 ## Using the window
 
-1. **Open .xyz…** or **Paste…** a geometry. The atoms and their coordinates
-   appear in the table. A pasted block can be bare `Element x y z` lines or a
-   whole .xyz file; a count line is checked against the atoms actually read, and
-   a line that is not an atom is reported rather than skipped.
+1. **Open geometry…** or **Paste…** a geometry. It reads `.xyz`, `.mol` and
+   `.sdf` (`.sd` too), and a pasted block of `Element x y z` lines. The atoms and
+   their coordinates appear in the table. A count line is checked against the
+   atoms actually read, and a line that is not an atom is reported rather than
+   skipped. A molfile gives the charge it states (from the atom-block charge
+   code, `M  CHG` lines or V3000 `CHG=`), and the window says where the charge
+   came from; a molfile cannot hold a multiplicity, so that box is left alone
+   and the log says so. An SD file with several molecules asks which one to
+   load, listing each by title and size. A flat drawing, where every z is 0, is
+   loaded but called out, because ORCA needs a geometry rather than a drawing.
 2. Fill in the form: method and basis (both free text with common entries
    offered), charge, multiplicity, and any extra keywords for the `!` line. The
    **ORCA input** pane shows the file exactly as it will be written.
@@ -95,6 +101,8 @@ Avogadro search order when no path is set:
    streams its output into the ORCA output pane. **Stop** (Shift+F5) ends the
    job: ORCA is asked to stop, and killed three seconds later if it has not gone.
 4. When the job ends, the Summary panel fills in.
+
+![a molfile loaded, with the charge it stated](screenshot_molfile_loaded.png)
 
 ### The 3D view
 
@@ -431,6 +439,7 @@ orca_workbench/
   avogadro_rpc.py    the JSON-RPC client over the local socket
   dialogs.py         paste-geometry and programs dialogs
   geometry.py        reading .xyz and pasted coordinates
+  molfiles.py        reading .mol and .sdf (V2000 and V3000, several records)
   orca_input.py      building the single-point input
   parser.py          small functions that read the output
   runner.py          QProcess child, streaming, stop
