@@ -161,12 +161,14 @@ class AboutMenuTests(SelectorTestCase):
         titles = [action.text().replace("&", "") for action in self.window.menuBar().actions()]
         self.assertIn("About", titles)
         self.assertEqual(titles.index("About"), titles.index("Help") + 1)
-        self.assertEqual(self.window.WEBSITE, "https://eamgad.github.io")
+        self.assertEqual(self.window.WEBSITE, "https://eamgad.github.io/?v=f3ac79e")
 
-    def test_the_about_menu_has_the_site_entry(self):
-        about = [a for a in self.window.menuBar().actions() if a.text().replace("&", "") == "About"][0]
+    def test_the_about_menu_has_the_site_entry_under_his_name(self):
+        about = [a for a in self.window.menuBar().actions()
+                 if a.text().replace("&", "") == "About"][0]
         entries = [a.text() for a in about.menu().actions()]
-        self.assertTrue(any("eamgad.github.io" in entry for entry in entries), entries)
+        self.assertIn("By Elshafie A.M Gad", entries)
+        self.assertFalse(any("eamgad.github.io" in entry for entry in entries), entries)
 
 
     def test_the_window_is_bold(self):

@@ -1,4 +1,4 @@
-# ORCA Workbench 1.5.11
+# ORCA Workbench 1.5.12
 
 One file. Double-click `ORCAWorkbench.exe`. No Python needed.
 
@@ -29,6 +29,12 @@ A single window for running ORCA 7 jobs on a molecule you already have as an
   the input, and after a job the coordinates ORCA reports are sent over.
 - The window is bold throughout, and it opens at a size that fits the screen it
   launches on, remembering the size and place you leave it at.
+
+## New in 1.5.12: his name on the About button
+
+The button in the About menu is labelled **By Elshafie A.M Gad** instead of the
+site's address. It still opens his site, at the same address as before. Nothing
+else in the About box and nothing else in the program changed.
 
 ## New in 1.5.11: a saved heading can no longer stop the window building an input
 

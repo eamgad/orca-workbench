@@ -700,7 +700,7 @@ class MainWindow(QMainWindow):
         version_action = QAction(f"ORCA Workbench {__version__}", self)
         version_action.triggered.connect(self.show_about)
         about_menu.addAction(version_action)
-        site_action = QAction("eamgad.github.io", self)
+        site_action = QAction("By Elshafie A.M Gad", self)
         site_action.setToolTip("Open his site in the default browser.")
         site_action.triggered.connect(self.open_website)
         about_menu.addAction(site_action)
@@ -1744,7 +1744,7 @@ class MainWindow(QMainWindow):
             return
         self.input_path_label.setText(f"Input file: {path}")
 
-    WEBSITE = "https://eamgad.github.io"
+    WEBSITE = "https://eamgad.github.io/?v=f3ac79e"
 
     def open_website(self) -> None:
         QDesktopServices.openUrl(QUrl(self.WEBSITE))
