@@ -202,6 +202,7 @@ class WindowTests(unittest.TestCase):
         status = self.window.summary.status_text()
         self.assertIn("rejected", status)
         self.assertNotIn("did not terminate normally", status)
+        self.assertEqual(self.window.state_label.text(), "Input rejected")
 
 
 if __name__ == "__main__":

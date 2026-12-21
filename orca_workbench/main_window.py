@@ -1574,6 +1574,7 @@ class MainWindow(QMainWindow):
                 # terminate normally", which is true and useless.
                 self.summary.show_problem(rejection)
                 self.show_banner(f"{rejection} {end_line}")
+                self.state_label.setText("Input rejected")
             else:
                 self.summary.show_summary(summary, end_line)
                 headline = self._failure_headline(result, summary)
