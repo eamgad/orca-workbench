@@ -118,6 +118,12 @@ class AvogadroPane(QGroupBox):
         self._rescale()
         return True
 
+    def clear_picture(self) -> None:
+        """Forget the picture, for a window that has started again."""
+        self._pixmap = None
+        self.image.setText("No picture yet.")
+        self.image.setPixmap(QPixmap())
+
     def has_picture(self) -> bool:
         return self._pixmap is not None
 

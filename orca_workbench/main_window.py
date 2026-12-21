@@ -173,6 +173,7 @@ class MainWindow(QMainWindow):
         self._connect_runner()
         self._connect_avogadro()
         self._restore_form()
+        self._fresh_form = self.form_state()
         self._update_orca_label()
         self._refresh_preview()
 
@@ -547,6 +548,14 @@ class MainWindow(QMainWindow):
 
     def _build_actions(self) -> None:
         file_menu = self.menuBar().addMenu("&File")
+        new_action = QAction("&New", self)
+        new_action.setShortcut(QKeySequence.New)
+        new_action.setToolTip(
+            "Empty the window: no geometry, the job form back to its defaults, and "
+            "nothing left from the last run."
+        )
+        new_action.triggered.connect(self.new_job)
+        file_menu.addAction(new_action)
         open_action = QAction("&Open…", self)
         open_action.setShortcut(QKeySequence.Open)
         open_action.triggered.connect(self.open_geometry_dialog)
@@ -744,6 +753,105 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------
     # geometry
     # ------------------------------------------------------------------
+    # ------------------------------------------------------------------
+    # a new job
+    # ------------------------------------------------------------------
+    def form_state(self) -> dict:
+        """Every value in the job form that a run depends on."""
+        widgets = [
+            self.job_box, self.method_box, self.basis_box, self.extra_edit,
+            self.charge_spin, self.mult_spin, self.scan_edit, self.irc_box,
+            self.roots_spin, self.root_spin, self.nuclei_edit,
+            self.hessian_check, self.qm_atoms_edit, self.oniom_level_box,
+            self.oniom_method_edit, self.total_charge_spin, self.total_mult_spin,
+            self.gs_hessian_edit, self.es_hessian_edit, self.ts_hessian_edit,
+            self.isc_i_hessian_edit, self.isc_f_hessian_edit, self.dele_edit,
+            self.socme_re_edit, self.socme_im_edit, self.doht_check,
+        ]
+        state = {}
+        for widget in widgets:
+            if isinstance(widget, QComboBox):
+                state[id(widget)] = widget.currentIndex()
+            elif isinstance(widget, QSpinBox):
+                state[id(widget)] = widget.value()
+            elif isinstance(widget, QLineEdit):
+                state[id(widget)] = widget.text()
+            elif isinstance(widget, QCheckBox):
+                state[id(widget)] = widget.isChecked()
+        return state
+
+    def set_form_state(self, state: dict) -> None:
+        widgets = [
+            self.job_box, self.method_box, self.basis_box, self.extra_edit,
+            self.charge_spin, self.mult_spin, self.scan_edit, self.irc_box,
+            self.roots_spin, self.root_spin, self.nuclei_edit,
+            self.hessian_check, self.qm_atoms_edit, self.oniom_level_box,
+            self.oniom_method_edit, self.total_charge_spin, self.total_mult_spin,
+            self.gs_hessian_edit, self.es_hessian_edit, self.ts_hessian_edit,
+            self.isc_i_hessian_edit, self.isc_f_hessian_edit, self.dele_edit,
+            self.socme_re_edit, self.socme_im_edit, self.doht_check,
+        ]
+        for widget in widgets:
+            if id(widget) not in state:
+                continue
+            value = state[id(widget)]
+            if isinstance(widget, QComboBox):
+                widget.setCurrentIndex(int(value))
+            elif isinstance(widget, QSpinBox):
+                widget.setValue(int(value))
+            elif isinstance(widget, QLineEdit):
+                widget.setText(str(value))
+            elif isinstance(widget, QCheckBox):
+                widget.setChecked(bool(value))
+
+    def new_job(self) -> None:
+        """File > New: an empty window with nothing left from the last one."""
+        if self.runner.is_running():
+            self.show_problem(
+                "A job is running, so this window cannot be emptied. Stop it with "
+                "Shift+F5 first, then File > New."
+            )
+            return
+        has_run = getattr(self, "_last_result", None) is not None
+        if self.atoms or has_run:
+            answer = QMessageBox.question(
+                self,
+                "Start a new job?",
+                "This clears the geometry, the job form and everything from the "
+                "last run, and forgets any file you opened. Anything not saved is "
+                "lost.",
+                QMessageBox.Yes | QMessageBox.No,
+                QMessageBox.No,
+            )
+            if answer != QMessageBox.Yes:
+                return
+        self._clear_for_new()
+
+    def _clear_for_new(self) -> None:
+        self.atoms = []
+        self.source_name = ""
+        self.atom_model.set_atoms([])
+        self.atom_count_label.setText("0 atoms")
+        self.file_label.setText("No file loaded")
+        self.setWindowTitle("ORCA Workbench")
+        self.set_form_state(getattr(self, "_fresh_form", {}))
+        self.opened_input = None
+        self.opened_mapping = None
+        self.opened_signature = None
+        self.opened_path = ""
+        self._update_opened_controls()
+        self._last_result = None
+        self._update_analysis_actions()
+        self.log_view.clear()
+        self.input_preview.clear()
+        self._set_preview_message("")
+        self.summary.show_idle()
+        self.avogadro.clear_problem()
+        self.avogadro.clear_picture()
+        self._hide_banner()
+        self.state_label.setText("Ready")
+        self._refresh_preview()
+
     def open_geometry_dialog(self) -> None:
         start = self.folder or self.settings.last_directory() or os.getcwd()
         path, _ = QFileDialog.getOpenFileName(

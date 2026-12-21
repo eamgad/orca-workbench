@@ -1,4 +1,4 @@
-# ORCA Workbench 1.5.8
+# ORCA Workbench 1.5.9
 
 One file. Double-click `ORCAWorkbench.exe`. No Python needed.
 
@@ -29,6 +29,25 @@ A single window for running ORCA 7 jobs on a molecule you already have as an
   the input, and after a job the coordinates ORCA reports are sent over.
 - The window is bold throughout, and it opens at a size that fits the screen it
   launches on, remembering the size and place you leave it at.
+
+## New in 1.5.9: File > New
+
+**File > New** (Ctrl+N) empties the window and puts it back to the state it opens
+in: no geometry in the table, the job form back to its defaults, the ORCA input
+pane and the output pane cleared, the summary back to "No job has run yet", and
+the Avogadro picture gone.
+
+It also forgets everything a later run could have picked up: the opened `.inp`
+and its mapping, the remembered "run it unchanged" state, the last run's output,
+and the file name in the title bar. After New there is nothing left to inherit.
+
+- If there is a geometry in the table or a run in the window, it asks once before
+  discarding anything, and says what will be lost. An empty window is emptied
+  without a question.
+- If a job is running it refuses, in one line, and tells you to stop it with
+  Shift+F5 first. It never kills a running job.
+
+Nothing else changed.
 
 ## New in 1.5.8: an Insert menu, and Open is just Open
 

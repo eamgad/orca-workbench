@@ -84,6 +84,10 @@ Avogadro search order when no path is set:
 
 ## Using the window
 
+0. **File > New** (Ctrl+N) empties the window: no geometry, the job form back to
+   its defaults, both panes cleared, and anything loaded from a file, an `.inp`
+   or PubChem forgotten. It asks once when there is something to lose, and it
+   refuses while a job is running.
 1. **Open** or **Paste…** a geometry. It reads `.xyz`, `.mol` and
    `.sdf` (`.sd` too), and a pasted block of `Element x y z` lines. The atoms and
    their coordinates appear in the table. A count line is checked against the
