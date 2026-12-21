@@ -1,4 +1,4 @@
-# ORCA Workbench 1.1.0
+# ORCA Workbench 1.2.0
 
 One file. Double-click `ORCAWorkbench.exe`. No Python needed.
 
@@ -18,34 +18,54 @@ A single window for running ORCA 7 jobs on a molecule you already have as an
 - The summary reads the numbers out of the output, and each job type gets its
   own rows: optimisation convergence and the final geometry, frequencies with
   thermochemistry, IRC and scan endpoints, NMR shieldings, TDDFT states with
-  oscillator strengths, the ESD rate line. A number the output does not contain
-  is shown as "not reported", never as a zero.
+  oscillator strengths, the Raman spectrum, the ESD rate line. A number the
+  output does not contain is shown as "not reported", never as a zero.
 - The 3D view drives Avogadro 2 over its own socket: Send to Avogadro pushes the
   geometry across, Take back brings what you edited back into the table and into
   the input, and after a job the coordinates ORCA reports are sent over.
 - The window is bold throughout.
 
-## The job types
+## All 25 job types now write input, but they are not equally proved
 
-Fifteen run today:
+This is the part to read carefully.
+
+**Fifteen types are proved against the manual and exercised in the test suite**
+against a stand-in ORCA that prints what the manual documents:
 
 Single Point · Optimization · Frequency · Opt + Freq · OptTS + Freq · IRC ·
 Freq + IRC · OptTS + IRC · OptTS + Freq + IRC · Relaxed Scan · ScanTS ·
 ScanTS + Freq · NMR Shielding · TDDFT Absorption · TDDFT Fluorescence / S1 Opt
 
-Ten more are listed but greyed, with the reason in the tooltip, because their
-ORCA 7 keyword is not confirmed in the manual and it is not guessed at:
+**Ten types are new in this release. Their input is taken from the manual, but
+no real ORCA run of any of them has ever happened.** Treat these as unproven
+until your own run of each one works:
 
-- **NumFreq + Raman**: the Raman switch is not confirmed, and a numerical
-  frequency job that silently drops intensities would be worse than no button.
-- **Unrelaxed Scan**: the rigid-scan keyword is not confirmed.
-- **ESD: S0 Opt + Hess, S1 Opt + Hess, T1 Opt + Hess, Absorption,
-  Fluorescence, Phosphorescence**: the ESD job keywords beyond `ESD(ISC)` are
-  not confirmed.
-- **ESD Intersystem Crossing**: `ESD(ISC)` is confirmed, but it needs two
-  Hessian files and a SOCME that the form does not collect yet.
-- **Multiscale QM/XTB (ONIOM2)**: the ONIOM2 layer block is not confirmed, and a
-  layer definition guessed wrong runs the wrong chemistry.
+- **NumFreq + Raman**: `!NumFreq Raman`.
+- **Unrelaxed Scan**: `!Scan` with the `%geom Scan` block. The run type is in
+  the manual's keyword table, but the manual shows no worked unrelaxed example,
+  and the window says so under the job type.
+- **ESD: S0 Opt + Hess, S1 Opt + Hess, T1 Opt + Hess**: `!Opt Freq`, with
+  `IRoot` or `IRootMult TRIPLET` in `%tddft` for the excited states.
+- **ESD Absorption, Fluorescence, Phosphorescence**: `ESD(ABS)`, `ESD(FLUOR)`,
+  `ESD(PHOSP)`, with the Hessian files named in `%esd`.
+- **ESD Intersystem Crossing**: `ESD(ISC)` with two Hessian files, the energy
+  gap (`DELE`) and the spin-orbit coupling matrix element.
+- **Multiscale QM/XTB (ONIOM2)**: `!QM/XTB` or `!QM/QM2` with a `%qmmm` block.
+
+Two things that follow from that, and one that is easy to trip over:
+
+- **The ESD spectroscopy jobs need Hessian files first.** Absorption and
+  fluorescence want the ground-state Hessian and the S1 Hessian; phosphorescence
+  wants the ground-state and the T1 Hessian; ISC wants the Hessians of the two
+  states it connects. Each picker in the form names the job type that produces
+  that file: ESD: S0 Opt + Hess, ESD: S1 Opt + Hess, ESD: T1 Opt + Hess. Run
+  those first, then point the picker at the `.hess` file.
+- **ISC asks for the energy gap because ORCA does not compute it** for ISC, and
+  for the SOC matrix element as one complex number because that is the form the
+  manual's input takes. Several transitions mean several runs.
+- **The ESD results panel has only ever been shown the manual's own printed
+  example**, not a real ESD run. If the rate line is not in your output, the
+  panel says "not reported" rather than guessing.
 
 ## The method and basis lists
 
@@ -67,14 +87,12 @@ Typing anything else is allowed and is written as typed.
 When a program is missing, the window says which path it tried and what to do
 about it, rather than showing an empty pane.
 
-## What is not done yet
+## What is still not done
 
-- The ten greyed job types above cannot run. That is a limit of what has been
-  confirmed from the manual, not of the window.
 - IRC and scan results show the first and the last geometry that was printed,
   not a parsed reaction path or scan coordinate.
-- The ESD results parser has only been tested against the printed example in
-  ORCA's manual, because no ESD job can be run from the window yet.
+- Nothing here has been run against a real ORCA 7 except the single-point path
+  that earlier releases were built around.
 
 ## If something looks wrong
 
