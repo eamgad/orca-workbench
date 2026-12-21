@@ -349,7 +349,7 @@ every value in the summary reads "not reported".
 python -m unittest discover -s tests -t .
 ```
 
-300 tests, about 81 seconds. They cover:
+300 tests, about 82 seconds. They cover:
 
 - one test per parser function, plus the cases where a value is absent, printed
   twice, or printed per spin. The parsers for optimisation, frequency,

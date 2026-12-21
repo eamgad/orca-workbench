@@ -1,4 +1,4 @@
-# ORCA Workbench 1.5.3
+# ORCA Workbench 1.5.4
 
 One file. Double-click `ORCAWorkbench.exe`. No Python needed.
 
@@ -28,6 +28,35 @@ A single window for running ORCA 7 jobs on a molecule you already have as an
   the input, and after a job the coordinates ORCA reports are sent over.
 - The window is bold throughout, and it opens at a size that fits the screen it
   launches on, remembering the size and place you leave it at.
+
+## New in 1.5.4: turn the orbitals with the mouse
+
+The HOMO and LUMO panels are interactive now. Drag inside a panel with the left
+button to turn the orbitals, shift-drag or middle-drag to roll about the view
+axis, and use the wheel to zoom. Both panels share one camera, so the HOMO and
+the LUMO always keep the same orientation, and **Reset view** puts them back.
+**Save PNG** writes the panels at the angle on screen, re-rendered at double
+size, with the orbital numbers, the energies and the isovalue as before. The
+isovalue box still works and redraws both surfaces as you change it.
+
+**The app draws the orbitals itself in the default mode.** A new **Draw with**
+selector offers *This window* (the default) and *Avogadro*:
+
+- *This window* reads the cube orca_plot wrote and draws the isosurface in the
+  app: surface nets on the grid, shaded triangles, CPU only. Nothing in this
+  path uses OpenGL, so it cannot fail the way Avogadro's graphics just did on
+  your machine.
+- *Avogadro* is the route that worked in 1.5.3, unchanged: Avogadro opens the
+  cube and sends a picture back. It is there when you want its look or its own
+  window.
+
+Either way the molecule is drawn over the surface as a ball-and-stick skeleton,
+so you can see which atoms the lobes sit on, and the line under the panels says
+which of the two drew what you are looking at.
+
+**The download grows.** This version needs numpy for the surface calculation, so
+the one-file exe goes from about 46 MB to about 63 MB. That is the price of a
+renderer that is self-contained and cannot be broken by a graphics driver.
 
 ## New in 1.5.3: finding orca_plot, and a message that helps
 
