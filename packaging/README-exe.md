@@ -40,10 +40,12 @@ and whichever you pick is named on the plot and on the CSV:
 - *Molar absorption (L mol\*\*-1 cm\*\*-1)*: ORCA's own `eps` column, one value per
   mode, drawn with a unit-height line shape of the width you chose, so an
   isolated band peaks at the printed eps. This is the quantity you compare with
-  a measured spectrum. The app applies no conversion of its own: the **eps
-  factor** box multiplies eps before drawing, and 1 means ORCA's numbers
-  unconverted. Use it if your own convention differs, and the factor used is
-  printed on the plot.
+  a measured spectrum. Nothing in this path is a computed band profile: the
+  height is ORCA's number for that mode and the shape is the line shape you
+  choose, not a band contour the program worked out. The app applies no
+  conversion of its own: the **eps factor** box multiplies eps before drawing,
+  and 1 means ORCA's numbers unconverted. Use it if your own convention differs,
+  and the factor used is printed on the plot.
 - *Transmittance (%)*: computed from that absorption curve by Beer-Lambert,
   T = 100 x 10^(-eps x c x l). The two numbers it needs are boxes that appear
   when you pick it: **c (mol/L)**, starting at 1, and **l (cm)**, starting at 10.
