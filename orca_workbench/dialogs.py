@@ -216,3 +216,56 @@ class SettingsDialog(QDialog):
 
     def chosen_socket_name(self) -> str:
         return self.socket_edit.text().strip() or DEFAULT_AVOGADRO_SOCKET
+
+
+class InputFileDialog(QDialog):
+    """The input file as it is on disk, with what was and was not taken from it."""
+
+    def __init__(self, path: str, text: str, recognised, not_mapped,
+                 parent=None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Your input file")
+        self.resize(720, 620)
+        layout = QVBoxLayout(self)
+
+        heading = QLabel(
+            f"{path}\n\nThe text below is your file exactly as it is on disk. "
+            "While the form is untouched, Run writes this text out again "
+            "unchanged; nothing here is rewritten."
+        )
+        heading.setWordWrap(True)
+        layout.addWidget(heading)
+
+        taken = QGroupBox("Taken into the form")
+        taken_layout = QVBoxLayout(taken)
+        taken_text = QLabel(
+            "\n".join(f"\u2022 {item}" for item in recognised)
+            if recognised else "Nothing on the simple line could be mapped."
+        )
+        taken_text.setWordWrap(True)
+        taken_text.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        taken_layout.addWidget(taken_text)
+        layout.addWidget(taken)
+
+        left = QGroupBox("Not carried into a regenerated input")
+        left_layout = QVBoxLayout(left)
+        left_text = QLabel(
+            "\n".join(f"\u2022 {item}" for item in not_mapped)
+            if not_mapped else
+            "Nothing: every line of this file was mapped onto the form."
+        )
+        left_text.setWordWrap(True)
+        left_text.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        left_layout.addWidget(left_text)
+        layout.addWidget(left)
+
+        view = QPlainTextEdit()
+        view.setReadOnly(True)
+        view.setLineWrapMode(QPlainTextEdit.NoWrap)
+        view.setPlainText(text)
+        layout.addWidget(view, 1)
+
+        buttons = QDialogButtonBox(QDialogButtonBox.Close)
+        buttons.rejected.connect(self.reject)
+        buttons.accepted.connect(self.accept)
+        layout.addWidget(buttons)

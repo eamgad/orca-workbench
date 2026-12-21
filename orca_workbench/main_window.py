@@ -5,7 +5,14 @@ from __future__ import annotations
 
 import os
 
-from PySide6.QtCore import QAbstractTableModel, QModelIndex, Qt, QUrl, Signal
+from PySide6.QtCore import (
+    QAbstractTableModel,
+    QModelIndex,
+    QRect,
+    Qt,
+    QUrl,
+    Signal,
+)
 from PySide6.QtGui import QAction, QDesktopServices, QFont, QKeySequence
 from PySide6.QtWidgets import (
     QSizePolicy,
@@ -35,9 +42,10 @@ from . import __version__
 from . import parser as orca_parser
 from .avogadro_bridge import AvogadroBridge
 from .avogadro_pane import AvogadroPane
-from .dialogs import PasteGeometryDialog, SettingsDialog
+from .dialogs import InputFileDialog, PasteGeometryDialog, SettingsDialog
 from .geometry import Atom, GeometryError, parse_geometry, read_xyz_file
 from .molfiles import MolRecord, read_mol_file
+from . import orca_inp
 from .jobtypes import JOB_TYPES, NOT_GROUNDED, JobOptions, job_type
 from .jobtypes import input_text as job_input_text
 from .lists import basis_groups, method_groups_with_d4
@@ -139,6 +147,13 @@ class MainWindow(QMainWindow):
         self.atoms: list[Atom] = []
         self.source_name = ""
         self.folder = self.settings.last_directory()
+        # An ORCA input that was opened: its own bytes, the form it filled, and
+        # the text the form would write. While those two agree, Run writes his
+        # file out unchanged.
+        self.opened_input = None
+        self.opened_mapping = None
+        self.opened_signature = None
+        self.opened_path = ""
         self.runner = OrcaRunner(self)
         self._last_result: RunResult | None = None
         self.avogadro = AvogadroPane()
@@ -206,7 +221,15 @@ class MainWindow(QMainWindow):
         open_button.clicked.connect(self.open_geometry_dialog)
         paste_button = QPushButton("Paste…")
         paste_button.clicked.connect(self.paste_geometry_dialog)
+        self.show_input_button = QPushButton("Show input…")
+        self.show_input_button.setToolTip(
+            "The ORCA input file as it is on disk, with what was taken from it "
+            "and what was not."
+        )
+        self.show_input_button.clicked.connect(self.show_input_dialog)
+        self.show_input_button.hide()
         row.addWidget(self.file_label, 1)
+        row.addWidget(self.show_input_button)
         row.addWidget(open_button)
         row.addWidget(paste_button)
         layout.addLayout(row)
@@ -465,7 +488,7 @@ class MainWindow(QMainWindow):
         self.input_preview.setReadOnly(True)
         self.input_preview.setLineWrapMode(QPlainTextEdit.NoWrap)
         self.input_preview.setFont(mono_font())
-        self.input_preview.setMinimumHeight(160)
+        self.input_preview.setMinimumHeight(70)
         # a wide monospaced line must not decide how wide the window is: the
         # box scrolls, so its content width is not a minimum
         self.input_preview.setSizePolicy(
@@ -476,6 +499,14 @@ class MainWindow(QMainWindow):
         self.preview_message.setWordWrap(True)
         self.preview_message.setObjectName("inlineError")
         preview_layout.addWidget(self.preview_message)
+        self.restore_button = QPushButton("Go back to the file as it is")
+        self.restore_button.setToolTip(
+            "Puts the form back to what the opened input file said, so Run writes "
+            "your file out unchanged again."
+        )
+        self.restore_button.clicked.connect(self.restore_opened_input)
+        self.restore_button.hide()
+        preview_layout.addWidget(self.restore_button)
         layout.addWidget(preview_box, 1)
         return group
 
@@ -513,12 +544,19 @@ class MainWindow(QMainWindow):
         open_action.triggered.connect(self.open_geometry_dialog)
         paste_action = QAction("&Paste geometry…", self)
         paste_action.triggered.connect(self.paste_geometry_dialog)
+        open_input_action = QAction("Open ORCA &input…", self)
+        open_input_action.setToolTip(
+            "Read an existing .inp: the form fills where the mapping is clear, and "
+            "the file is run unchanged until you edit something."
+        )
+        open_input_action.triggered.connect(self.open_input_dialog)
         save_action = QAction("Save input &as…", self)
         save_action.triggered.connect(self.save_input_as)
         quit_action = QAction("&Quit", self)
         quit_action.setShortcut(QKeySequence.Quit)
         quit_action.triggered.connect(self.close)
-        for action in (open_action, paste_action, save_action):
+        for action in (open_action, paste_action, open_input_action,
+                       save_action):
             file_menu.addAction(action)
         file_menu.addSeparator()
         file_menu.addAction(quit_action)
@@ -777,6 +815,113 @@ class MainWindow(QMainWindow):
                 f"--- the file marks {record.radicals} atom(s) as radical centres."
             )
 
+    # ------------------------------------------------------------------
+    # an ORCA input file, opened
+    # ------------------------------------------------------------------
+    def open_input_dialog(self) -> None:
+        start = self.folder or self.settings.last_directory() or os.getcwd()
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Open an ORCA input", start, "ORCA input (*.inp);;All files (*)"
+        )
+        if path:
+            self.load_orca_input(path)
+
+    def load_orca_input(self, path: str) -> bool:
+        """Read an .inp, fill the form where it is clear, and report the rest."""
+        try:
+            data = orca_inp.read_input_file(path)
+        except (OSError, GeometryError) as error:
+            self.show_problem(f"{path} could not be read: {error}")
+            return False
+        mapping = orca_inp.map_to_form(data, JOB_TYPES)
+        self.folder = os.path.dirname(os.path.abspath(path)) or self.folder
+        self.settings.set_last_directory(self.folder)
+        self.opened_input = data
+        self.opened_mapping = mapping
+        self.opened_path = path
+        if data.coord.inline:
+            self.set_atoms(list(data.coord.atoms), os.path.basename(path))
+        else:
+            self.file_label.setText(os.path.basename(path))
+            self.setWindowTitle(f"ORCA Workbench - {os.path.basename(path)}")
+        self._fill_from_mapping(mapping)
+        self.opened_signature = self._signature()
+        self._update_opened_controls()
+        self.log_view.clear()
+        self.log_view.appendPlainText(f"--- opened {path}")
+        for item in mapping.recognised:
+            self.log_view.appendPlainText(f"--- recognised: {item}")
+        for item in mapping.not_mapped:
+            self.log_view.appendPlainText(f"--- not carried: {item}")
+        self.log_view.appendPlainText(
+            "--- Run writes your file out unchanged until you edit the form."
+        )
+        self.show_input_dialog()
+        self._refresh_preview()
+        return True
+
+    def _fill_from_mapping(self, mapping) -> None:
+        """Put the mapped values into the form without firing needless work."""
+        if mapping.job_key:
+            index = self.job_box.findData(mapping.job_key)
+            if index >= 0:
+                self.job_box.setCurrentIndex(index)
+        if mapping.method:
+            self.method_box.setCurrentText(mapping.method)
+        if mapping.basis:
+            self.basis_box.setCurrentText(mapping.basis)
+        self.extra_edit.setText(mapping.extra)
+        if mapping.charge is not None:
+            self.charge_spin.setValue(max(-9, min(9, mapping.charge)))
+        if mapping.multiplicity is not None:
+            self.mult_spin.setValue(max(1, min(9, mapping.multiplicity)))
+
+    def _signature(self) -> str | None:
+        """The input text the form would write now, or None if it cannot."""
+        try:
+            return self.build_input_text()
+        except InputError:
+            return None
+
+    def form_changed(self) -> bool:
+        """True when the form no longer says what the opened file said."""
+        if self.opened_input is None:
+            return True
+        return self._signature() != self.opened_signature
+
+    def using_opened_input(self) -> bool:
+        """True when Run will write the opened file out byte for byte."""
+        return self.opened_input is not None and not self.form_changed()
+
+    def _update_opened_controls(self) -> None:
+        opened = self.opened_input is not None
+        self.show_input_button.setVisible(opened)
+        self.restore_button.setVisible(opened and self.form_changed())
+
+    def show_input_dialog(self) -> None:
+        if self.opened_input is None:
+            return
+        mapping = self.opened_mapping
+        dialog = InputFileDialog(
+            self.opened_path,
+            self.opened_input.text,
+            mapping.recognised if mapping else (),
+            mapping.not_mapped if mapping else (),
+            self,
+        )
+        dialog.exec()
+
+    def restore_opened_input(self) -> None:
+        """Put the form back to what the file said, so Run uses it unchanged."""
+        if self.opened_input is None or self.opened_mapping is None:
+            return
+        self._fill_from_mapping(self.opened_mapping)
+        if self.opened_input.coord.inline:
+            self.set_atoms(list(self.opened_input.coord.atoms),
+                           os.path.basename(self.opened_path))
+        self._update_opened_controls()
+        self._refresh_preview()
+
     def load_xyz_file(self, path: str) -> bool:
         try:
             atoms = read_xyz_file(path)
@@ -800,6 +945,14 @@ class MainWindow(QMainWindow):
         self.set_atoms(atoms, "pasted geometry")
 
     def set_atoms(self, atoms: list[Atom], source_name: str) -> None:
+        if self.opened_input is not None and source_name != os.path.basename(
+                self.opened_path):
+            # A different file: the opened input no longer describes the job.
+            self.opened_input = None
+            self.opened_mapping = None
+            self.opened_signature = None
+            self.opened_path = ""
+            self._update_opened_controls()
         self.atoms = list(atoms)
         self.source_name = source_name
         self.atom_model.set_atoms(self.atoms)
@@ -922,29 +1075,98 @@ class MainWindow(QMainWindow):
         self.folder_label.setText(folder)
         self.input_path_label.setText(f"Input file: {input_path}   ·   log: {log_path}")
         self.input_path_label.setToolTip(f"{input_path}\n{log_path}")
+        if self.opened_input is not None:
+            self._update_opened_controls()
+            if self.using_opened_input():
+                self.input_preview.setPlainText(self.opened_input.text)
+                self._set_preview_message(
+                    "Run writes your input file out unchanged. Edit anything in "
+                    "the form and it is regenerated instead."
+                )
+                self.run_action.setEnabled(not self.runner.is_running())
+                return
         job = self.current_job()
         try:
             job.validate()
             text = self.build_input_text(job)
         except InputError as error:
             self.input_preview.setPlainText(f"# This job cannot run yet.\n# {error}\n")
-            self.preview_message.setText(str(error))
+            message = str(error)
+            mapping = self.opened_mapping
+            if self.opened_input is not None and mapping is not None \
+                    and mapping.not_mapped:
+                message += "\nAlso, these parts of your file will not survive the " \
+                           "regenerated input:\n" + "\n".join(
+                               f"  \u2022 {item}" for item in mapping.not_mapped)
+            self._set_preview_message(message, error=True)
             self.run_action.setEnabled(False)
             return
         self.input_preview.setPlainText(text)
-        self.preview_message.setText("")
+        self._set_preview_message("")
+        if self.opened_input is not None:
+            self._say_what_will_not_survive()
         self.run_action.setEnabled(not self.runner.is_running())
+
+    def _style_message(self, name: str) -> None:
+        """Switch the preview message between the neutral and the error style."""
+        if self.preview_message.objectName() != name:
+            self.preview_message.setObjectName(name)
+            self.preview_message.style().unpolish(self.preview_message)
+            self.preview_message.style().polish(self.preview_message)
+
+    def _set_preview_message(self, text: str, error: bool = False) -> None:
+        """Set the line under the input pane, reserving the room it needs.
+
+        A wrapped QLabel does not always claim its wrapped height inside this
+        layout, so the height is measured here and set as a minimum.
+        """
+        self._style_message("inlineError" if error else "hint")
+        self.preview_message.setText(text)
+        width = max(240, self.preview_message.width())
+        rect = self.preview_message.fontMetrics().boundingRect(
+            QRect(0, 0, width - 8, 10000), Qt.TextWordWrap, text
+        )
+        self.preview_message.setMinimumHeight(rect.height() + 6)
+
+    def _say_what_will_not_survive(self) -> None:
+        """The plain list of what the regenerated input drops, before it runs."""
+        mapping = self.opened_mapping
+        if mapping is None:
+            return
+        if not mapping.not_mapped:
+            self._set_preview_message(
+                "Edited, so the input is regenerated. Nothing from your file is "
+                "dropped: every line of it was mapped onto the form."
+            )
+            return
+        count = len(mapping.not_mapped)
+        plural = "thing" if count == 1 else "things"
+        self._set_preview_message(
+            f"Edited, so the input is regenerated. {count} {plural} from your file "
+            "will not survive; they are listed in the output pane below, and "
+            "\"Go back to the file as it is\" runs your own file instead.",
+            error=True,
+        )
+        self.preview_message.setToolTip("\n".join(mapping.not_mapped))
+        self.log_view.appendPlainText(
+            f"--- edited: the input is regenerated, and {count} {plural} from your "
+            "file will not survive:"
+        )
+        for item in mapping.not_mapped:
+            self.log_view.appendPlainText(f"---   not carried: {item}")
 
     def run_job(self) -> None:
         if self.runner.is_running():
             return
+        untouched = self.using_opened_input()
         job = self.current_job()
-        try:
-            job.validate()
-        except InputError as error:
-            self.show_problem(f"This job cannot run yet: {error}")
-            self.job_finished.emit()
-            return
+        if not untouched:
+            try:
+                job.validate()
+            except InputError as error:
+                self.show_problem(f"This job cannot run yet: {error}")
+                self.job_finished.emit()
+                return
 
         executable, problem = self._resolve_executable()
         if executable is None:
@@ -958,8 +1180,14 @@ class MainWindow(QMainWindow):
         folder, input_path, log_path = self.job_paths()
         try:
             os.makedirs(folder, exist_ok=True)
-            with open(input_path, "w", encoding="utf-8") as handle:
-                handle.write(self.build_input_text(job))
+            if untouched:
+                # His file, byte for byte: nothing the window could not map is
+                # dropped, because nothing is rewritten at all.
+                with open(input_path, "wb") as handle:
+                    handle.write(self.opened_input.raw)
+            else:
+                with open(input_path, "w", encoding="utf-8") as handle:
+                    handle.write(self.build_input_text(job))
         except OSError as error:
             self.show_problem(f"The input file could not be written to {input_path}: {error}")
             self.job_finished.emit()
@@ -975,7 +1203,17 @@ class MainWindow(QMainWindow):
         self.log_view.clear()
         self.log_view.appendPlainText(f"--- running: {executable} {input_path}")
         self.log_view.appendPlainText(f"--- folder: {folder}")
-        self.log_view.appendPlainText(f"--- input written to: {input_path}")
+        if untouched:
+            self.log_view.appendPlainText(
+                f"--- input written to: {input_path} (your file, unchanged)"
+            )
+        else:
+            self.log_view.appendPlainText(f"--- input written to: {input_path}")
+            if self.opened_input is not None and self.opened_mapping is not None:
+                for item in self.opened_mapping.not_mapped:
+                    self.log_view.appendPlainText(
+                        f"--- not carried from your file: {item}"
+                    )
         self.log_view.appendPlainText("")
 
         self._hide_banner()

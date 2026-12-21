@@ -1,4 +1,4 @@
-# ORCA Workbench 1.5.6
+# ORCA Workbench 1.5.7
 
 One file. Double-click `ORCAWorkbench.exe`. No Python needed.
 
@@ -29,6 +29,36 @@ A single window for running ORCA 7 jobs on a molecule you already have as an
   the input, and after a job the coordinates ORCA reports are sent over.
 - The window is bold throughout, and it opens at a size that fits the screen it
   launches on, remembering the size and place you leave it at.
+
+## New in 1.5.7: open an ORCA input file
+
+**File > Open ORCA input...** reads an existing `.inp`. The form fills where the
+mapping is clear, the coordinate block goes into the geometry table, and the
+window tells you exactly what it took and what it did not. A window shows your
+file as it is on disk, with those two lists above it, so you can read what was
+read.
+
+**Until you change anything in the form, Run writes your file out byte for byte.**
+No line of it is rewritten, so a `%pal`, `%scf` or `%rel` block, a compound job
+line like `! Opt Freq`, an unusual method, or a coordinate source this window
+does not read all survive because nothing is regenerated. The input pane shows
+your own text and says so, so you always know which of the two is about to run.
+
+**The moment you edit anything, the input is regenerated**, and the window lists
+what will not survive before you press Run:
+
+- `%blocks` of every kind, which the window does not write itself;
+- a job on the simple line that is not one of the job types the form offers;
+- coordinate sources such as `* xyzfile`, `* ctfile`, `* int` or `* gzmt`, which
+  the window does not read, so the geometry table keeps whatever it had;
+- and any keyword the form does not model is not lost: it goes into the extra
+  keywords box word for word, and is written back to the simple line as it was.
+
+**Go back to the file as it is** puts the form back to what the file said, so Run
+uses your file unchanged again. Loading a different geometry forgets the opened
+input, because it no longer describes the job.
+
+Nothing else changed.
 
 ## New in 1.5.6: open .mol and .sdf as well as .xyz
 

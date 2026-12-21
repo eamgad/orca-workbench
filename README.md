@@ -104,6 +104,24 @@ Avogadro search order when no path is set:
 
 ![a molfile loaded, with the charge it stated](screenshot_molfile_loaded.png)
 
+### Opening an ORCA input
+
+**File > Open ORCA input…** reads an `.inp`: the simple line fills the job type,
+method, basis and extra keywords where the mapping is clear, the coordinate block
+fills the table, and the charge and multiplicity come from that block's header.
+A window shows the file as it is on disk with two lists, what was taken into the
+form and what was not (`%blocks`, a job the form does not offer, a coordinate
+source such as `* xyzfile`).
+
+While the form is untouched, **Run writes your file out byte for byte** and the
+input pane shows your own text, so nothing the window could not map is lost. An
+edit switches to regenerating the input, and the window lists what will not
+survive first. **Go back to the file as it is** returns to the untouched state.
+Keywords the form does not model are kept word for word in the extra keywords
+box and written back as they were.
+
+![the input file as it is on disk, with what was taken and what was not](screenshot_input_file_dialog.png)
+
 ### The 3D view
 
 **Open Avogadro** starts an Avogadro 2 of the window's own, on its own socket
@@ -440,6 +458,7 @@ orca_workbench/
   dialogs.py         paste-geometry and programs dialogs
   geometry.py        reading .xyz and pasted coordinates
   molfiles.py        reading .mol and .sdf (V2000 and V3000, several records)
+  orca_inp.py        reading an .inp back into the form, and what it could not map
   orca_input.py      building the single-point input
   parser.py          small functions that read the output
   runner.py          QProcess child, streaming, stop
