@@ -443,7 +443,7 @@ class WindowTests(unittest.TestCase):
             window.isovalue_box.setValue(0.05)
             self.assertEqual(bridge.calls[-1][1], 0.05)
 
-    def test_no_avogadro_says_the_cube_is_there(self):
+    def test_the_bridge_is_asked_even_when_it_says_it_is_not_connected(self):
         with tempfile.TemporaryDirectory() as folder:
             out = os.path.join(folder, "water.out")
             open(out, "w").close()
@@ -454,6 +454,26 @@ class WindowTests(unittest.TestCase):
             window = OrbitalWindow(
                 HOMO, LUMO, out, os.path.join(folder, "orca.exe"),
                 bridge=bridge,
+                plotter=lambda: [(HOMO, cubes[0]), (LUMO, cubes[1])],
+                atoms=ATOMS, output_text=OPT_FREQ,
+            )
+            window.draw()
+            window.wait_for_plots()
+            _app.processEvents()
+            # it must ask anyway: the bridge starts Avogadro and reports what
+            # happened, which is the whole point of the log
+            self.assertEqual(len(bridge.calls), 1)
+            self.assertEqual(bridge.calls[0][0], cubes[0])
+
+    def test_no_bridge_at_all_says_so(self):
+        with tempfile.TemporaryDirectory() as folder:
+            out = os.path.join(folder, "water.out")
+            open(out, "w").close()
+            open(os.path.join(folder, "water.gbw"), "w").close()
+            open(os.path.join(folder, "orca_plot.exe"), "w").close()
+            cubes = self._cubes(folder)
+            window = OrbitalWindow(
+                HOMO, LUMO, out, os.path.join(folder, "orca.exe"),
                 plotter=lambda: [(HOMO, cubes[0]), (LUMO, cubes[1])],
                 atoms=ATOMS, output_text=OPT_FREQ,
             )
@@ -591,6 +611,47 @@ class SearchPathTests(unittest.TestCase):
             paths = window.orca_search_paths()
             window.close()
         self.assertEqual(paths[0], r"C:\ORCA_7.0\orca.exe")
+
+
+class AvogadroLaunchDiagnosisTests(unittest.TestCase):
+    """A window that flashes and closes has to leave a record behind."""
+
+    def test_a_crashing_avogadro_is_reported_with_its_output(self):
+        import time
+
+        from PySide6.QtCore import QSettings
+
+        from orca_workbench.avogadro_bridge import AvogadroBridge
+        from orca_workbench.settings import Settings
+
+        with tempfile.TemporaryDirectory() as folder:
+            fake = os.path.join(folder, "avogadro")
+            with open(fake, "w", encoding="utf-8") as handle:
+                handle.write(
+                    "#!/bin/sh\n"
+                    'echo "boom: no OpenGL context"\n'
+                    "exit 3\n"
+                )
+            os.chmod(fake, 0o755)
+            settings = Settings(QSettings(os.path.join(folder, "s.ini"),
+                                          QSettings.Format.IniFormat))
+            settings.set_avogadro_path(fake)
+            bridge = AvogadroBridge(settings)
+            bridge.start_timeout = 5.0
+            problems, lines = [], []
+            bridge.problem.connect(problems.append)
+            bridge.diag.connect(lines.append)
+            bridge.render_cube(os.path.join(folder, "x.cube"), 0.03)
+            deadline = time.monotonic() + 10.0
+            while time.monotonic() < deadline and not problems:
+                _app.processEvents()
+                time.sleep(0.05)
+            self.assertTrue(problems, "nothing was reported about the failed launch")
+            joined = "\n".join(problems)
+            self.assertIn("exit code 3", joined)
+            self.assertIn("boom: no OpenGL context", joined)
+            self.assertTrue(any("starting" in line for line in lines))
+            self.assertTrue(any("working directory" in line for line in lines))
 
 
 class AnalysisWiringTests(unittest.TestCase):

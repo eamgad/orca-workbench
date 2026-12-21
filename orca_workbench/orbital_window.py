@@ -29,8 +29,9 @@ from . import orbitals
 DEFAULT_ISOVALUE = 0.03
 
 NO_AVOGADRO = (
-    "Avogadro is not running, so there is no picture yet. The cube files were "
-    "written; press Open Avogadro in the main window and press Draw again."
+    "This window has no Avogadro link to use, so there is no picture yet. The "
+    "cube files were written; open the main window's 3D pane and press Draw "
+    "again."
 )
 
 
@@ -211,6 +212,9 @@ class OrbitalWindow(QDialog):
         if self.bridge is not None:
             self.bridge.cube_rendered.connect(self._on_cube_rendered)
             self.bridge.problem.connect(self.show_problem)
+            # Whatever the app does to Avogadro lands in this press's log too.
+            if hasattr(self.bridge, "diag"):
+                self.bridge.diag.connect(self._log)
 
     # ------------------------------------------------------------------
     def _note(self) -> str:
@@ -309,11 +313,14 @@ class OrbitalWindow(QDialog):
         self.cubes = {orbital.role: path for orbital, path in cubes}
         self.draw_button.setEnabled(True)
         self._pending = [orbital for orbital, _ in cubes]
-        if self.bridge is None or not self.bridge.is_connected():
+        if self.bridge is None:
             for panel in self._panels():
                 panel.show_status(NO_AVOGADRO)
             self.save_button.setEnabled(bool(self.cubes))
             return
+        # Ask anyway: the bridge starts Avogadro when it is not running and
+        # reports exactly what happened when it cannot, which is the whole
+        # point of the log.
         self._render_next()
 
     def _plots_failed(self, message: str, output: str) -> None:
@@ -357,7 +364,7 @@ class OrbitalWindow(QDialog):
     def _isovalue_changed(self, _value: float) -> None:
         if not self.cubes:
             return
-        if self.bridge is None or not self.bridge.is_connected():
+        if self.bridge is None:
             return
         self._pending = [self.homo] + ([self.lumo] if self.lumo else [])
         self._render_next()

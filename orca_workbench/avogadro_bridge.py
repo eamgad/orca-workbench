@@ -40,6 +40,7 @@ class AvogadroBridge(QObject):
     pulled = Signal(object)       # list[Atom] taken back from Avogadro
     picture = Signal(str)         # path of the PNG Avogadro rendered
     cube_rendered = Signal(str, str)  # cube path, PNG path of its isosurface
+    diag = Signal(str)            # one line about what the app did to Avogadro
     busy = Signal(bool)
 
     def __init__(self, settings: Settings, parent: QObject | None = None) -> None:
@@ -54,6 +55,8 @@ class AvogadroBridge(QObject):
         self._picture_width = 900
         self._picture_height = 560
         self._picture_dir = os.path.join(tempfile.gettempdir(), "orca-workbench")
+        self._avogadro_log = os.path.join(self._picture_dir, "avogadro.log")
+        self._watch: threading.Thread | None = None
         self.start_timeout = 45.0
         self.request_timeout = 10.0
 
@@ -350,36 +353,56 @@ class AvogadroBridge(QObject):
     def _launch_and_wait(self, client: AvogadroClient) -> AvogadroClient | None:
         executable, tried = self._resolve_executable()
         if executable is None:
+            self.diag.emit(f"avogadro: not found; tried {tried}")
             self.problem.emit(self._missing_message(tried))
             return None
 
+        command = [
+            executable,
+            "--rpc-name", self.socket_name(),
+            "--disable-settings",
+            "--skip-autosave",
+        ]
+        os.makedirs(self._picture_dir, exist_ok=True)
+        # Avogadro's own output used to go to /dev/null, so a window that
+        # flashed and closed left nothing behind. It goes to a file now, and
+        # every line about the launch is reported for the per-press log.
+        self.diag.emit(f"avogadro: starting {subprocess.list2cmdline(command)}")
+        self.diag.emit(f"avogadro: working directory {self._picture_dir}")
+        self.diag.emit(f"avogadro: its output goes to {self._avogadro_log}")
+        try:
+            handle = open(self._avogadro_log, "w", encoding="utf-8", errors="replace")
+        except OSError:
+            handle = subprocess.DEVNULL
         try:
             self._process = subprocess.Popen(
-                [
-                    executable,
-                    "--rpc-name", self.socket_name(),
-                    "--disable-settings",
-                    "--skip-autosave",
-                ],
+                command,
+                cwd=self._picture_dir,
                 stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
+                stdout=handle,
                 stderr=subprocess.STDOUT,
             )
         except OSError as error:
+            self.diag.emit(f"avogadro: could not be started: {error}")
             self.problem.emit(
                 f"Avogadro could not be started from {executable}: {error}"
             )
             return None
+        finally:
+            if handle is not subprocess.DEVNULL:
+                handle.close()
 
         self.state.emit(f"Starting {executable} …", "idle")
         deadline = time.monotonic() + self.start_timeout
         while time.monotonic() < deadline:
             if self._process.poll() is not None:
                 code = self._process.returncode
+                self.diag.emit(f"avogadro: exited while starting, code {code}")
                 self.problem.emit(
                     f"Avogadro started from {executable} and then exited while it "
                     f"was starting (exit code {code}), so there is no window to "
-                    "talk to. Run it once by hand to see what it reports."
+                    "talk to. "
+                    + self._avogadro_tail()
                 )
                 return None
             try:
@@ -391,10 +414,12 @@ class AvogadroBridge(QObject):
                 if error.method_missing:
                     self._protocol = 1
                     self._version_text = "an Avogadro older than 2.1"
+                    self._watch_process(executable)
                     return client
                 self.problem.emit(self._explain(error, "talk to Avogadro"))
                 return None
             self._read_version(version)
+            self._watch_process(executable)
             return client
 
         # Nothing answered under our name. An Avogadro older than 2.1 ignores
@@ -403,11 +428,13 @@ class AvogadroBridge(QObject):
             older = AvogadroClient(DEFAULT_AVOGADRO_SOCKET, timeout=3.0)
             older.ping()
         except AvogadroError:
+            self.diag.emit("avogadro: nothing answered on our socket")
             self.problem.emit(
                 f"Avogadro was started from {executable} but did not answer on "
                 f"the socket '{self.socket_name()}' within "
                 f"{int(self.start_timeout)} s. If its window is open, close it and "
-                "try again; if it never opened, run it by hand once."
+                "try again; if it never opened, run it by hand once. "
+                + self._avogadro_tail()
             )
             return None
         self.problem.emit(
@@ -417,6 +444,42 @@ class AvogadroBridge(QObject):
             f"newer from {AVOGADRO_DOWNLOAD}."
         )
         return None
+
+    def _avogadro_tail(self, lines: int = 8) -> str:
+        """The last lines Avogadro printed, for the message and the log."""
+        try:
+            with open(self._avogadro_log, encoding="utf-8", errors="replace") as handle:
+                text = handle.read().strip()
+        except OSError:
+            return f"Its output file {self._avogadro_log} could not be read."
+        if not text:
+            return f"It printed nothing; its output file is {self._avogadro_log}."
+        tail = "\n".join(text.splitlines()[-lines:])
+        return f"It printed, ending with:\n{tail}\n(full output in {self._avogadro_log})"
+
+    def _watch_process(self, executable: str) -> None:
+        """Notice an Avogadro that dies after it answered, and say so."""
+        process = self._process
+        if process is None:
+            return
+
+        def watcher() -> None:
+            while True:
+                code = process.poll()
+                if code is not None:
+                    self.diag.emit(f"avogadro: exited after starting, code {code}")
+                    self.problem.emit(
+                        f"Avogadro ({executable}) exited with code {code}. A window "
+                        "that flashes and closes is usually a graphics problem in "
+                        "Avogadro itself. " + self._avogadro_tail()
+                    )
+                    return
+                if self._process is not process:
+                    return  # a newer launch took over
+                time.sleep(1.0)
+
+        self._watch = threading.Thread(target=watcher, daemon=True)
+        self._watch.start()
 
     def _render(self, client: AvogadroClient) -> str | None:
         """Ask Avogadro for a picture. Returns a note to show, or None."""
