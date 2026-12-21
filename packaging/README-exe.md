@@ -1,4 +1,4 @@
-# ORCA Workbench 1.5.10
+# ORCA Workbench 1.5.11
 
 One file. Double-click `ORCAWorkbench.exe`. No Python needed.
 
@@ -29,6 +29,23 @@ A single window for running ORCA 7 jobs on a molecule you already have as an
   the input, and after a job the coordinates ORCA reports are sent over.
 - The window is bold throughout, and it opens at a size that fits the screen it
   launches on, remembering the size and place you leave it at.
+
+## New in 1.5.11: a saved heading can no longer stop the window building an input
+
+1.5.10 made group headings unselectable, and it left one hole: an older version
+could save a heading as the remembered method or basis, and restoring it put the
+heading straight back in the box. Opening a geometry then produced no input at
+all, with the pane saying the method was a heading. Nothing bad was written, but
+nothing could be run either, for a value nobody chose.
+
+The remembered method and basis are now checked before they are used. Only a real
+keyword is restored; a heading, or an empty value, falls back to the default
+(B3LYP and def2-SVP) quietly, with nothing said in the window. A keyword that is
+simply not in the list is still kept exactly as you typed it, because that is a
+real method you chose. Both boxes are also checked after they are filled, so a
+heading cannot survive in them whatever route put it there.
+
+Nothing else changed.
 
 ## New in 1.5.10: group headings can never reach the input, and no non-ASCII text either
 

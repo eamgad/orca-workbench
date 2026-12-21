@@ -726,13 +726,27 @@ class MainWindow(QMainWindow):
         self.state_label = QLabel("Ready")
         self.statusBar().addWidget(self.state_label)
 
+    def _remembered_keyword(self, key: str, fallback: str) -> str:
+        """A saved method or basis, but only if it can be a real keyword.
+
+        An older version could save a group heading ("— GGA —") into the
+        settings. Restoring that would leave a heading in the box, which is not
+        an ORCA keyword, so the input would refuse to build. A heading, or an
+        empty value, falls back to the default instead, quietly.
+        """
+        stored = str(self.settings.value(key, fallback) or "").strip()
+        if not stored or looks_like_heading(stored):
+            return fallback
+        return stored
+
     def _restore_form(self) -> None:
-        set_combo_text(
-            self.method_box, str(self.settings.value(KEY_METHOD, "B3LYP") or "B3LYP")
-        )
-        set_combo_text(
-            self.basis_box, str(self.settings.value(KEY_BASIS, "def2-SVP") or "def2-SVP")
-        )
+        set_combo_text(self.method_box, self._remembered_keyword(KEY_METHOD, "B3LYP"))
+        set_combo_text(self.basis_box, self._remembered_keyword(KEY_BASIS, "def2-SVP"))
+        # Belt and braces: whatever route put a heading in a box, it does not
+        # stay there.
+        for box in (self.method_box, self.basis_box):
+            if looks_like_heading(box.currentText()):
+                restore_real_text(box)
         self.charge_spin.setValue(int(self.settings.value(KEY_CHARGE, 0) or 0))
         self.mult_spin.setValue(int(self.settings.value(KEY_MULTIPLICITY, 1) or 1))
         self.extra_edit.setText(str(self.settings.value(KEY_EXTRA, "") or ""))

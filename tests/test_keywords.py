@@ -205,5 +205,77 @@ class WindowTests(unittest.TestCase):
         self.assertEqual(self.window.state_label.text(), "Input rejected")
 
 
+class RememberedKeywordTests(unittest.TestCase):
+    """A heading saved by an older version must not come back as the method."""
+
+    app = None
+
+    @classmethod
+    def setUpClass(cls):
+        from orca_workbench.app import build_app
+
+        cls.app = build_app([])
+
+    def open_window(self, method=None, basis=None):
+        import tempfile
+
+        from PySide6.QtCore import QSettings
+
+        from orca_workbench.main_window import MainWindow
+        from orca_workbench.settings import KEY_BASIS, KEY_METHOD, Settings
+
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        ini = os.path.join(folder.name, "settings.ini")
+        first = Settings(QSettings(ini, QSettings.IniFormat))
+        if method is not None:
+            first.set_value(KEY_METHOD, method)
+        if basis is not None:
+            first.set_value(KEY_BASIS, basis)
+        first.sync()
+        window = MainWindow(Settings(QSettings(ini, QSettings.IniFormat)))
+        window.show()
+        self.addCleanup(window.close)
+        self.app.processEvents()
+        path = os.path.join(folder.name, "water.xyz")
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write("3\nwater\nO 0 0 0.1173\nH 0 0.7572 -0.4692\n"
+                         "H 0 -0.7572 -0.4692\n")
+        window.load_geometry_file(path)
+        self.app.processEvents()
+        return window
+
+    def test_a_stored_heading_falls_back_to_the_default(self):
+        window = self.open_window("\u2014 GGA \u2014", "\u2014 Pople \u2014")
+        self.assertEqual(window.method_box.currentText(), "B3LYP")
+        self.assertEqual(window.basis_box.currentText(), "def2-SVP")
+        self.assertEqual(window.input_preview.toPlainText().splitlines()[0],
+                         "! B3LYP def2-SVP")
+        self.assertTrue(window.run_action.isEnabled())
+        self.assertEqual(window.preview_message.text(), "")
+        self.assertFalse(window.banner.isVisible())
+
+    def test_a_stored_empty_value_falls_back_to_the_default(self):
+        window = self.open_window("", "")
+        self.assertEqual(window.method_box.currentText(), "B3LYP")
+        self.assertEqual(window.basis_box.currentText(), "def2-SVP")
+        self.assertTrue(window.run_action.isEnabled())
+
+    def test_a_stored_keyword_that_is_not_in_the_list_is_kept(self):
+        window = self.open_window("wB97X-D4", "def2-TZVPP")
+        self.assertEqual(window.method_box.currentText(), "wB97X-D4")
+        self.assertEqual(window.basis_box.currentText(), "def2-TZVPP")
+        self.assertEqual(window.input_preview.toPlainText().splitlines()[0],
+                         "! wB97X-D4 def2-TZVPP")
+        self.assertTrue(window.run_action.isEnabled())
+
+    def test_the_ordinary_case_still_builds_an_input(self):
+        window = self.open_window()
+        first = window.input_preview.toPlainText().splitlines()[0]
+        self.assertEqual(first, "! B3LYP def2-SVP")
+        self.assertTrue(window.run_action.isEnabled())
+        self.assertIn("* xyz 0 1", window.input_preview.toPlainText())
+
+
 if __name__ == "__main__":
     unittest.main()

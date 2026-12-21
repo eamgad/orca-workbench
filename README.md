@@ -225,7 +225,10 @@ not to pick: they are disabled, they cannot be reached with the keyboard or the
 wheel, and a box that somehow receives one puts your last real choice back. An
 empty or heading value stops the run with one plain line naming which of the two
 is wrong, and no input is ever written with a non-ASCII character in it, because
-ORCA rejects those outright.
+ORCA rejects those outright. The method and basis the window remembers are
+checked the same way when they are restored: a heading or an empty value falls
+back to B3LYP and def2-SVP, quietly, while a keyword that is not in the list is
+kept as typed.
 
 Both fields are free text, and both offer a list built from the manual's own
 tables rather than from memory. The lists are offers: typing anything else is
