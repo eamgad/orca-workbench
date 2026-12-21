@@ -1,7 +1,9 @@
 # ORCA Workbench
 
-A small desktop window for running a single-point ORCA job on a molecule you
-already have as an .xyz file, with Avogadro 2 as the 3D view.
+A small desktop window for running ORCA jobs on a molecule you already have as
+an .xyz file, with Avogadro 2 as the 3D view. It covers single points,
+optimisations, frequencies, IRC, scans, NMR shieldings, TDDFT and the ESD rate
+line, and it reads each job type's own results back out of the output.
 
 It opens a geometry, writes the ORCA input, runs the executable you point it at,
 streams ORCA's output into the window, and reads the important numbers back out
@@ -89,7 +91,7 @@ Avogadro search order when no path is set:
 2. Fill in the form: method and basis (both free text with common entries
    offered), charge, multiplicity, and any extra keywords for the `!` line. The
    **ORCA input** pane shows the file exactly as it will be written.
-3. **Run** (F5) writes `<name>_sp.inp` in the run folder, starts ORCA, and
+3. **Run** (F5) writes `<name>_<job>.inp` in the run folder, starts ORCA, and
    streams its output into the ORCA output pane. **Stop** (Shift+F5) ends the
    job: ORCA is asked to stop, and killed three seconds later if it has not gone.
 4. When the job ends, the Summary panel fills in.
@@ -130,6 +132,51 @@ Each case gets a red line in the pane saying what is wrong and what to do:
 
 ![Avogadro not installed](screenshot_avogadro_not_installed.png)
 
+## Job types
+
+The **Job type** list holds 25 entries. Fifteen write real ORCA 7 input, each
+with the `%`-blocks and keywords that job needs:
+
+Single Point · Optimization · Frequency · Opt + Freq · OptTS + Freq · IRC ·
+Freq + IRC · OptTS + IRC · OptTS + Freq + IRC · Relaxed Scan · ScanTS ·
+ScanTS + Freq · NMR Shielding · TDDFT Absorption · TDDFT Fluorescence / S1 Opt
+
+A type asks for the extra field it needs and only then: the scan or IRC
+coordinate, the number of roots and the excited root, the nuclei to shield, a
+Hessian file. If a field a type needs is empty, the window says so and does not
+write the file, rather than writing input that is missing half of what the job
+needs.
+
+Ten entries are shown greyed, with the reason in the tooltip, because their
+keyword is not confirmed in the ORCA 7 manual. None of them is guessed at:
+
+| Entry | Why it does not run |
+| --- | --- |
+| NumFreq + Raman | the Raman switch is not confirmed, and a numerical frequency job that silently drops intensities is worse than no button |
+| Unrelaxed Scan | the rigid-scan keyword is not confirmed |
+| ESD: S0 / S1 / T1 Opt + Hess (3 entries) | the ESD job keywords beyond `ESD(ISC)` are not confirmed |
+| ESD Absorption / Fluorescence / Phosphorescence (3 entries) | same |
+| ESD Intersystem Crossing | `ESD(ISC)` is confirmed, but it needs two Hessian files and a SOCME that the form does not collect yet |
+| Multiscale QM/XTB (ONIOM2) | the ONIOM2 layer block is not confirmed, and a layer definition guessed wrong runs the wrong chemistry |
+
+## Method and basis lists
+
+Both fields are free text, and both offer a list built from the manual's own
+tables rather than from memory. The lists are offers: typing anything else is
+allowed and is written to the input as typed.
+
+- **Method**: 132 entries in 9 groups, with the keyword column of ORCA 7's
+  functional tables: GGA and meta-GGA, global hybrids, range-separated hybrids,
+  double hybrids, the 3c composites, wavefunction methods (including DLPNO-MP2,
+  DLPNO-CCSD and DLPNO-CCSD(T)), and the semi-empirical methods.
+- **Basis**: 308 names in 16 groups from the manual's basis-set sections, plus a
+  separate auxiliary group (def2/J, def2/JK, SARC/J, AuxJK, AuxC, AutoAux) for
+  the RI and D4 pairings.
+
+Entries that already carry a dispersion correction (`-D3`, `-D3BJ`, `-D4`,
+`-D4REV`, `-V`) and the 3c composites are marked so that adding D4 to them is
+not offered twice.
+
 ## What the summary shows, and where it comes from
 
 | Row | Source in the output |
@@ -140,6 +187,18 @@ Each case gets a red line in the pane saying what is wrong and what to do:
 | SCF | `SCF CONVERGED AFTER N CYCLES` |
 | HOMO-LUMO gap | printed LUMO energy minus printed HOMO energy from the `ORBITAL ENERGIES` table |
 | Wall time | the `TOTAL RUN TIME:` line |
+
+Below those rows, **This job's results** shows what that job type reports, read
+from the same output:
+
+| Job type | Rows |
+| --- | --- |
+| Optimization | converged or not, and the final geometry from the last Cartesian block ORCA printed |
+| Frequency | modes above zero, imaginary count, lowest and highest; then zero point energy, total thermal correction, enthalpy, entropy correction and final Gibbs free energy |
+| IRC and scans | how many geometries were printed, with the first and the last |
+| NMR | how many nuclei and the isotropic range, with every nucleus and its anisotropy listed |
+| TDDFT | how many states are in the absorption table and the strongest transition, with the whole table below |
+| ESD | the rate constant ORCA_ESD printed, its FC/HT split, and the spectrum file name |
 
 Two rules hold everywhere in the panel:
 
@@ -160,10 +219,12 @@ every value in the summary reads "not reported".
 python -m unittest discover -s tests -t .
 ```
 
-78 tests, about 30 seconds. They cover:
+166 tests, about 40 seconds. They cover:
 
 - one test per parser function, plus the cases where a value is absent, printed
-  twice, or printed per spin;
+  twice, or printed per spin. The parsers for optimisation, frequency,
+  thermochemistry, NMR and the absorption table are also tested against real
+  published ORCA outputs kept in `tests/fixtures/`;
 - geometry reading and the input-file builder, including the checks that refuse
   an impossible charge/multiplicity combination;
 - the window itself, run headless (`QT_QPA_PLATFORM=offscreen`) against

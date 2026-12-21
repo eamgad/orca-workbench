@@ -43,6 +43,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "the exe exited with $LASTEXITCODE" }
           if ($out -notmatch "SELFTEST OK") { throw "no SELFTEST OK line in the output" }
           if ($out -notmatch "frozen=True") { throw "the exe is not running frozen" }
+          if ($out -notmatch "fontweight=700") { throw "the window is not bold on Windows" }
           Write-Output "the window came up under the real Windows platform plugin"
 
       - name: Report the size
