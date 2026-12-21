@@ -1,4 +1,4 @@
-# ORCA Workbench 1.3.0
+# ORCA Workbench 1.4.0
 
 One file. Double-click `ORCAWorkbench.exe`. No Python needed.
 
@@ -19,10 +19,49 @@ A single window for running ORCA 7 jobs on a molecule you already have as an
   own rows.
 - **Job → Output analysis** gives five views of the run that is loaded, each a
   sortable table rather than the log scrolled to a place.
+- The IR / Raman and NMR views draw the spectrum itself: broadening you control,
+  TMS-referenced shifts, and PNG and CSV export.
 - The 3D view drives Avogadro 2 over its own socket: Send to Avogadro pushes the
   geometry across, Take back brings what you edited back into the table and into
   the input, and after a job the coordinates ORCA reports are sent over.
 - The window is bold throughout.
+
+## New in 1.4.0: Drawing the spectra
+
+The IR / Raman Modes view and the NMR view each carry a **Draw spectrum**
+button, which plots what the loaded output already holds.
+
+- **IR**: intensity in km/mol, read from the IR SPECTRUM table ORCA printed, on
+  a wavenumber axis that runs high to low. A run that has Raman activity but no
+  IR intensities is plotted as Raman activity, and the axis and caption say so.
+  Imaginary modes are drawn at their negative wavenumber and marked, never
+  dropped.
+- **NMR**: peaks on a ppm axis, one element at a time, so 1H and 13C never share
+  an axis.
+
+**The shift is the app's subtraction, not a number ORCA prints.** ORCA reports
+absolute shieldings; the window forms the shift as reference minus shielding.
+The reference sits in an editable box per element, and the value actually used
+is printed on the axis and in the caption, so the axis can always be traced back
+to the reference behind it.
+
+The defaults are published TMS shieldings at **B3LYP/6-311+G(2d,p) GIAO**, taken
+from the Imperial College ChemWiki NMR reference data set
+(<https://chemwiki.ch.ic.ac.uk/images/c/c3/Nmr.data>): H 31.8821, C 182.4656 and
+Si 327.3890 ppm. That set gives H values from 31.7337 to 31.9656 across its
+B3LYP entries, which is why the box is editable rather than fixed. An element
+with no published value there starts with an empty box, and the window refuses
+to plot that element until a reference is typed in.
+
+**A shift is only comparable to a paper when the reference was computed at the
+same method and basis.** The way there: run TMS with the settings your job used,
+read its shielding out of the CHEMICAL SHIELDING SUMMARY, and type it into the
+box. One line under the controls in the window says exactly that.
+
+Both plots give you Gaussian or Lorentzian broadening with an editable FWHM,
+sticks or a broadened curve, **Save PNG**, **Save CSV** of the plotted points,
+and a caption on the figure that states what was plotted, the broadening used
+and the reference.
 
 ## New in 1.3.0: Output analysis
 
@@ -111,6 +150,11 @@ about it, rather than showing an empty pane.
 
 - IRC and scan results show the first and the last geometry that was printed,
   not a parsed reaction path or scan coordinate.
+- The TMS reference defaults are literature values at B3LYP/6-311+G(2d,p) GIAO,
+  not numbers computed from your run. Until you replace one with TMS at your own
+  method and basis, the shift axis is that literature level's, not yours.
+- The plotted curve is the app's own Gaussian or Lorentzian broadening of the
+  sticks, not a spectrum ORCA simulated.
 - Nothing here has been run against a real ORCA 7 except the single-point path
   that earlier releases were built around.
 
