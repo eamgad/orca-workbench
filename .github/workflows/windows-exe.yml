@@ -46,6 +46,7 @@ jobs:
           if ($out -notmatch "fontweight=700") { throw "the window is not bold on Windows" }
           if ($out -notmatch "ir_plot=[1-9]\d*px") { throw "the IR spectrum did not draw" }
           if ($out -notmatch "nmr_plot=[1-9]\d*px") { throw "the NMR spectrum did not draw" }
+          if ($out -notmatch "orbital_plot=[1-9]\d*px") { throw "the orbital isosurface did not draw" }
           Write-Output "the window came up under the real Windows platform plugin"
 
       - name: Report the size

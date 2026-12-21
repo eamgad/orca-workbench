@@ -14,9 +14,12 @@ import time
 from PySide6.QtCore import QThread, Qt, Signal
 from PySide6.QtGui import QFont, QImage, QPainter, QPixmap
 from PySide6.QtWidgets import (
+    QComboBox,
     QDialog,
     QDoubleSpinBox,
     QFileDialog,
+    QSizePolicy,
+    QStackedWidget,
     QHBoxLayout,
     QLabel,
     QPushButton,
@@ -24,7 +27,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from . import cube as cube_module
 from . import orbitals
+from .orbital_view import Camera, OrbitalCanvas
 
 DEFAULT_ISOVALUE = 0.03
 
@@ -71,7 +76,17 @@ class OrbitalPanel(QWidget):
         self.image.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.image.setMinimumSize(320, 280)
         self.image.setFrameShape(QLabel.Shape.Box)
-        layout.addWidget(self.image, 1)
+
+        # The app's own renderer draws into the canvas; the label shows what
+        # Avogadro drew. A stack keeps exactly one of them in the layout, so a
+        # hidden one never reserves space.
+        self.canvas = OrbitalCanvas()
+        self.canvas.setSizePolicy(QSizePolicy.Policy.Expanding,
+                                  QSizePolicy.Policy.Expanding)
+        self.stack = QStackedWidget()
+        self.stack.addWidget(self.image)
+        self.stack.addWidget(self.canvas)
+        layout.addWidget(self.stack, 1)
 
         self.status = QLabel("")
         self.status.setWordWrap(True)
@@ -79,6 +94,7 @@ class OrbitalPanel(QWidget):
         layout.addWidget(self.status)
 
         self.image_path = ""
+        self.canvas_mode = False
 
     def show_image(self, path: str) -> None:
         picture = QPixmap(path)
@@ -98,10 +114,32 @@ class OrbitalPanel(QWidget):
     def show_status(self, text: str) -> None:
         self.status.setText(text)
 
+    def use_canvas(self, on: bool) -> None:
+        # A flag as well as visibility: a dialog that is not on screen yet
+        # reports isVisible() False, and saving must not depend on that.
+        self.canvas_mode = bool(on)
+        self.stack.setCurrentWidget(self.canvas if on else self.image)
+
+    def picture(self, width: int, height: int) -> QImage | None:
+        """What this panel shows now, at the size asked for."""
+        if self.canvas_mode and self.canvas.has_surface:
+            return self.canvas.render_image(width, height, stride=1, supersample=2)
+        if self.image_path:
+            picture = QPixmap(self.image_path)
+            if not picture.isNull():
+                return picture.scaled(
+                    width, height, Qt.AspectRatioMode.KeepAspectRatio,
+                    Qt.TransformationMode.SmoothTransformation,
+                ).toImage()
+        return None
+
     def clear(self) -> None:
         self.image_path = ""
         self.image.setPixmap(QPixmap())
         self.image.setText("Not drawn yet.")
+        self.canvas.cube = None
+        self.canvas.surfaces = {}
+        self.canvas.update()
         self.status.setText("")
 
 
@@ -133,6 +171,7 @@ class OrbitalWindow(QDialog):
         self.bridge = bridge
         self._plotter = plotter
         self.cubes: dict[str, str] = {}
+        self.camera = Camera()
         self.message = ""
         self._worker: _PlotWorker | None = None
         self._pending: list[orbitals.Orbital] = []
@@ -162,6 +201,22 @@ class OrbitalWindow(QDialog):
         )
         self.isovalue_box.valueChanged.connect(self._isovalue_changed)
         controls.addWidget(self.isovalue_box)
+        controls.addSpacing(10)
+        controls.addWidget(QLabel("Draw with"))
+        self.mode_box = QComboBox()
+        self.mode_box.addItem("This window", "app")
+        self.mode_box.addItem("Avogadro", "avogadro")
+        self.mode_box.setToolTip(
+            "This window draws the isosurface itself, and you can drag it to "
+            "rotate. Avogadro draws it in its own window and sends a picture."
+        )
+        self.mode_box.currentIndexChanged.connect(self._mode_changed)
+        controls.addWidget(self.mode_box)
+
+        self.reset_button = QPushButton("Reset view")
+        self.reset_button.clicked.connect(self.reset_view)
+        controls.addWidget(self.reset_button)
+
         self.draw_button = QPushButton("Draw both")
         self.draw_button.clicked.connect(self.draw)
         controls.addWidget(self.draw_button)
@@ -195,6 +250,9 @@ class OrbitalWindow(QDialog):
         self.lumo_panel = OrbitalPanel(lumo) if lumo is not None else None
         if self.lumo_panel is not None:
             panels.addWidget(self.lumo_panel, 1)
+        for panel in self._panels():
+            panel.canvas.set_camera(self.camera)
+            panel.canvas.view_changed.connect(self._sync_views)
         layout.addLayout(panels, 1)
 
         note = QLabel(self._note())
@@ -226,6 +284,53 @@ class OrbitalWindow(QDialog):
             "molecule; Send to Avogadro in the main window puts the geometry "
             "back."
         )
+
+    # -- the camera ----------------------------------------------------
+    def _sync_views(self) -> None:
+        """One camera for both panels, so the two orbitals stay in step."""
+        for panel in self._panels():
+            panel.canvas.set_camera(self.camera)
+            panel.canvas.update()
+
+    def reset_view(self) -> None:
+        self.camera.yaw = 0.55
+        self.camera.pitch = 0.32
+        self.camera.roll = 0.0
+        self.camera.zoom = 1.0
+        self._sync_views()
+        self._log("reset the view")
+
+    def _mode_changed(self, _index: int) -> None:
+        if self.mode_box.currentData() == "app":
+            self._show_surfaces()
+        else:
+            for panel in self._panels():
+                panel.use_canvas(False)
+
+    # -- the app's own renderer ----------------------------------------
+    def _show_surfaces(self) -> bool:
+        """Read the cubes and draw them here. False when that is not possible."""
+        if not self.cubes:
+            return False
+        drew = False
+        for panel in self._panels():
+            path = self.cubes.get(panel.orbital.role)
+            if not path:
+                continue
+            try:
+                grid = cube_module.read_cube(path)
+            except cube_module.CubeError as error:
+                self._log(f"cube could not be read: {error}")
+                self.show_problem(str(error))
+                return False
+            panel.use_canvas(True)
+            panel.canvas.set_camera(self.camera)
+            panel.canvas.set_cube(grid, self.isovalue_box.value())
+            panel.show_status("")
+            drew = True
+        if drew:
+            self.save_button.setEnabled(True)
+        return drew
 
     # -- the log -------------------------------------------------------
     def _log(self, line: str) -> None:
@@ -313,6 +418,9 @@ class OrbitalWindow(QDialog):
         self.cubes = {orbital.role: path for orbital, path in cubes}
         self.draw_button.setEnabled(True)
         self._pending = [orbital for orbital, _ in cubes]
+        if self.mode_box.currentData() == "app":
+            if self._show_surfaces():
+                return
         if self.bridge is None:
             for panel in self._panels():
                 panel.show_status(NO_AVOGADRO)
@@ -363,6 +471,12 @@ class OrbitalWindow(QDialog):
 
     def _isovalue_changed(self, _value: float) -> None:
         if not self.cubes:
+            return
+        if self.mode_box.currentData() == "app":
+            for panel in self._panels():
+                if panel.canvas.cube is not None:
+                    panel.canvas.set_isovalue(self.isovalue_box.value())
+            self._log(f"isovalue {self.isovalue_box.value():g}, surfaces redrawn")
             return
         if self.bridge is None:
             return
@@ -445,15 +559,14 @@ class OrbitalWindow(QDialog):
             for column, panel in enumerate(self._panels()):
                 x = 20 + column * (panel_w + 20)
                 painter.drawText(x, header + 14, panel.orbital.label)
-                if panel.image_path:
-                    picture = QPixmap(panel.image_path)
-                    if not picture.isNull():
-                        scaled = picture.scaled(
-                            panel_w, height - 40,
-                            Qt.AspectRatioMode.KeepAspectRatio,
-                            Qt.TransformationMode.SmoothTransformation,
-                        )
-                        painter.drawPixmap(x, header + 24, scaled)
+                picture = panel.picture(panel_w * 2, (height - 40) * 2)
+                if picture is not None and not picture.isNull():
+                    scaled = picture.scaled(
+                        panel_w, height - 40,
+                        Qt.AspectRatioMode.KeepAspectRatio,
+                        Qt.TransformationMode.SmoothTransformation,
+                    )
+                    painter.drawImage(x, header + 24, scaled)
             note = (
                 f"Isosurface at {self.isovalue_box.value():g} in the cube's own "
                 "units. The cube was written by ORCA's orca_plot from "
@@ -470,7 +583,7 @@ class OrbitalWindow(QDialog):
 
     def save_png(self) -> None:
         self.wait_for_plots()
-        if not any(panel.image_path for panel in self._panels()):
+        if not any(panel.image_path or panel.canvas.has_surface for panel in self._panels()):
             self.show_problem("There is no picture to save yet: press Draw both.")
             return
         folder = os.path.dirname(self.output_path or "") or os.getcwd()

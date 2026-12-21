@@ -232,6 +232,24 @@ The IR / Raman view and the NMR view carry a **Draw spectrum** button:
   broadened curve, PNG export, and a CSV of the plotted points. The caption on
   the figure states what was plotted, the broadening used and the reference.
 
+### Rotating the orbitals
+
+The HOMO and LUMO panels can be turned in the window itself. **Draw with** picks
+the renderer: *This window* (the default) draws the isosurface from the cube with
+`cube.py` (the grid), `isosurface.py` (surface nets, one vertex per cell, ~30 ms
+at 80 cubed) and `orbital_view.py` (shaded triangles, depth sorted, CPU only, so
+no OpenGL is involved). *Avogadro* keeps the older route, which asks Avogadro to
+open the cube and render a picture; it is unchanged.
+
+One camera is shared by both panels, so the HOMO and the LUMO cannot end up at
+different angles. Left-drag turns it, shift-drag or middle-drag rolls about the
+view axis, the wheel zooms between a quarter and four times, and **Reset view**
+puts it back. While dragging, the surface is drawn from every second grid point
+(faster, same shape); on release it is redrawn at full resolution. **Save PNG**
+composes whatever the panels show at that angle, re-rendered at double size, with
+the labels and the isovalue as before. The isovalue box re-extracts the surface
+in this mode instead of asking Avogadro.
+
 ### Where the window opens
 
 The main window opens at about 50% of the available area of the screen it
@@ -329,7 +347,7 @@ every value in the summary reads "not reported".
 python -m unittest discover -s tests -t .
 ```
 
-286 tests, about 80 seconds. They cover:
+300 tests, about 81 seconds. They cover:
 
 - one test per parser function, plus the cases where a value is absent, printed
   twice, or printed per spin. The parsers for optimisation, frequency,

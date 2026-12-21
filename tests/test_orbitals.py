@@ -15,11 +15,12 @@ for path in (ROOT, HERE):
     if path not in sys.path:
         sys.path.insert(0, path)
 
+import numpy as np  # noqa: E402
 from PySide6.QtCore import QObject, Signal  # noqa: E402
 from PySide6.QtGui import QColor, QImage  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
-from orca_workbench import analysis, orbitals  # noqa: E402
+from orca_workbench import analysis, cube as cube_module, isosurface, orbitals  # noqa: E402
 from orca_workbench import parser as orca_parser  # noqa: E402
 from orca_workbench.analysis_view import AnalysisDialog  # noqa: E402
 from orca_workbench.orbital_window import NO_AVOGADRO, OrbitalWindow  # noqa: E402
@@ -34,6 +35,28 @@ HOMO = orbitals.Orbital("HOMO", 4, -0.288390, -7.8475)
 LUMO = orbitals.Orbital("LUMO", 5, 0.049987, 1.3602)
 
 _app = QApplication.instance() or QApplication([])
+
+
+def _write_cube(path: str, counts: int = 16, half_width: float = 4.0,
+                sign: float = 1.0) -> str:
+    """A small but real cube file: a sphere of radius 2 bohr."""
+    import numpy as np
+
+    grid = cube_module.synthetic_cube(
+        lambda x, y, z: sign * (2.0 - np.sqrt(x * x + y * y + z * z)),
+        counts=counts, half_width=half_width,
+    )
+    lines = ["cube written by the test", "1 %.6f %.6f %.6f" % grid.origin]
+    lines.append("8 8.0 0.0 0.0 0.0")
+    for axis in range(3):
+        step = grid.steps[axis]
+        lines.append(f"{grid.counts[axis]} {step[0]:.6f} {step[1]:.6f} {step[2]:.6f}")
+    values = grid.values.reshape(-1)
+    for start in range(0, values.size, 6):
+        lines.append(" ".join(f"{value:.6f}" for value in values[start:start + 6]))
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write("\n".join(lines) + "\n")
+    return path
 
 
 def _picture(path: str, colour: str = "#3355aa") -> str:
@@ -352,11 +375,11 @@ class WindowTests(unittest.TestCase):
                              bridge=bridge, plotter=plotter, atoms=ATOMS,
                              output_text=OPT_FREQ), folder
 
-    def _cubes(self, folder):
+    def _cubes(self, folder, sign: float = 1.0):
         cubes = []
         for index in (4, 5):
             path = os.path.join(folder, f"water.mo{index}a.cube")
-            open(path, "w").close()
+            _write_cube(path, sign=sign)
             cubes.append(path)
         return cubes
 
@@ -412,6 +435,7 @@ class WindowTests(unittest.TestCase):
                 plotter=lambda: [(HOMO, cubes[0]), (LUMO, cubes[1])],
                 atoms=ATOMS, output_text=OPT_FREQ,
             )
+            window.mode_box.setCurrentIndex(1)  # Avogadro
             window.draw()
             window.wait_for_plots()
             _app.processEvents()
@@ -436,6 +460,7 @@ class WindowTests(unittest.TestCase):
                 plotter=lambda: [(HOMO, cubes[0]), (LUMO, cubes[1])],
                 atoms=ATOMS, output_text=OPT_FREQ,
             )
+            window.mode_box.setCurrentIndex(1)  # Avogadro
             window.draw()
             window.wait_for_plots()
             _app.processEvents()
@@ -457,6 +482,7 @@ class WindowTests(unittest.TestCase):
                 plotter=lambda: [(HOMO, cubes[0]), (LUMO, cubes[1])],
                 atoms=ATOMS, output_text=OPT_FREQ,
             )
+            window.mode_box.setCurrentIndex(1)  # Avogadro
             window.draw()
             window.wait_for_plots()
             _app.processEvents()
@@ -477,6 +503,7 @@ class WindowTests(unittest.TestCase):
                 plotter=lambda: [(HOMO, cubes[0]), (LUMO, cubes[1])],
                 atoms=ATOMS, output_text=OPT_FREQ,
             )
+            window.mode_box.setCurrentIndex(1)  # Avogadro, with no bridge at all
             window.draw()
             window.wait_for_plots()
             _app.processEvents()
@@ -525,6 +552,7 @@ class WindowTests(unittest.TestCase):
                 plotter=lambda: [(HOMO, cubes[0]), (LUMO, cubes[1])],
                 atoms=ATOMS, output_text=OPT_FREQ,
             )
+            window.mode_box.setCurrentIndex(1)  # Avogadro
             window.draw()
             window.wait_for_plots()
             _app.processEvents()
@@ -576,6 +604,179 @@ class DiagnosticsTests(unittest.TestCase):
             window = OrbitalWindow(HOMO, LUMO, out, os.path.join(folder, "orca.exe"))
             window.draw()
             self.assertIn("coordinates", window.message)
+
+
+class CubeFileTests(unittest.TestCase):
+    def test_read_back_what_was_written(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = _write_cube(os.path.join(folder, "sphere.cube"), counts=20)
+            grid = cube_module.read_cube(path)
+            self.assertEqual(grid.shape, (20, 20, 20))
+            self.assertEqual(len(grid.atoms), 1)
+            # the grid samples the sphere at -4 .. 4, so the centre sits
+            # between two points and interpolates just under the radius
+            centre = grid.value_at(np.array([0.0, 0.0, 0.0]))
+            self.assertGreater(centre, 1.4)
+            self.assertLessEqual(centre, 2.0)
+
+    def test_a_file_that_is_not_a_cube_says_so(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "junk.cube")
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write("not a cube\n")
+            with self.assertRaises(cube_module.CubeError):
+                cube_module.read_cube(path)
+
+    def test_a_grid_that_is_too_short_says_so(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "short.cube")
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write("c\n1 0 0 0\n8 0 0 0\n4 0.1 0 0\n4 0 0.1 0\n4 0 0 0.1\n1 2 3\n")
+            with self.assertRaises(cube_module.CubeError):
+                cube_module.read_cube(path)
+
+
+class IsosurfaceTests(unittest.TestCase):
+    def _sphere(self, counts=40, radius=2.0):
+        import numpy as np
+
+        return cube_module.synthetic_cube(
+            lambda x, y, z: radius - np.sqrt(x * x + y * y + z * z),
+            counts=counts, half_width=5.0,
+        )
+
+    def test_a_sphere_comes_out_at_its_radius(self):
+        import numpy as np
+
+        surface = isosurface.surface_nets(self._sphere(), 0.0, sign=1.0)
+        self.assertFalse(surface.empty)
+        radius = np.linalg.norm(surface.vertices, axis=1)
+        self.assertAlmostEqual(radius.min(), 2.0, places=1)
+        self.assertAlmostEqual(radius.max(), 2.0, places=1)
+
+    def test_a_level_the_field_never_reaches_is_empty(self):
+        surface = isosurface.surface_nets(self._sphere(), 99.0, sign=1.0)
+        self.assertTrue(surface.empty)
+
+    def test_the_two_signs_are_two_surfaces(self):
+        import numpy as np
+
+        grid = cube_module.synthetic_cube(
+            lambda x, y, z: 5.0 * z * np.exp(-1.5 * (x * x + y * y + z * z)),
+            counts=40, half_width=5.0,
+        )
+        up = isosurface.surface_nets(grid, 0.05, sign=1.0)
+        down = isosurface.surface_nets(grid, 0.05, sign=-1.0)
+        self.assertGreater(up.vertices[:, 2].mean(), 0.2)
+        self.assertLess(down.vertices[:, 2].mean(), -0.2)
+
+
+class AppRendererTests(unittest.TestCase):
+    def _window(self, folder):
+        out = os.path.join(folder, "water.out")
+        open(out, "w").close()
+        open(os.path.join(folder, "water.gbw"), "w").close()
+        open(os.path.join(folder, "orca_plot.exe"), "w").close()
+        cubes = []
+        for index in (4, 5):
+            cubes.append(_write_cube(os.path.join(folder, f"water.mo{index}a.cube")))
+        window = OrbitalWindow(
+            HOMO, LUMO, out, os.path.join(folder, "orca.exe"),
+            plotter=lambda: [(HOMO, cubes[0]), (LUMO, cubes[1])],
+            atoms=ATOMS, output_text=OPT_FREQ,
+        )
+        return window, cubes
+
+    def test_the_app_draws_both_panels_with_no_avogadro(self):
+        with tempfile.TemporaryDirectory() as folder:
+            window, _ = self._window(folder)
+            self.assertEqual(window.mode_box.currentData(), "app")
+            window.draw()
+            window.wait_for_plots()
+            _app.processEvents()
+            self.assertTrue(window.homo_panel.canvas.has_surface)
+            self.assertTrue(window.lumo_panel.canvas.has_surface)
+            self.assertTrue(window.save_button.isEnabled())
+            self.assertFalse(window.message)
+
+    def test_both_panels_share_one_camera(self):
+        with tempfile.TemporaryDirectory() as folder:
+            window, _ = self._window(folder)
+            window.draw()
+            window.wait_for_plots()
+            _app.processEvents()
+            window.homo_panel.canvas.camera.yaw = 1.2
+            window.homo_panel.canvas.view_changed.emit()
+            self.assertIs(window.homo_panel.canvas.camera, window.lumo_panel.canvas.camera)
+            self.assertAlmostEqual(window.lumo_panel.canvas.camera.yaw, 1.2)
+
+    def test_a_drag_rotates_the_shared_camera(self):
+        from PySide6.QtCore import QPointF, Qt
+        from PySide6.QtGui import QMouseEvent
+
+        with tempfile.TemporaryDirectory() as folder:
+            window, _ = self._window(folder)
+            window.draw()
+            window.wait_for_plots()
+            _app.processEvents()
+            canvas = window.homo_panel.canvas
+            before = window.camera.yaw
+            press = QMouseEvent(QMouseEvent.Type.MouseButtonPress, QPointF(20, 20),
+                                QPointF(20, 20), Qt.MouseButton.LeftButton,
+                                Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
+            move = QMouseEvent(QMouseEvent.Type.MouseMove, QPointF(60, 20),
+                               QPointF(60, 20), Qt.MouseButton.NoButton,
+                               Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
+            release = QMouseEvent(QMouseEvent.Type.MouseButtonRelease, QPointF(60, 20),
+                                  QPointF(60, 20), Qt.MouseButton.LeftButton,
+                                  Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier)
+            canvas.mousePressEvent(press)
+            canvas.mouseMoveEvent(move)
+            canvas.mouseReleaseEvent(release)
+            self.assertGreater(window.camera.yaw, before)
+
+    def test_reset_view_puts_it_back(self):
+        with tempfile.TemporaryDirectory() as folder:
+            window, _ = self._window(folder)
+            window.draw()
+            window.wait_for_plots()
+            window.camera.yaw = 2.0
+            window.camera.zoom = 0.5
+            window.reset_view()
+            self.assertAlmostEqual(window.camera.yaw, 0.55)
+            self.assertAlmostEqual(window.camera.zoom, 1.0)
+
+    def test_the_isovalue_re_extracts(self):
+        with tempfile.TemporaryDirectory() as folder:
+            window, _ = self._window(folder)
+            window.draw()
+            window.wait_for_plots()
+            _app.processEvents()
+            canvas = window.homo_panel.canvas
+            faces_before = sum(len(surface.faces) for surface in canvas.surfaces[1])
+            window.isovalue_box.setValue(1.5)
+            faces_after = sum(len(surface.faces) for surface in canvas.surfaces[1])
+            self.assertGreater(faces_before, 0)
+            self.assertNotEqual(faces_before, faces_after)
+
+    def test_saving_keeps_the_angle_on_screen(self):
+        with tempfile.TemporaryDirectory() as folder:
+            window, _ = self._window(folder)
+            window.draw()
+            window.wait_for_plots()
+            _app.processEvents()
+            first = os.path.join(folder, "a.png")
+            window.save_png_to(first)
+            window.camera.yaw += 1.0
+            window._sync_views()
+            second = os.path.join(folder, "b.png")
+            window.save_png_to(second)
+            self.assertTrue(os.path.isfile(first) and os.path.isfile(second))
+            with open(first, "rb") as handle:
+                one = handle.read()
+            with open(second, "rb") as handle:
+                two = handle.read()
+            self.assertNotEqual(one, two)
 
 
 class SearchPathTests(unittest.TestCase):

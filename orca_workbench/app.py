@@ -194,6 +194,29 @@ def selftest(argv: list[str] | None = None) -> int:
     ir_window.close()
     nmr_window.close()
 
+    # The orbital renderer is the other drawing surface: build a cube, extract
+    # the isosurface and rasterise it here, so a broken numpy or a missing
+    # surface shows up in this check rather than in his click.
+    import numpy as np
+
+    from . import cube as cube_module
+    from .orbital_view import OrbitalCanvas
+
+    sample = cube_module.synthetic_cube(
+        lambda x, y, z: 5.0 * z * np.exp(-1.5 * (x * x + y * y + z * z)),
+        counts=40, half_width=5.0,
+    )
+    canvas = OrbitalCanvas()
+    canvas.resize(420, 340)
+    canvas.set_cube(sample, 0.05)
+    orbital_image = canvas.render_image(420, 340, stride=1)
+    orbital_ink = sum(
+        1
+        for y in range(0, orbital_image.height(), 3)
+        for x in range(0, orbital_image.width(), 3)
+        if orbital_image.pixelColor(x, y).lightness() < 250
+    )
+
     orca, orca_places = find_orca()
     avogadro, avogadro_places = find_avogadro()
     parts = [
@@ -211,6 +234,7 @@ def selftest(argv: list[str] | None = None) -> int:
         f"frozen={getattr(sys, 'frozen', False)}",
         f"ir_plot={ir_ink}px",
         f"nmr_plot={nmr_ink}px",
+        f"orbital_plot={orbital_ink}px",
     ]
     print("SELFTEST OK | " + " | ".join(parts))
     window.close()
