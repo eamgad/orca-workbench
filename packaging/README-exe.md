@@ -1,4 +1,4 @@
-# ORCA Workbench 1.5.7
+# ORCA Workbench 1.5.8
 
 One file. Double-click `ORCAWorkbench.exe`. No Python needed.
 
@@ -29,6 +29,34 @@ A single window for running ORCA 7 jobs on a molecule you already have as an
   the input, and after a job the coordinates ORCA reports are sent over.
 - The window is bold throughout, and it opens at a size that fits the screen it
   launches on, remembering the size and place you leave it at.
+
+## New in 1.5.8: an Insert menu, and Open is just Open
+
+**Open** is what the button and File menu now say, instead of "Open geometry".
+
+**Insert** sits between Settings and Help and holds three things:
+
+- **Molecule...** fetches a 3D structure by chemical name from PubChem, in the
+  window itself, with no Avogadro needed. Common names, systematic names and
+  synonyms all work; the window names PubChem and the CID of what it loaded, so
+  the provenance is on screen. The four ways it can fail each say what happened:
+  PubChem does not know the name, PubChem knows it but holds only a 2D record,
+  PubChem is busy, and PubChem could not be reached. A 2D record, if one ever
+  arrives, is caught by the same flat-drawing warning as any other drawing, and
+  an entry with several records asks which one.
+- **SMILES...** turns a string into a 3D molecule using Avogadro, which already
+  has Open Babel inside it. It is enabled only while Avogadro is connected, and
+  its tooltip says plainly that it needs Avogadro and why. After every load the window prints the string you typed beside what
+  came back, formula and atom count, because a string that is nearly right can
+  read as something else entirely: "C(((" comes back as CH4, and that line is
+  what makes it visible. If Avogadro's reader refuses a string, its own words
+  are passed through rather than summarised.
+
+Nothing else in the menu. Peptide, DNA/RNA and Polymer are not there: they need
+residue templates this program does not ship, and the honest route for them
+today is Avogadro's own Insert menu and then Take back.
+
+Nothing else changed.
 
 ## New in 1.5.7: open an ORCA input file
 

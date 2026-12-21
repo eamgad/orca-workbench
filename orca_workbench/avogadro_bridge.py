@@ -42,6 +42,7 @@ class AvogadroBridge(QObject):
     cube_rendered = Signal(str, str)  # cube path, PNG path of its isosurface
     diag = Signal(str)            # one line about what the app did to Avogadro
     busy = Signal(bool)
+    inserted = Signal(object, str, str)  # atoms, what came back, short name
 
     def __init__(self, settings: Settings, parent: QObject | None = None) -> None:
         super().__init__(parent)
@@ -215,6 +216,50 @@ class AvogadroBridge(QObject):
 
         self.state.emit(f"Took {len(atoms)} atoms back from Avogadro.", "ok")
         self.pulled.emit(atoms)
+
+    def insert_string(self, content: str, fmt: str, typed: str) -> None:
+        """Let Avogadro turn a SMILES or InChI string into a molecule."""
+        self._run(lambda: self._op_insert_string(content, fmt, typed))
+
+    def _op_insert_string(self, content: str, fmt: str, typed: str) -> None:
+        client = self._client(max(30.0, self.request_timeout))
+        try:
+            client.load_molecule(content, fmt)
+        except NotRunning:
+            self.problem.emit(
+                "Avogadro is not running, so it cannot turn that into a molecule. "
+                "Press Open Avogadro to start it."
+            )
+            return
+        except RpcError as error:
+            # Open Babel's own words, kept as they came: a reader that refuses
+            # says why better than any summary of ours.
+            self.problem.emit(
+                f"Avogadro could not read that {fmt.upper()}. Its own words: "
+                f"{error.message}"
+            )
+            return
+        except AvogadroError as error:
+            self.problem.emit(self._plain_error(error))
+            return
+
+        try:
+            info = client.molecule_info()
+            atoms = parse_geometry(client.get_molecule("xyz"))
+        except (NotRunning, RpcError, AvogadroError) as error:
+            self.problem.emit(
+                f"Avogadro took the {fmt.upper()} but the molecule could not be read "
+                f"back: {error}"
+            )
+            return
+
+        formula = str(info.get("formula") or "a molecule").strip()
+        self.inserted.emit(
+            atoms,
+            f"Avogadro read the {fmt.upper()} \"{typed}\" as {formula}, "
+            f"{len(atoms)} atoms",
+            f"{typed} (Avogadro, {formula})",
+        )
 
     def _op_picture(self) -> None:
         client = self._client(max(20.0, self.request_timeout))

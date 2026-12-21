@@ -84,7 +84,7 @@ Avogadro search order when no path is set:
 
 ## Using the window
 
-1. **Open geometry…** or **Paste…** a geometry. It reads `.xyz`, `.mol` and
+1. **Open** or **Paste…** a geometry. It reads `.xyz`, `.mol` and
    `.sdf` (`.sd` too), and a pasted block of `Element x y z` lines. The atoms and
    their coordinates appear in the table. A count line is checked against the
    atoms actually read, and a line that is not an atom is reported rather than
@@ -103,6 +103,21 @@ Avogadro search order when no path is set:
 4. When the job ends, the Summary panel fills in.
 
 ![a molfile loaded, with the charge it stated](screenshot_molfile_loaded.png)
+
+### Insert
+
+**Insert > Molecule…** fetches a 3D structure by chemical name from PubChem and
+puts it in the table, naming PubChem and the CID on what it loaded. The failures
+are separate messages: a name PubChem does not know, a name it knows but holds
+only as a 2D record, a busy service, and no connection. An entry with several
+records asks which one.
+
+**Insert > SMILES…** turns a string into a 3D molecule with Avogadro, which is
+what has the reader for it, so it is enabled only while Avogadro is connected and
+says so when it is not. Every load prints the
+string typed beside what came back, formula and atom count, because a mistyped
+string can still parse: `C(((` comes back as CH4. Avogadro's own error text is
+passed through when it refuses a string.
 
 ### Opening an ORCA input
 
@@ -459,6 +474,7 @@ orca_workbench/
   geometry.py        reading .xyz and pasted coordinates
   molfiles.py        reading .mol and .sdf (V2000 and V3000, several records)
   orca_inp.py        reading an .inp back into the form, and what it could not map
+  pubchem.py         a molecule by name from PubChem's PUG REST service
   orca_input.py      building the single-point input
   parser.py          small functions that read the output
   runner.py          QProcess child, streaming, stop

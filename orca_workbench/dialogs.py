@@ -269,3 +269,31 @@ class InputFileDialog(QDialog):
         buttons.rejected.connect(self.reject)
         buttons.accepted.connect(self.accept)
         layout.addWidget(buttons)
+
+
+class TextInputDialog(QDialog):
+    """One line of text: a chemical name, a SMILES or an InChI."""
+
+    def __init__(self, title: str, prompt: str, placeholder: str = "",
+                 parent=None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle(title)
+        self.resize(560, 0)
+        layout = QVBoxLayout(self)
+        label = QLabel(prompt)
+        label.setWordWrap(True)
+        layout.addWidget(label)
+        self.edit = QLineEdit()
+        self.edit.setPlaceholderText(placeholder)
+        self.edit.returnPressed.connect(self.accept)
+        layout.addWidget(self.edit)
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+    def text(self) -> str:
+        return self.edit.text().strip()
+
+    def set_text(self, text: str) -> None:
+        self.edit.setText(text)

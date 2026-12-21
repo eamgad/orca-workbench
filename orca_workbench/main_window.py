@@ -15,6 +15,8 @@ from PySide6.QtCore import (
 )
 from PySide6.QtGui import QAction, QDesktopServices, QFont, QKeySequence
 from PySide6.QtWidgets import (
+    QApplication,
+    QDialog,
     QSizePolicy,
     QCheckBox,
     QComboBox,
@@ -42,10 +44,16 @@ from . import __version__
 from . import parser as orca_parser
 from .avogadro_bridge import AvogadroBridge
 from .avogadro_pane import AvogadroPane
-from .dialogs import InputFileDialog, PasteGeometryDialog, SettingsDialog
+from .dialogs import (
+    InputFileDialog,
+    PasteGeometryDialog,
+    SettingsDialog,
+    TextInputDialog,
+)
 from .geometry import Atom, GeometryError, parse_geometry, read_xyz_file
 from .molfiles import MolRecord, read_mol_file
 from . import orca_inp
+from . import pubchem
 from .jobtypes import JOB_TYPES, NOT_GROUNDED, JobOptions, job_type
 from .jobtypes import input_text as job_input_text
 from .lists import basis_groups, method_groups_with_d4
@@ -213,7 +221,7 @@ class MainWindow(QMainWindow):
         row = QHBoxLayout()
         self.file_label = QLabel("No file loaded")
         self.file_label.setObjectName("fileLabel")
-        open_button = QPushButton("Open geometry…")
+        open_button = QPushButton("Open")
         open_button.setToolTip(
             "Read a geometry from .xyz, .mol or .sdf (an SD file may hold several "
             "molecules; you are asked which one)."
@@ -539,7 +547,7 @@ class MainWindow(QMainWindow):
 
     def _build_actions(self) -> None:
         file_menu = self.menuBar().addMenu("&File")
-        open_action = QAction("&Open geometry…", self)
+        open_action = QAction("&Open…", self)
         open_action.setShortcut(QKeySequence.Open)
         open_action.triggered.connect(self.open_geometry_dialog)
         paste_action = QAction("&Paste geometry…", self)
@@ -590,6 +598,20 @@ class MainWindow(QMainWindow):
         exe_action = QAction("&Programs (ORCA, Avogadro)…", self)
         exe_action.triggered.connect(self.open_settings_dialog)
         settings_menu.addAction(exe_action)
+
+        insert_menu = self.menuBar().addMenu("&Insert")
+        molecule_action = QAction("&Molecule…", self)
+        molecule_action.setToolTip(
+            "Fetch a 3D structure by chemical name from PubChem."
+        )
+        molecule_action.triggered.connect(self.insert_molecule_dialog)
+        insert_menu.addAction(molecule_action)
+        self.smiles_action = QAction("&SMILES…", self)
+        self.smiles_action.triggered.connect(
+            lambda: self.insert_string_dialog("smi", "SMILES")
+        )
+        insert_menu.addAction(self.smiles_action)
+        self._update_insert_actions()
 
         help_menu = self.menuBar().addMenu("&Help")
         about_action = QAction("&About ORCA Workbench", self)
@@ -669,6 +691,8 @@ class MainWindow(QMainWindow):
         self.avogadro.pull_requested.connect(self.avogadro_bridge.pull)
         self.avogadro.refresh_requested.connect(self._refresh_avogadro_picture)
         self.avogadro_bridge.state.connect(self.avogadro.set_status)
+        self.avogadro_bridge.state.connect(lambda *_args: self._update_insert_actions())
+        self.avogadro_bridge.inserted.connect(self._on_inserted)
         self.avogadro_bridge.problem.connect(self._on_avogadro_problem)
         self.avogadro_bridge.picture.connect(self.avogadro.set_picture)
         self.avogadro_bridge.pulled.connect(self._on_geometry_pulled)
@@ -766,13 +790,13 @@ class MainWindow(QMainWindow):
 
     def choose_record(self, path: str,
                       records: list[MolRecord]) -> tuple[int, MolRecord] | None:
-        """Ask which molecule of an SD file to load; None means he cancelled."""
+        """Ask which molecule of a multi-record file to load; None if cancelled."""
         items = [f"{number}. {record.describe()}"
                  for number, record in enumerate(records, start=1)]
         title, accepted = QInputDialog.getItem(
             self,
             "Which molecule?",
-            f"{os.path.basename(path)} holds {len(records)} molecules. "
+            f"{path} holds {len(records)} molecules. "
             "Choose the one to load:",
             items,
             0,
@@ -932,6 +956,88 @@ class MainWindow(QMainWindow):
         self.settings.set_last_directory(self.folder)
         self.set_atoms(atoms, os.path.basename(path))
         return True
+
+    def _update_insert_actions(self) -> None:
+        """SMILES needs Avogadro, and says so when it is not there."""
+        connected = self.avogadro_bridge.is_connected()
+        for action, label in ((self.smiles_action, "SMILES"),):
+            action.setEnabled(connected)
+            action.setToolTip(
+                f"Turn a {label} string into a 3D molecule with Avogadro."
+                if connected else
+                f"{label} needs Avogadro: it is what turns a {label} string into "
+                "a structure. Connect it in the 3D view first."
+            )
+
+    def insert_molecule_dialog(self) -> None:
+        dialog = TextInputDialog(
+            "Molecule by name",
+            "A chemical name, as PubChem knows it: a common name, a systematic "
+            "name, or a synonym. The 3D structure comes from PubChem.",
+            "caffeine",
+            self,
+        )
+        if dialog.exec() != QDialog.Accepted:
+            return
+        name = dialog.text()
+        if not name:
+            return
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            found = pubchem.fetch_by_name(name)
+        except pubchem.PubchemError as error:
+            QApplication.restoreOverrideCursor()
+            self.show_problem(error.message)
+            self.log_view.appendPlainText(f"--- PubChem, \"{name}\": {error.message}")
+            return
+        finally:
+            if QApplication.overrideCursor() is not None:
+                QApplication.restoreOverrideCursor()
+        records = list(found.records)
+        index = 0
+        record = records[0]
+        if len(records) > 1:
+            chosen = self.choose_record(found.source_line, records)
+            if chosen is None:
+                return
+            index, record = chosen
+        self.set_atoms(list(record.atoms), f"{name} (PubChem CID {found.cid})")
+        self._apply_record(record, len(records), index)
+        self.log_view.appendPlainText(
+            f"--- loaded {name} from {found.source_line}: {record.atom_count} atoms, "
+            f"{record.bonds} bonds, {record.version}"
+        )
+        self.state_label.setText("Ready")
+
+    def insert_string_dialog(self, fmt: str, label: str) -> None:
+        if not self.avogadro_bridge.is_connected():
+            self.show_problem(
+                f"{label} needs Avogadro. It is what turns a {label} string into a "
+                "structure, and it is not connected: press Open Avogadro in the 3D "
+                "view, then try again."
+            )
+            return
+        dialog = TextInputDialog(
+            f"{label} to a 3D molecule",
+            f"The {label} string. Avogadro reads it and adds the hydrogens and the "
+            "3D geometry, and the window says what came back so a mistyped string "
+            "is visible.",
+            "CCO",
+            self,
+        )
+        if dialog.exec() != QDialog.Accepted:
+            return
+        text = dialog.text()
+        if not text:
+            return
+        self.log_view.appendPlainText(f"--- {label}: {text}")
+        self.avogadro_bridge.insert_string(text, fmt, text)
+
+    def _on_inserted(self, atoms: list[Atom], message: str,
+                     short_name: str = "") -> None:
+        self.set_atoms(list(atoms), short_name or "from Avogadro")
+        self.log_view.appendPlainText(f"--- {message}")
+        self.state_label.setText("Ready")
 
     def paste_geometry_dialog(self) -> None:
         dialog = PasteGeometryDialog(self)
