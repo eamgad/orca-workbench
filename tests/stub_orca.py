@@ -311,6 +311,42 @@ def emit_esd() -> None:
     emit()
 
 
+# The coupling block, in the layout the published formaldehyde output prints
+# (see tests/fixtures/formaldehyde_nmr.out), with that example's numbers.
+COUPLING_BLOCK = """-----------------------------------------------------------------------
+                     NMR SPIN-SPIN COUPLING CONSTANTS
+                     ================================
+
+-----------------------------------------------------------
+ NUCLEUS A = C    0 NUCLEUS B = H    2
+ ( 13C  gnA =  1.405   1H  gnB =  5.586) r(AB) =     1.1214
+-----------------------------------------------------------
+
+ Total spin-spin coupling tensor J (Hz):
+      223.1795         0.0000       -0.0000
+        0.0000       247.0710      -14.6409
+       -0.0000       -15.2905      230.1798
+
+ Diagonalized JT*J matrix:
+
+ J[0,2](Total)        221.441          223.180          255.810  iso=    233.477
+
+-----------------------------------------------------------
+ NUCLEUS A = H    2 NUCLEUS B = H    3
+ ( 1H  gnA =  5.586   1H  gnB =  5.586) r(AB) =     1.8899
+-----------------------------------------------------------
+
+ Total spin-spin coupling tensor J (Hz):
+       29.3038         0.0000        0.0000
+        0.0000        33.3751       -0.0000
+        0.0000        -0.0000       37.8786
+
+ Diagonalized JT*J matrix:
+
+ J[2,3](Total)         29.304           33.375           37.879  iso=     33.519
+"""
+
+
 def emit_nmr() -> None:
     emit()
     emit("------------------")
@@ -321,6 +357,9 @@ def emit_nmr() -> None:
         emit(line)
     emit()
     emit("NMR shielding tensor and spin rotation calculation done in   0.0 sec")
+    emit()
+    for line in COUPLING_BLOCK.splitlines():
+        emit(line)
     emit()
 
 

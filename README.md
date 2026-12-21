@@ -191,6 +191,25 @@ Entries that already carry a dispersion correction (`-D3`, `-D3BJ`, `-D4`,
 `-D4REV`, `-V`) and the 3c composites are marked so that adding D4 to them is
 not offered twice.
 
+## Job → Output analysis
+
+The **Job** menu has an **Output analysis** submenu with five views of the run
+that is loaded. Each one is a sortable table, not the log scrolled to the right
+place:
+
+| Entry | What it shows |
+| --- | --- |
+| MO Energy | every orbital ORCA printed, with occupation, energy in Eh and eV, and which one is HOMO and which LUMO |
+| IR / Raman Modes | each mode with its wavenumber, and the Raman activity and depolarization when the output has a RAMAN SPECTRUM table |
+| Thermodynamic | the thermochemistry block as labelled rows: electronic energy, ZPE, thermal correction, enthalpy, entropy correction and Gibbs free energy |
+| TD DFT | the excited states with wavenumbers, wavelengths and oscillator strengths |
+| 1H / 13C NMR / J | the shieldings per nucleus with isotropic and anisotropic values, and the spin-spin coupling constants per nucleus pair with the total J and the distance |
+
+With no run loaded the five entries are disabled and the submenu says why. When
+the loaded run does not contain the section a view needs, the view says exactly
+that and names the job type that would produce it, rather than showing an empty
+table.
+
 ## What the summary shows, and where it comes from
 
 | Row | Source in the output |
@@ -234,7 +253,7 @@ every value in the summary reads "not reported".
 python -m unittest discover -s tests -t .
 ```
 
-191 tests, about 60 seconds. They cover:
+206 tests, about 65 seconds. They cover:
 
 - one test per parser function, plus the cases where a value is absent, printed
   twice, or printed per spin. The parsers for optimisation, frequency,

@@ -363,6 +363,57 @@ class RamanMode:
     depolarization: float
 
 
+_RE_COUPLING_PAIR = re.compile(
+    r"NUCLEUS A =\s*([A-Z][a-z]?)\s+(\d+)\s+NUCLEUS B =\s*([A-Z][a-z]?)\s+(\d+)"
+)
+_RE_COUPLING_TOTAL = re.compile(
+    r"J\[\d+,\d+\]\(Total\)\s+(-?\d+\.\d+)\s+(-?\d+\.\d+)\s+"
+    r"(-?\d+\.\d+)\s+iso=\s+(-?\d+\.\d+)"
+)
+_RE_COUPLING_R = re.compile(r"r\(AB\)\s*=\s*(-?\d+\.\d+)")
+
+
+@dataclass(frozen=True)
+class Coupling:
+    element_a: str
+    index_a: int
+    element_b: str
+    index_b: int
+    j_iso: float
+    j_x: float
+    j_y: float
+    j_z: float
+    distance: float | None
+
+
+def parse_coupling_constants(text: str) -> list[Coupling] | None:
+    """The spin-spin coupling constants, one row per nucleus pair."""
+    start = text.find("NMR SPIN-SPIN COUPLING CONSTANTS")
+    if start == -1:
+        return None
+    block = text[start:]
+    pairs = list(_RE_COUPLING_PAIR.finditer(block))
+    if not pairs:
+        return None
+    rows: list[Coupling] = []
+    for position, match in enumerate(pairs):
+        end = pairs[position + 1].start() if position + 1 < len(pairs) else len(block)
+        chunk = block[match.end():end]
+        total = _RE_COUPLING_TOTAL.search(chunk)
+        if not total:
+            continue
+        distance = _RE_COUPLING_R.search(chunk)
+        rows.append(
+            Coupling(
+                match.group(1), int(match.group(2)), match.group(3), int(match.group(4)),
+                float(total.group(4)), float(total.group(1)), float(total.group(2)),
+                float(total.group(3)),
+                float(distance.group(1)) if distance else None,
+            )
+        )
+    return rows or None
+
+
 def parse_raman_spectrum(text: str) -> list[RamanMode] | None:
     """The RAMAN SPECTRUM table: mode, cm**-1, activity, depolarization."""
     start = text.find("RAMAN SPECTRUM")

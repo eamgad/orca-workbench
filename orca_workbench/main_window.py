@@ -52,6 +52,8 @@ from .settings import (
     find_orca,
     is_runnable,
 )
+from . import analysis
+from .analysis_view import AnalysisDialog
 from .results import job_rows as job_results
 from .summary import SummaryPanel
 
@@ -525,6 +527,20 @@ class MainWindow(QMainWindow):
         job_menu.addAction(self.run_action)
         job_menu.addAction(self.stop_action)
 
+        job_menu.addSeparator()
+        self.analysis_menu = job_menu.addMenu("&Output analysis")
+        self.analysis_hint = QAction("Run a job first: there is no output to analyse", self)
+        self.analysis_hint.setEnabled(False)
+        self.analysis_menu.addAction(self.analysis_hint)
+        self.analysis_menu.addSeparator()
+        self.analysis_actions: dict[str, QAction] = {}
+        for key in analysis.MENU_ORDER:
+            action = QAction(analysis.MENU_LABELS[key], self)
+            action.triggered.connect(lambda checked=False, name=key: self.open_analysis(name))
+            self.analysis_menu.addAction(action)
+            self.analysis_actions[key] = action
+        self._update_analysis_actions()
+
         settings_menu = self.menuBar().addMenu("&Settings")
         exe_action = QAction("&Programs (ORCA, Avogadro)…", self)
         exe_action.triggered.connect(self.open_settings_dialog)
@@ -956,7 +972,21 @@ class MainWindow(QMainWindow):
                 self.avogadro_bridge.push(
                     atoms, "coordinates ORCA reported for this run", width, height
                 )
+        self._update_analysis_actions()
         self.job_finished.emit()
+
+    def _update_analysis_actions(self) -> None:
+        """The analysis views need a finished run; say so when there is none."""
+        text = getattr(self, "_last_result", None)
+        loaded = bool(text is not None and (text.output_text or "").strip())
+        self.analysis_hint.setVisible(not loaded)
+        for action in self.analysis_actions.values():
+            action.setEnabled(loaded)
+
+    def open_analysis(self, key: str) -> None:
+        result = getattr(self, "_last_result", None)
+        text = result.output_text if result is not None else ""
+        AnalysisDialog(analysis.section(key, text or ""), self).exec()
 
     def _on_failed_to_start(self, message: str) -> None:
         self.run_action.setEnabled(True)
