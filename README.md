@@ -244,8 +244,10 @@ open the cube and render a picture; it is unchanged.
 One camera is shared by both panels, so the HOMO and the LUMO cannot end up at
 different angles. Left-drag turns it, shift-drag or middle-drag rolls about the
 view axis, the wheel zooms between a quarter and four times, and **Reset view**
-puts it back. While dragging, the surface is drawn from every second grid point
-(faster, same shape); on release it is redrawn at full resolution. **Save PNG**
+puts it back. The molecule is drawn over the surface as a ball-and-stick skeleton,
+so the atoms the lobes sit on stay visible. While dragging, the surface is drawn
+from every second grid point (faster, same shape); on release it is redrawn at
+full resolution. **Save PNG**
 composes whatever the panels show at that angle, re-rendered at double size, with
 the labels and the isovalue as before. The isovalue box re-extracts the surface
 in this mode instead of asking Avogadro.

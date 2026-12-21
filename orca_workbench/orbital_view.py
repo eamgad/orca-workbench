@@ -201,7 +201,6 @@ class OrbitalCanvas(QWidget):
         faces = faces[order]
         colour = colour[order]
 
-        self._paint_atoms(painter, width, height, project)
         # Antialiasing is off while the triangles go down: antialiased edges
         # between adjacent triangles leave a lattice of pale seams. Sharp edges
         # plus supersampling give a clean surface instead.
@@ -218,8 +217,8 @@ class OrbitalCanvas(QWidget):
             painter.setBrush(paint)
             painter.drawPolygon(polygon)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-
-        self._paint_atoms_done = True
+        # The molecule goes on top of the surface, so it is always visible.
+        self._paint_skeleton(painter, width, height, project)
 
     def _framing(self, surfaces) -> tuple[np.ndarray, float]:
         lows, highs = [], []
@@ -237,14 +236,52 @@ class OrbitalCanvas(QWidget):
         radius = float(np.linalg.norm(high - low) / 2.0)
         return centre, max(radius, 0.5)
 
-    def _paint_atoms(self, painter, width, height, project) -> None:
+    def _paint_skeleton(self, painter, width, height, project) -> None:
+        """The molecule, drawn over the surface so it is always visible.
+
+        An orbital picture without its atoms does not say which atoms the lobes
+        sit on, so the ball-and-stick skeleton goes on top of the surface: that
+        is the choice Avogadro's own picture effectively makes.
+        """
+        if not self.atoms:
+            return
+        if self.cube is not None:
+            points = np.array([position for _, position in self.atoms])
+            screen, depth = project(points)
+            self._paint_bonds(painter, screen, depth)
+        self._paint_atoms(painter, width, height, project, on_top=True)
+
+    def _paint_bonds(self, painter, screen: np.ndarray, depth: np.ndarray) -> None:
+        # Covalent radii in Angstrom; the cube's coordinates are in bohr.
+        bohr_per_angstrom = 1.8897261246257702
+        radii = {1: 0.31, 6: 0.76, 7: 0.71, 8: 0.66, 9: 0.57, 15: 1.07,
+                 16: 1.05, 17: 1.02, 35: 1.20, 53: 1.39}
+        scale = 0.42 * min(self.width(), self.height()) / max(self.radius, 1e-6) * self.camera.zoom
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        for i in range(len(self.atoms)):
+            for j in range(i + 1, len(self.atoms)):
+                za, pa = self.atoms[i]
+                zb, pb = self.atoms[j]
+                distance = float(np.linalg.norm(pa - pb))
+                if distance <= 0.0:
+                    continue
+                limit = (radii.get(za, 0.8) + radii.get(zb, 0.8)) * 1.25 * bohr_per_angstrom
+                if distance > limit:
+                    continue
+                shade = 150
+                pen = QPen(QColor(shade, shade, shade), max(2.0, 0.22 * scale))
+                pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+                painter.setPen(pen)
+                painter.drawLine(QPointF_(screen[i]), QPointF_(screen[j]))
+
+    def _paint_atoms(self, painter, width, height, project, on_top: bool = True) -> None:
         if not self.atoms:
             return
         # An atom inside the isosurface is hidden by it; one sticking out is
         # drawn on top, which is what a solid surface would do.
         visible = []
         for atomic_number, position in self.atoms:
-            if self.cube is not None:
+            if not on_top and self.cube is not None:
                 try:
                     if abs(self.cube.value_at(position)) >= self.isovalue:
                         continue
@@ -255,8 +292,8 @@ class OrbitalCanvas(QWidget):
             return
         points = np.array([position for _, position in visible])
         screen, depth = project(points)
-        radii = {1: 2.6, 6: 3.8, 7: 4.0, 8: 4.2, 9: 3.8, 15: 4.6, 16: 4.8,
-                 17: 4.8, 35: 5.0, 53: 5.2}
+        radii = {1: 3.6, 6: 5.2, 7: 5.4, 8: 5.6, 9: 5.0, 15: 6.2, 16: 6.4,
+                 17: 6.4, 35: 6.6, 53: 6.8}
         order = np.argsort(-depth)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         for index in order:

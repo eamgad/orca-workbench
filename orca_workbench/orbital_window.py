@@ -255,10 +255,10 @@ class OrbitalWindow(QDialog):
             panel.canvas.view_changed.connect(self._sync_views)
         layout.addLayout(panels, 1)
 
-        note = QLabel(self._note())
-        note.setWordWrap(True)
-        note.setObjectName("summaryNote")
-        layout.addWidget(note)
+        self.note_label = QLabel(self._note())
+        self.note_label.setWordWrap(True)
+        self.note_label.setObjectName("summaryNote")
+        layout.addWidget(self.note_label)
 
         if self.lumo_panel is None:
             self.message_label.setText(
@@ -276,13 +276,23 @@ class OrbitalWindow(QDialog):
 
     # ------------------------------------------------------------------
     def _note(self) -> str:
-        return (
+        """What actually happened, in the mode that is chosen."""
+        shared = (
             "The orbital is not in the output text: ORCA keeps it in the .gbw "
-            "beside the input. orca_plot reads that file and writes a cube for "
-            "each orbital, and Avogadro draws the isosurface at the isovalue "
-            "above. Avogadro holds the cube afterwards rather than your "
-            "molecule; Send to Avogadro in the main window puts the geometry "
-            "back."
+            "beside the input, and orca_plot writes a cube for each orbital. "
+        )
+        if self.mode_box.currentData() == "avogadro":
+            return shared + (
+                "Avogadro opens each cube and draws the isosurface at the "
+                "isovalue above, and sends the picture back. Avogadro holds the "
+                "cube afterwards rather than your molecule; Send to Avogadro in "
+                "the main window puts the geometry back."
+            )
+        return shared + (
+            "This window reads those cubes and draws the surfaces itself at the "
+            "isovalue above. Drag to turn them, shift-drag or middle-drag to "
+            "roll, and the wheel to zoom; both panels share one view. Save PNG "
+            "writes them at the angle on screen."
         )
 
     # -- the camera ----------------------------------------------------
@@ -301,6 +311,8 @@ class OrbitalWindow(QDialog):
         self._log("reset the view")
 
     def _mode_changed(self, _index: int) -> None:
+        if hasattr(self, "note_label"):
+            self.note_label.setText(self._note())
         if self.mode_box.currentData() == "app":
             self._show_surfaces()
         else:
