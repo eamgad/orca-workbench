@@ -234,7 +234,7 @@ The IR / Raman view and the NMR view carry a **Draw spectrum** button:
 
 ### Where the window opens
 
-The main window opens at about 70% of the available area of the screen it
+The main window opens at about 50% of the available area of the screen it
 launches on, centred, never below 900x640 unless the screen itself is smaller,
 and never larger than that screen. The size and place it is left at are stored
 (`window/size`, `window/position`) and restored next launch, clamped onto the

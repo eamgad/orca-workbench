@@ -32,7 +32,7 @@ A single window for running ORCA 7 jobs on a molecule you already have as an
 ## New in 1.5.2: the window opens at a size that fits the screen
 
 The window used to open at a fixed 1400x900, which on a small or scaled display
-ran off the edge. It now opens at about 70% of the area of the screen it
+ran off the edge. It now opens at about 50% of the area of the screen it
 launches on, centred there, and never smaller than a size the panes fit in.
 
 The size and place you leave it at are remembered, so the next launch opens

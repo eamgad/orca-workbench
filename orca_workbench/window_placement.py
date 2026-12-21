@@ -1,7 +1,7 @@
 """Where the main window opens, and how it remembers where it was left.
 
 The window used to open at a fixed 1400x900, which on a small laptop or a
-scaled display ran off the edge of the screen. It now opens at about 70% of the
+scaled display ran off the edge of the screen. It now opens at about 50% of the
 area of the screen it actually opens on, centred there, and never smaller than
 a size where the panes stop fitting. The size and position it is left at are
 stored and used next time, clamped back onto whatever screen it opens on.
@@ -19,7 +19,7 @@ MIN_WIDTH = 900
 MIN_HEIGHT = 640
 
 # Of the available area, which excludes the taskbar and any dock.
-DEFAULT_FRACTION = 0.70
+DEFAULT_FRACTION = 0.50
 
 
 def _clamp(value: int, low: int, high: int) -> int:
@@ -36,7 +36,7 @@ def startup_geometry(
 ) -> QRect:
     """The rectangle the window should take on a screen with this available area.
 
-    * No saved size: about 70% of the available area, never below the minimum
+    * No saved size: about 50% of the available area, never below the minimum
       and never bigger than the screen.
     * A saved size: that size, clamped the same way, so a window left on a big
       monitor still fits a small one.

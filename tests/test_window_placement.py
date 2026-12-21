@@ -24,14 +24,18 @@ _app = QApplication.instance() or QApplication([])
 
 
 class StartupGeometryTests(unittest.TestCase):
-    def test_about_seventy_percent_centred(self):
+    def test_half_the_screen_centred(self):
+        rect = wp.startup_geometry(QRect(0, 0, 2560, 1440))
+        self.assertEqual((rect.width(), rect.height()), (1280, 720))
+        self.assertLessEqual(abs(rect.center().x() - 1280), 1)
+        self.assertLessEqual(abs(rect.center().y() - 720), 1)
+
+    def test_half_a_laptop_screen_still_clears_the_minimum(self):
         rect = wp.startup_geometry(QRect(0, 0, 1920, 1040))
-        self.assertEqual((rect.width(), rect.height()), (1344, 728))
-        self.assertLessEqual(abs(rect.center().x() - 960), 1)
-        self.assertLessEqual(abs(rect.center().y() - 520), 1)
+        self.assertEqual((rect.width(), rect.height()), (960, 640))
 
     def test_never_below_the_usable_minimum(self):
-        rect = wp.startup_geometry(QRect(0, 0, 1920, 1040), fraction=0.1)
+        rect = wp.startup_geometry(QRect(0, 0, 2560, 1440), fraction=0.1)
         self.assertEqual((rect.width(), rect.height()), (wp.MIN_WIDTH, wp.MIN_HEIGHT))
 
     def test_a_small_screen_is_the_ceiling(self):
