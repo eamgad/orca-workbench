@@ -210,6 +210,28 @@ the loaded run does not contain the section a view needs, the view says exactly
 that and names the job type that would produce it, rather than showing an empty
 table.
 
+### Drawing the spectra
+
+The IR / Raman view and the NMR view carry a **Draw spectrum** button:
+
+- **IR**: intensity in km/mol from ORCA's own IR SPECTRUM table, on a
+  wavenumber axis that runs high to low. When the run has Raman activity but no
+  IR intensities, the Raman activity is plotted instead and labelled as such. A
+  run with neither says so instead of drawing an empty axis. Imaginary modes are
+  drawn at their negative wavenumber and marked, never dropped.
+- **NMR**: ORCA prints absolute shieldings, not shifts, so the window forms the
+  shift itself as reference minus shielding. There is a reference box per
+  element and a separate trace for each element. The defaults are published TMS
+  shieldings at B3LYP/6-311+G(2d,p) GIAO, from the Imperial College ChemWiki NMR
+  reference data set; the value used is printed on the axis and in the caption.
+  An element with no published TMS value in that set has an empty box, and the
+  window refuses to plot that element until a reference is typed in. The note
+  under the controls says the way to a shift comparable with a paper: run TMS at
+  the same method and basis, read its shielding, and type it in.
+- Both: Gaussian or Lorentzian broadening with an editable FWHM, sticks or a
+  broadened curve, PNG export, and a CSV of the plotted points. The caption on
+  the figure states what was plotted, the broadening used and the reference.
+
 ## What the summary shows, and where it comes from
 
 | Row | Source in the output |
@@ -253,7 +275,7 @@ every value in the summary reads "not reported".
 python -m unittest discover -s tests -t .
 ```
 
-206 tests, about 65 seconds. They cover:
+227 tests, about 70 seconds. They cover:
 
 - one test per parser function, plus the cases where a value is absent, printed
   twice, or printed per spin. The parsers for optimisation, frequency,

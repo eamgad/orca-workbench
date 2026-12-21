@@ -1,0 +1,179 @@
+"""The plot: axes, sticks or a broadened curve, and the caption that says
+where the numbers came from. Drawn with QPainter so the exe needs no plotting
+library."""
+from __future__ import annotations
+
+from PySide6.QtCore import QRect, QSize, Qt
+from PySide6.QtGui import QColor, QFont, QPainter, QPen
+from PySide6.QtWidgets import QWidget
+
+from .spectra import Peak, Spectrum, broaden, GAUSSIAN
+
+INK = QColor("#1d2430")
+GRID = QColor("#e2e7ed")
+AXIS = QColor("#8b95a3")
+CURVE = QColor("#1f5fbf")
+STICK = QColor("#3a6ea5")
+IMAGINARY = QColor("#b42318")
+NOTE = QColor("#5a6472")
+
+
+class SpectrumPlot(QWidget):
+    """One spectrum, drawn. `update_spectrum` redraws with new settings."""
+
+    def __init__(self, spectrum: Spectrum, parent=None) -> None:
+        super().__init__(parent)
+        self.spectrum = spectrum
+        self.function = GAUSSIAN
+        self.fwhm = 20.0
+        self.draw_sticks = False
+        self.xs: list[float] = []
+        self.ys: list[float] = []
+        # Set when there is nothing to draw; the widget then says why instead
+        # of showing an axis with no meaning.
+        self.message = ""
+        self.setMinimumSize(QSize(560, 380))
+        self.recompute()
+
+    def recompute(self) -> None:
+        self.xs, self.ys = broaden(
+            self.spectrum.peaks, self.spectrum.x_range, self.function, self.fwhm
+        )
+        self.update()
+
+    def set_settings(self, function: str, fwhm: float, sticks: bool) -> None:
+        self.function = function
+        self.fwhm = fwhm
+        self.draw_sticks = sticks
+        self.recompute()
+
+    # -- painting ------------------------------------------------------
+    def _x_to_px(self, x: float, rect: QRect) -> float:
+        low, high = self.spectrum.x_range
+        fraction = (x - low) / (high - low) if high > low else 0.0
+        if self.spectrum.reversed_axis:
+            fraction = 1.0 - fraction
+        return rect.left() + fraction * rect.width()
+
+    def _y_to_px(self, y: float, rect: QRect, top: float) -> float:
+        fraction = y / top if top > 0 else 0.0
+        return rect.bottom() - fraction * rect.height()
+
+    def paintEvent(self, event) -> None:  # noqa: N802 (Qt name)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing, True)
+        painter.fillRect(self.rect(), QColor("#ffffff"))
+
+        spectrum = self.spectrum
+        if self.message:
+            painter.setPen(NOTE)
+            painter.drawText(
+                self.rect().adjusted(28, 28, -28, -28),
+                Qt.TextWordWrap | Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                self.message,
+            )
+            painter.end()
+            return
+        margin_left, margin_right = 74, 18
+        margin_top, margin_bottom = 46, 96
+        rect = QRect(
+            margin_left, margin_top,
+            max(self.width() - margin_left - margin_right, 10),
+            max(self.height() - margin_top - margin_bottom, 10),
+        )
+
+        title_font = QFont(self.font())
+        title_font.setWeight(QFont.Weight.Bold)
+        title_font.setPointSizeF(self.font().pointSizeF() + 1.5)
+        painter.setFont(title_font)
+        painter.setPen(INK)
+        painter.drawText(
+            QRect(margin_left, 8, rect.width(), 24),
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+            spectrum.title,
+        )
+
+        top = max(self.ys) * 1.12 if self.ys else 1.0
+        top = top if top > 0 else 1.0
+
+        # grid and ticks
+        painter.setFont(self.font())
+        painter.setPen(QPen(GRID, 1))
+        for step in range(6):
+            y = top * step / 5.0
+            px = self._y_to_px(y, rect, top)
+            painter.drawLine(rect.left(), int(px), rect.right(), int(px))
+        painter.setPen(QPen(AXIS, 1))
+        painter.drawRect(rect)
+
+        painter.setPen(INK)
+        for step in range(6):
+            y = top * step / 5.0
+            px = self._y_to_px(y, rect, top)
+            painter.drawText(QRect(6, int(px) - 9, margin_left - 12, 18),
+                             Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
+                             f"{y:.3g}")
+        low, high = spectrum.x_range
+        for step in range(7):
+            x = low + (high - low) * step / 6.0
+            px = self._x_to_px(x, rect)
+            label_x = min(max(0, int(px) - 40), self.width() - 80)
+            painter.drawText(
+                QRect(label_x, rect.bottom() + 4, 80, 18),
+                Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop,
+                f"{x:.1f}",
+            )
+
+        # axis titles
+        painter.setPen(NOTE)
+        painter.drawText(QRect(rect.left(), rect.bottom() + 24, rect.width(), 18),
+                         Qt.AlignmentFlag.AlignHCenter, spectrum.x_label)
+        painter.save()
+        painter.translate(14, rect.center().y())
+        painter.rotate(-90)
+        painter.drawText(QRect(-rect.height() // 2, -10, rect.height(), 20),
+                         Qt.AlignmentFlag.AlignHCenter, spectrum.y_label)
+        painter.restore()
+
+        # the spectrum itself
+        if self.draw_sticks:
+            painter.setPen(QPen(STICK, 2))
+            for peak in spectrum.peaks:
+                px = self._x_to_px(peak.position, rect)
+                py = self._y_to_px(peak.height, rect, top)
+                painter.setPen(QPen(IMAGINARY if peak.imaginary else STICK, 2))
+                painter.drawLine(int(px), rect.bottom(), int(px), int(py))
+        else:
+            painter.setPen(QPen(CURVE, 1.8))
+            path_points = [
+                (self._x_to_px(x, rect), self._y_to_px(y, rect, top))
+                for x, y in zip(self.xs, self.ys)
+            ]
+            for index in range(len(path_points) - 1):
+                painter.drawLine(
+                    int(path_points[index][0]), int(path_points[index][1]),
+                    int(path_points[index + 1][0]), int(path_points[index + 1][1]),
+                )
+
+        # imaginary modes are marked on the axis so they cannot be missed
+        painter.setPen(IMAGINARY)
+        for peak in spectrum.peaks:
+            if not peak.imaginary:
+                continue
+            px = self._x_to_px(peak.position, rect)
+            painter.drawLine(int(px), rect.bottom() - 5, int(px), rect.bottom() + 5)
+
+        # caption: what was plotted, with what broadening
+        caption_rect = QRect(margin_left, rect.bottom() + 46, rect.width(), 46)
+        painter.setPen(NOTE)
+        caption = spectrum.caption
+        if not self.draw_sticks:
+            unit = "ppm" if "ppm" in spectrum.x_label else "cm**-1"
+            caption += (
+                f" Broadened with a {self.function} of FWHM {self.fwhm:g} {unit}."
+            )
+        else:
+            caption += " Drawn as sticks, no broadening applied."
+        painter.drawText(caption_rect, Qt.TextWordWrap | Qt.AlignmentFlag.AlignLeft,
+                         caption)
+        painter.end()

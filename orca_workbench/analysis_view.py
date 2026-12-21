@@ -3,11 +3,13 @@ from __future__ import annotations
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QAbstractItemView, QDialog, QLabel, QTableWidget, QTableWidgetItem,
-    QVBoxLayout,
+    QAbstractItemView, QDialog, QHBoxLayout, QLabel, QMessageBox, QPushButton,
+    QTableWidget, QTableWidgetItem, QVBoxLayout,
 )
 
+from . import spectra
 from .analysis import AnalysisSection
+from .spectrum_window import SpectrumWindow
 
 
 class _Item(QTableWidgetItem):
@@ -89,6 +91,25 @@ class AnalysisDialog(QDialog):
             return
 
         self.tables = []
+        self.spectrum_button = None
+        if section.spectrum_kind:
+            button_row = QHBoxLayout()
+            self.spectrum_button = QPushButton("Draw spectrum")
+            self.spectrum_button.setToolTip(
+                "Plot the peaks from this run, with a line shape and a line width "
+                "you can change."
+            )
+            self.spectrum_button.clicked.connect(self.draw_spectrum)
+            button_row.addWidget(self.spectrum_button)
+            button_row.addStretch(1)
+            layout.addLayout(button_row)
+            # Says why there is nothing to draw, in the window itself rather
+            # than in a popup that disappears.
+            self.spectrum_message = QLabel("")
+            self.spectrum_message.setWordWrap(True)
+            self.spectrum_message.setObjectName("analysisMissing")
+            self.spectrum_message.hide()
+            layout.addWidget(self.spectrum_message)
         if section.rows:
             self.tables.append(_table(section.headers, section.rows))
             layout.addWidget(self.tables[-1], 1)
@@ -103,3 +124,49 @@ class AnalysisDialog(QDialog):
             note.setWordWrap(True)
             note.setObjectName("summaryNote")
             layout.addWidget(note)
+
+    # -- the plot ------------------------------------------------------
+    def make_spectrum_window(self):
+        """The plot window, or None with the reason already shown to the user.
+
+        Kept apart from draw_spectrum so a test can build the window without
+        starting a modal event loop.
+        """
+        section = self.section
+        if section.spectrum_kind == "ir":
+            frequencies, ir_modes, raman_modes = section.spectrum_payload
+            spectrum = spectra.ir_spectrum(frequencies, ir_modes, raman_modes)
+            if spectrum is None:
+                self.no_spectrum_reason = (
+                    "This run has frequencies but no intensity column: ORCA "
+                    "printed no IR SPECTRUM table and no RAMAN SPECTRUM table, so "
+                    "there is nothing to draw. A Frequency job without Raman "
+                    "gives you the wavenumbers only."
+                )
+                self.spectrum_message.setText(self.no_spectrum_reason)
+                self.spectrum_message.show()
+                return None
+            return SpectrumWindow(spectrum, self)
+
+        if section.spectrum_kind == "nmr":
+            shieldings, references = section.spectrum_payload
+            elements = sorted({row.element for row in shieldings})
+            if not elements:
+                return None
+
+            def build(element: str, reference: float):
+                return spectra.nmr_spectrum(shieldings, element, reference)
+
+            first = elements[0]
+            return SpectrumWindow(
+                build(first, references.get(first, 0.0)), self,
+                elements=elements, references=references, builder=build,
+                shieldings=shieldings,
+            )
+        return None
+
+    def draw_spectrum(self) -> None:
+        window = self.make_spectrum_window()
+        if window is not None:
+            self.spectrum_window = window
+            window.exec()

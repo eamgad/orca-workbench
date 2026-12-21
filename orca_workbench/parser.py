@@ -363,6 +363,37 @@ class RamanMode:
     depolarization: float
 
 
+_RE_IR_ROW = re.compile(
+    r"^\s*(\d+):\s+(-?\d+\.\d+)\s+(-?\d+\.\d+)\s+(-?\d+\.\d+)\s+(-?\d+\.\d+)",
+    re.M,
+)
+
+
+@dataclass(frozen=True)
+class IrMode:
+    mode: int
+    frequency: float
+    epsilon: float
+    intensity: float          # km/mol, the column ORCA labels "Int"
+    t2: float
+
+
+def parse_ir_spectrum(text: str) -> list[IrMode] | None:
+    """The IR SPECTRUM table: mode, cm**-1, eps, intensity in km/mol, T**2."""
+    start = text.find("IR SPECTRUM")
+    if start == -1:
+        return None
+    block = text[start:]
+    end = block.find("THERMOCHEMISTRY")
+    if end != -1:
+        block = block[:end]
+    rows = [
+        IrMode(int(mode), float(freq), float(eps), float(intensity), float(t2))
+        for mode, freq, eps, intensity, t2 in _RE_IR_ROW.findall(block)
+    ]
+    return rows or None
+
+
 _RE_COUPLING_PAIR = re.compile(
     r"NUCLEUS A =\s*([A-Z][a-z]?)\s+(\d+)\s+NUCLEUS B =\s*([A-Z][a-z]?)\s+(\d+)"
 )

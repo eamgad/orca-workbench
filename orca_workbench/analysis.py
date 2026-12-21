@@ -9,6 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from . import parser as orca_parser
+from . import spectra
 
 MO_ENERGY = "mo_energy"
 IR_RAMAN = "ir_raman"
@@ -28,6 +29,9 @@ class AnalysisSection:
     second_title: str = ""
     second_headers: tuple[str, ...] = ()
     second_rows: tuple[tuple[str, ...], ...] = ()
+    # What the "Draw spectrum" button needs, when the view has one.
+    spectrum_kind: str = ""          # "ir" or "nmr"
+    spectrum_payload: object = None
 
     @property
     def present(self) -> bool:
@@ -111,6 +115,12 @@ def ir_raman(text: str) -> AnalysisSection:
         IR_RAMAN, "IR / Raman Modes",
         headers=("Mode", "cm**-1", "Raman activity", "Depolarization"),
         rows=tuple(rows), note=note,
+        spectrum_kind="ir",
+        spectrum_payload=(
+            frequencies.values if frequencies else (),
+            tuple(orca_parser.parse_ir_spectrum(text) or ()),
+            tuple(raman or ()),
+        ),
     )
 
 
@@ -215,6 +225,13 @@ def nmr(text: str) -> AnalysisSection:
         second_headers=("Pair", "J iso (Hz)", "J x (Hz)", "J y (Hz)", "J z (Hz)",
                         "r (A)") if coupling_rows else (),
         second_rows=coupling_rows,
+        spectrum_kind="nmr" if shieldings else "",
+        spectrum_payload=(
+            tuple(shieldings or ()),
+            spectra.element_references(
+                sorted({row.element for row in shieldings or []})
+            ),
+        ) if shieldings else None,
     )
 
 
