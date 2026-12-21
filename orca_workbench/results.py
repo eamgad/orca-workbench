@@ -15,6 +15,8 @@ IRC_SCAN_JOBS = frozenset({
     "irc", "freq_irc", "optts_irc", "optts_freq_irc",
     "relaxed_scan", "scants", "scants_freq",
 })
+NMR_JOBS = frozenset({"nmr"})
+TDDFT_JOBS = frozenset({"tddft_absorption", "tddft_fluorescence"})
 FREQUENCY_JOBS = frozenset({
     "frequency", "opt_freq", "optts_freq", "scants_freq",
     "freq_irc", "optts_freq_irc",
@@ -28,10 +30,14 @@ def _geometry_text(atoms) -> str:
     )
 
 
-def job_rows(key: str, text: str) -> tuple[list[tuple[str, str | None]], str]:
-    """The rows this job type reports, and the final geometry as text."""
+def job_rows(key: str, text: str) -> tuple[list[tuple[str, str | None]], str, str]:
+    """The rows this job type reports, and the text block that goes with them.
+
+    The third value is the heading for that block, empty when there is none.
+    """
     rows: list[tuple[str, str | None]] = []
     geometry = ""
+    block_label = ""
 
     if key in OPTIMISATION_JOBS:
         info = orca_parser.parse_optimization(text)
@@ -61,12 +67,10 @@ def job_rows(key: str, text: str) -> tuple[list[tuple[str, str | None]], str]:
             rows.append(("Frequencies", None))
         else:
             real = frequencies.real_modes
-            detail = (
-                f"{len(real)} mode(s) above zero, "
-                f"{len(frequencies.imaginary)} imaginary"
-            )
+            detail = f"{len(real)} mode(s)"
             if real:
-                detail += f", {min(real):.2f} to {max(real):.2f} cm**-1"
+                detail += f", {min(real):.2f}-{max(real):.2f} cm**-1"
+            detail += f", {len(frequencies.imaginary)} imaginary"
             rows.append(("Frequencies", detail))
         thermo = orca_parser.parse_thermochemistry(text)
         rows.append(("Zero point energy",
@@ -81,4 +85,59 @@ def job_rows(key: str, text: str) -> tuple[list[tuple[str, str | None]], str]:
         rows.append(("Final Gibbs free energy",
                      None if thermo.gibbs is None else f"{thermo.gibbs:.8f} Eh"))
 
-    return rows, geometry
+    if key in NMR_JOBS:
+        shieldings = orca_parser.parse_nmr_shieldings(text)
+        if shieldings is None:
+            rows.append(("Shieldings", None))
+        else:
+            values = [row.isotropic for row in shieldings]
+            rows.append(("Shieldings", f"{len(shieldings)} nuclei"))
+            rows.append((
+                "Isotropic range",
+                f"{min(values):.3f} to {max(values):.3f} ppm",
+            ))
+            geometry = "\n".join(
+                f"{row.element}{row.index:<3d} {row.isotropic:10.3f} ppm"
+                f"  anisotropy {row.anisotropy:9.3f}"
+                for row in shieldings
+            )
+            block_label = "Shieldings"
+
+    if key in TDDFT_JOBS:
+        states = orca_parser.parse_tddft_states(text)
+        if states is None:
+            rows.append(("Excited states", None))
+        else:
+            rows.append(("Excited states", f"{len(states)} in the absorption table"))
+            strongest = max(states, key=lambda state: state.fosc)
+            rows.append((
+                "Strongest transition",
+                f"state {strongest.state}: {strongest.energy_cm:.1f} cm**-1 "
+                f"({strongest.wavelength_nm:.1f} nm), f = {strongest.fosc:.6f}",
+            ))
+            geometry = "\n".join(
+                f"state {state.state:>3d}  {state.energy_cm:10.1f} cm**-1"
+                f"  {state.wavelength_nm:8.1f} nm  f = {state.fosc:.6f}"
+                for state in states
+            )
+            block_label = "Absorption table"
+
+    esd = orca_parser.parse_esd(text)
+    if esd.rate is not None or esd.spectrum is not None:
+        if esd.rate is None:
+            rows.append(("Rate constant", None))
+        else:
+            rows.append((
+                f"{esd.kind.capitalize()} rate constant",
+                f"{esd.rate:.6e} s**-1",
+            ))
+        if esd.fc_percent is None:
+            rows.append(("FC / HT share", None))
+        else:
+            rows.append((
+                "FC / HT share",
+                f"{esd.fc_percent:.2f}% FC, {esd.ht_percent:.2f}% HT",
+            ))
+        rows.append(("Spectrum file", esd.spectrum))
+
+    return rows, geometry, block_label

@@ -236,6 +236,64 @@ def emit_frequency() -> None:
     emit()
 
 
+# The NMR and TDDFT tables below are the published ORCA output layouts, with
+# the numbers taken from ORCA's own examples:
+#   NMR:  formaldehyde-nmr.out (see tests/fixtures/formaldehyde_nmr.out)
+#   TDDFT: the absorption table in the ORCA manual, 7.0, "Excited States via
+#          RPA, CIS, TD-DFT and SF-TDA"
+NMR_TABLE = """--------------------------------
+CHEMICAL SHIELDING SUMMARY (ppm)
+--------------------------------
+
+
+  Nucleus  Element    Isotropic     Anisotropy
+  -------  -------  ------------   ------------
+      0       C            6.464        153.283
+      2       H           21.895          1.060
+      3       H           21.895          1.060
+"""
+
+TDDFT_TABLE = """-----------------------------------------------------------------------------
+ABSORPTION SPECTRUM VIA TRANSITION ELECTRIC DIPOLE MOMENTS
+-----------------------------------------------------------------------------
+State   Energy    Wavelength   fosc         T2          TX        TY        TZ
+        (cm-1)      (nm)                  (au**2)      (au)      (au)      (au)
+-----------------------------------------------------------------------------
+   0   16964.7    589.5   0.000083715     0.00162    0.02872   -0.02828   -0.00022
+   1   19477.4    513.4   0.001269789     0.02146   -0.09723   -0.10958    0.00035
+   2   25753.4    388.3   1.245683315    15.92387    2.92682   -2.71234   -0.02807
+   3   26309.7    380.1   1.402883697    17.55424    2.84893    3.07209   -0.01073
+   4   30311.6    329.9   0.000000355     0.00000   -0.00146   -0.00131    0.00001
+   5   32710.4    305.7   0.000000640     0.00001    0.00178   -0.00181    0.00000
+   6   33285.3    300.4   0.349285082     3.45464    1.37427   -1.25134   -0.01315
+   7   33622.4    297.4   0.097718276     0.95680    0.64724    0.73340   -0.00233
+"""
+
+
+def emit_nmr() -> None:
+    emit()
+    emit("------------------")
+    emit("CHEMICAL SHIFTS")
+    emit("------------------")
+    emit()
+    for line in NMR_TABLE.splitlines():
+        emit(line)
+    emit()
+    emit("NMR shielding tensor and spin rotation calculation done in   0.0 sec")
+    emit()
+
+
+def emit_tddft() -> None:
+    emit()
+    emit("-----------------------")
+    emit("TD-DFT/TDA EXCITED STATES")
+    emit("-----------------------")
+    emit()
+    for line in TDDFT_TABLE.splitlines():
+        emit(line)
+    emit()
+
+
 def main() -> int:
     if len(sys.argv) < 2:
         sys.stderr.write("orca: no input file given\n")
@@ -384,6 +442,17 @@ def main() -> int:
         emit_optimization()
     if "FREQ" in keywords.upper():
         emit_frequency()
+    upper = keywords.upper()
+    if "NMR" in upper:
+        emit_nmr()
+    whole = ""
+    try:
+        with open(input_path, "r", encoding="utf-8", errors="replace") as handle:
+            whole = handle.read().upper()
+    except OSError:
+        pass
+    if "TDDFT" in upper or "NROOTS" in whole:
+        emit_tddft()
     emit("                             ****ORCA TERMINATED NORMALLY****")
     emit(f"TOTAL RUN TIME: {WALL}")
     return 0

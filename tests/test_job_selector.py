@@ -169,5 +169,23 @@ class AboutMenuTests(SelectorTestCase):
         self.assertTrue(any("eamgad.github.io" in entry for entry in entries), entries)
 
 
+    def test_two_jobs_in_one_window_keep_their_rows(self):
+        """The summary is refilled per run; the second run must not lose rows."""
+        from orca_workbench import results
+        window = self.window
+        index = window.job_box.findData("optimization")
+        window.job_box.setCurrentIndex(index)
+        rows, block, label = results.job_rows("optimization", "THE OPTIMIZATION HAS CONVERGED")
+        window.summary.show_job_results(rows, block, label)
+        first = window.summary.job_rows()
+        index = window.job_box.findData("frequency")
+        window.job_box.setCurrentIndex(index)
+        rows, block, label = results.job_rows("frequency", "VIBRATIONAL FREQUENCIES\n     6:  100.00 cm**-1\n")
+        window.summary.show_job_results(rows, block, label)
+        second = window.summary.job_rows()
+        self.assertEqual(first[0][0], "Optimisation")
+        self.assertEqual(second[0][0], "Frequencies")
+        self.assertNotIn("Optimisation", [title for title, _ in second])
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

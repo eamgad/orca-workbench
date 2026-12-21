@@ -335,6 +335,99 @@ def parse_frequencies(text: str) -> Frequencies | None:
     return Frequencies(values)
 
 
+_RE_SHIELDING_ROW = re.compile(
+    r"^\s*(\d+)\s+([A-Z][a-z]?)\s+(-?\d+\.\d+)\s+(-?\d+\.\d+)\s*$", re.M
+)
+_RE_ABSORPTION_ROW = re.compile(
+    r"^\s*(\d+)\s+(\d+\.\d+)\s+(\d+\.\d+)\s+(\d+\.\d+)\s+", re.M
+)
+_RE_ESD_RATE = re.compile(
+    r"The calculated\s+(\w+)\s+rate constant is\s+(-?[\d.]+(?:[eE][-+]?\d+)?)\s+s-1"
+)
+_RE_ESD_SPLIT = re.compile(
+    r"with\s+(\d+(?:\.\d+)?)%\s+from FC and\s+(\d+(?:\.\d+)?)%\s+from HT"
+)
+_RE_ESD_SPECTRUM = re.compile(r"The (\w+) spectrum was saved in\s+(\S+)")
+
+
+@dataclass(frozen=True)
+class Shielding:
+    index: int
+    element: str
+    isotropic: float
+    anisotropy: float
+
+
+@dataclass(frozen=True)
+class ExcitedState:
+    state: int
+    energy_cm: float
+    wavelength_nm: float
+    fosc: float
+
+
+@dataclass(frozen=True)
+class EsdResult:
+    kind: str | None
+    rate: float | None
+    fc_percent: float | None
+    ht_percent: float | None
+    spectrum: str | None
+
+
+def parse_nmr_shieldings(text: str) -> list[Shielding] | None:
+    """The per-nucleus isotropic and anisotropic shieldings, or None."""
+    start = text.find("CHEMICAL SHIELDING SUMMARY (ppm)")
+    if start == -1:
+        return None
+    block = text[start:]
+    end = block.find("NMR SPIN-SPIN COUPLING CONSTANTS")
+    if end != -1:
+        block = block[:end]
+    rows = [
+        Shielding(int(index), element, float(isotropic), float(anisotropy))
+        for index, element, isotropic, anisotropy in _RE_SHIELDING_ROW.findall(block)
+    ]
+    return rows or None
+
+
+def parse_tddft_states(text: str) -> list[ExcitedState] | None:
+    """The absorption spectrum table: state, cm**-1, nm and oscillator strength."""
+    start = text.find("ABSORPTION SPECTRUM VIA TRANSITION ELECTRIC DIPOLE MOMENTS")
+    if start == -1:
+        return None
+    block = text[start:]
+    states = []
+    for line in block.splitlines()[1:]:
+        match = _RE_ABSORPTION_ROW.match(line)
+        if not match:
+            if states:
+                break
+            continue
+        states.append(
+            ExcitedState(
+                int(match.group(1)), float(match.group(2)),
+                float(match.group(3)), float(match.group(4)),
+            )
+        )
+    return states or None
+
+
+def parse_esd(text: str) -> EsdResult:
+    """The rate constant ORCA_ESD printed at the end of the run, if any."""
+    rate_match = _RE_ESD_RATE.search(text)
+    split_match = _RE_ESD_SPLIT.search(text)
+    spectrum_match = _RE_ESD_SPECTRUM.search(text)
+    return EsdResult(
+        kind=rate_match.group(1) if rate_match else None,
+        rate=float(rate_match.group(2)) if rate_match else None,
+        fc_percent=float(split_match.group(1)) if split_match else None,
+        ht_percent=float(split_match.group(2)) if split_match else None,
+        spectrum=f"{spectrum_match.group(1)} ({spectrum_match.group(2)})"
+        if spectrum_match else None,
+    )
+
+
 def summarize(text: str) -> Summary:
     """Everything the summary panel shows, from one output text."""
     summary = Summary()

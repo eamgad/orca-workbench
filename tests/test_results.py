@@ -98,39 +98,137 @@ class GeometryTests(unittest.TestCase):
 
 class JobRowTests(unittest.TestCase):
     def test_single_point_has_no_job_rows(self):
-        rows, geometry = results.job_rows("single_point", REAL)
+        rows, geometry, _ = results.job_rows("single_point", REAL)
         self.assertEqual(rows, [])
         self.assertEqual(geometry, "")
 
     def test_optimisation_reports_convergence_and_geometry(self):
-        rows, geometry = results.job_rows("optimization", REAL)
+        rows, geometry, _ = results.job_rows("optimization", REAL)
         self.assertEqual(rows[0][0], "Optimisation")
         self.assertEqual(rows[0][1], "Converged")
         self.assertEqual(len(geometry.splitlines()), 3)
         self.assertTrue(geometry.startswith("O "))
 
     def test_frequency_reports_modes_and_thermochemistry(self):
-        rows, geometry = results.job_rows("frequency", REAL)
+        rows, geometry, _ = results.job_rows("frequency", REAL)
         titles = [title for title, _ in rows]
         self.assertEqual(titles[0], "Frequencies")
         self.assertIn("Zero point energy", titles)
         self.assertIn("Final Gibbs free energy", titles)
         self.assertEqual(geometry, "")
         values = dict(rows)
-        self.assertIn("3 mode(s) above zero", values["Frequencies"])
+        self.assertIn("3 mode(s)", values["Frequencies"])
         self.assertEqual(values["Final Gibbs free energy"], "-76.31830629 Eh")
 
     def test_frequency_job_without_thermochemistry_says_not_reported(self):
-        rows, _ = results.job_rows("frequency", "VIBRATIONAL FREQUENCIES\n     6:  100.00 cm**-1\n")
+        rows, _, _ = results.job_rows("frequency", "VIBRATIONAL FREQUENCIES\n     6:  100.00 cm**-1\n")
         values = dict(rows)
         self.assertIsNone(values["Final Gibbs free energy"])
         self.assertIsNone(values["Zero point energy"])
 
     def test_irc_and_scan_report_printed_geometries(self):
-        rows, geometry = results.job_rows("irc", REAL)
+        rows, geometry, _ = results.job_rows("irc", REAL)
         self.assertEqual(rows[0][0], "Geometries printed")
         self.assertIn("start:", geometry)
         self.assertIn("end:", geometry)
+
+
+NMR_FIXTURE = os.path.join(HERE, "fixtures", "formaldehyde_nmr.out")
+with open(NMR_FIXTURE, "r", encoding="utf-8", errors="replace") as handle:
+    REAL_NMR = handle.read()
+
+# The absorption table as ORCA prints it, from the ORCA 7.0 manual, "Excited
+# States via RPA, CIS, TD-DFT and SF-TDA":
+# https://www.faccts.de/docs/orca/7.0/manual/contents/spectroscopyproperties/tddft.html
+TDDFT_EXAMPLE = """-----------------------------------------------------------------------------
+ABSORPTION SPECTRUM VIA TRANSITION ELECTRIC DIPOLE MOMENTS
+-----------------------------------------------------------------------------
+State   Energy    Wavelength   fosc         T2          TX        TY        TZ
+        (cm-1)      (nm)                  (au**2)      (au)      (au)      (au)
+-----------------------------------------------------------------------------
+   0   16964.7    589.5   0.000083715     0.00162    0.02872   -0.02828   -0.00022
+   1   19477.4    513.4   0.001269789     0.02146   -0.09723   -0.10958    0.00035
+   2   25753.4    388.3   1.245683315    15.92387    2.92682   -2.71234   -0.02807
+   3   26309.7    380.1   1.402883697    17.55424    2.84893    3.07209   -0.01073
+"""
+
+# The end of an ESD(FLUOR) run, from the ORCA 6.0 manual, "Rates and Examples":
+# https://www.faccts.de/docs/orca/6.0/manual/contents/typical/esd.html
+ESD_EXAMPLE = """Calculating correlation function: ...done
+Last element of the correlation function: 0.000000,-0.000000
+Computing the Fourier Transform: ...done
+The calculated fluorescence rate constant is 1.688355e+06 s-1*
+with 0.00% from FC and 100.00% from HT
+*The rate is multiplied by the square of the refractive index
+The fluorescence spectrum was saved in water.spectrum
+"""
+
+
+class NmrTests(unittest.TestCase):
+    def test_real_formaldehyde_output(self):
+        shieldings = orca_parser.parse_nmr_shieldings(REAL_NMR)
+        self.assertIsNotNone(shieldings)
+        self.assertEqual(len(shieldings), 3)
+        first = shieldings[0]
+        self.assertEqual((first.index, first.element), (0, "C"))
+        self.assertAlmostEqual(first.isotropic, 6.464)
+        self.assertAlmostEqual(first.anisotropy, 153.283)
+        self.assertEqual([row.element for row in shieldings], ["C", "H", "H"])
+
+    def test_no_nmr_block(self):
+        self.assertIsNone(orca_parser.parse_nmr_shieldings("! SP\n"))
+
+    def test_job_rows_for_nmr(self):
+        rows, block, label = results.job_rows("nmr", REAL_NMR)
+        values = dict(rows)
+        self.assertEqual(values["Shieldings"], "3 nuclei")
+        self.assertEqual(values["Isotropic range"], "6.464 to 21.895 ppm")
+        self.assertEqual(label, "Shieldings")
+        self.assertIn("C0", block)
+
+
+class TddftTests(unittest.TestCase):
+    def test_manual_absorption_table(self):
+        states = orca_parser.parse_tddft_states(TDDFT_EXAMPLE)
+        self.assertIsNotNone(states)
+        self.assertEqual(len(states), 4)
+        self.assertEqual(states[2].state, 2)
+        self.assertAlmostEqual(states[2].energy_cm, 25753.4)
+        self.assertAlmostEqual(states[2].wavelength_nm, 388.3)
+        self.assertAlmostEqual(states[2].fosc, 1.245683315)
+
+    def test_no_absorption_table(self):
+        self.assertIsNone(orca_parser.parse_tddft_states("! SP\n"))
+
+    def test_job_rows_for_tddft(self):
+        rows, block, label = results.job_rows("tddft_absorption", TDDFT_EXAMPLE)
+        values = dict(rows)
+        self.assertEqual(values["Excited states"], "4 in the absorption table")
+        self.assertIn("state 3", values["Strongest transition"])
+        self.assertIn("1.402884", values["Strongest transition"])
+        self.assertEqual(label, "Absorption table")
+        self.assertEqual(len(block.splitlines()), 4)
+
+
+class EsdTests(unittest.TestCase):
+    def test_manual_fluorescence_example(self):
+        esd = orca_parser.parse_esd(ESD_EXAMPLE)
+        self.assertEqual(esd.kind, "fluorescence")
+        self.assertAlmostEqual(esd.rate, 1.688355e06)
+        self.assertAlmostEqual(esd.fc_percent, 0.0)
+        self.assertAlmostEqual(esd.ht_percent, 100.0)
+        self.assertIn("water.spectrum", esd.spectrum)
+
+    def test_nothing_reported(self):
+        esd = orca_parser.parse_esd("no ESD output here")
+        self.assertIsNone(esd.rate)
+        self.assertIsNone(esd.kind)
+
+    def test_job_rows_show_the_rate(self):
+        rows, _, _ = results.job_rows("esd_fluorescence", ESD_EXAMPLE)
+        values = dict(rows)
+        self.assertIn("rate constant", " ".join(values).lower())
+        self.assertEqual(values["FC / HT share"], "0.00% FC, 100.00% HT")
 
 
 class StubTests(unittest.TestCase):
@@ -150,18 +248,36 @@ class StubTests(unittest.TestCase):
         ).stdout
 
     def test_stub_optimisation(self):
-        rows, geometry = results.job_rows("optimization", self.run_stub("B3LYP def2-SVP Opt"))
+        rows, geometry, _ = results.job_rows("optimization", self.run_stub("B3LYP def2-SVP Opt"))
         self.assertEqual(rows[0], ("Optimisation", "Converged"))
         self.assertEqual(len(geometry.splitlines()), 3)
 
     def test_stub_frequency(self):
-        rows, _ = results.job_rows("frequency", self.run_stub("B3LYP def2-SVP Freq"))
+        rows, _, _ = results.job_rows("frequency", self.run_stub("B3LYP def2-SVP Freq"))
         values = dict(rows)
-        self.assertIn("3 mode(s) above zero", values["Frequencies"])
+        self.assertIn("3 mode(s)", values["Frequencies"])
         self.assertEqual(values["Total enthalpy"], "-76.29686222 Eh")
 
+    def test_stub_nmr(self):
+        rows, block, label = results.job_rows("nmr", self.run_stub("B3LYP def2-SVP NMR"))
+        values = dict(rows)
+        self.assertEqual(values["Shieldings"], "3 nuclei")
+        self.assertEqual(label, "Shieldings")
+        self.assertEqual(len(block.splitlines()), 3)
+
+    def test_stub_tddft(self):
+        rows, _, label = results.job_rows(
+            "tddft_absorption", self.run_stub("B3LYP def2-SVP TightSCF")
+        )
+        self.assertEqual(dict(rows)["Excited states"], None)
+        rows, block, label = results.job_rows(
+            "tddft_absorption", self.run_stub("B3LYP def2-SVP TDDFT NROOTS 8")
+        )
+        self.assertEqual(dict(rows)["Excited states"], "8 in the absorption table")
+        self.assertEqual(label, "Absorption table")
+
     def test_stub_opt_freq_reports_both(self):
-        rows, _ = results.job_rows(
+        rows, _, _ = results.job_rows(
             "opt_freq", self.run_stub("B3LYP def2-SVP Opt Freq")
         )
         titles = [title for title, _ in rows]

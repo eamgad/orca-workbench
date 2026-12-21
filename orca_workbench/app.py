@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import sys
 
+from PySide6.QtGui import QFont
 from PySide6.QtWidgets import QApplication
 
 from .main_window import MainWindow
@@ -27,7 +28,7 @@ QGroupBox::title {
     left: 12px;
     padding: 0 5px;
     color: #3a4454;
-    font-weight: 600;
+    font-weight: 800;
 }
 QPushButton {
     background: #ffffff;
@@ -63,12 +64,12 @@ QHeaderView::section {
     border-right: 1px solid #e2e7ed;
     padding: 5px 6px;
     color: #3a4454;
-    font-weight: 600;
+    font-weight: 800;
 }
-#fileLabel { font-weight: 600; }
+#fileLabel { font-weight: 800; }
 #hint { color: #6b7480; }
 #summaryValue { color: #1d2430; }
-#summaryStatus { font-weight: 600; }
+#summaryStatus { font-weight: 800; }
 #summaryStatus[tone="ok"] { color: #17703a; }
 #summaryStatus[tone="error"] { color: #b42318; }
 #summaryStatus[tone="running"] { color: #8a5a00; }
@@ -109,6 +110,11 @@ def build_app(argv: list[str] | None = None) -> QApplication:
     app.setOrganizationName(ORG_NAME)
     app.setApplicationDisplayName("ORCA Workbench")
     app.setStyle("Fusion")
+    # One place sets the weight: every widget that does not ask for its own
+    # inherits this, so the whole window is bold without touching each widget.
+    font = app.font()
+    font.setWeight(QFont.Weight.Bold)
+    app.setFont(font)
     app.setStyleSheet(STYLESHEET)
     return app
 

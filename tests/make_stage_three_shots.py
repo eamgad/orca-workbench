@@ -43,6 +43,8 @@ def main() -> int:
     app = build_app([])
     shot(app, out_dir, "optimization", "screenshot_opt_results.png")
     shot(app, out_dir, "frequency", "screenshot_freq_results.png")
+    shot(app, out_dir, "nmr", "screenshot_nmr_results.png")
+    shot(app, out_dir, "tddft_absorption", "screenshot_tddft_results.png")
     return 0
 
 

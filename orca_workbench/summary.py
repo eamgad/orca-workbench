@@ -50,11 +50,7 @@ class SummaryPanel(QGroupBox):
         self._job_form.setHorizontalSpacing(14)
         self._job_form.setVerticalSpacing(7)
         self._job_box.setLayout(self._job_form)
-        self._geometry = QPlainTextEdit()
-        self._geometry.setReadOnly(True)
-        self._geometry.setObjectName("summaryGeometry")
-        self._geometry.setMaximumHeight(110)
-        self._geometry.setVisible(False)
+        self._geometry = None
         self._job_rows: list[tuple[QLabel, QLabel]] = []
         self._job_box.setVisible(False)
         layout.addWidget(self._job_box)
@@ -80,7 +76,7 @@ class SummaryPanel(QGroupBox):
         return [(title.text(), value.text()) for title, value in self._job_rows]
 
     def geometry_text(self) -> str:
-        return self._geometry.toPlainText()
+        return "" if self._geometry is None else self._geometry.toPlainText()
 
     def job_visible(self) -> bool:
         return self._job_box.isVisible() or not self._job_box.isHidden()
@@ -98,14 +94,16 @@ class SummaryPanel(QGroupBox):
             self._values[key].setText(NOT_REPORTED)
 
     def clear_job_results(self) -> None:
+        # removeRow deletes the widgets it removes, so the text block is made
+        # fresh on every fill instead of being reused and freed under us.
         while self._job_form.rowCount():
             self._job_form.removeRow(0)
         self._job_rows = []
-        self._geometry.setPlainText("")
-        self._geometry.setVisible(False)
+        self._geometry = None
         self._job_box.setVisible(False)
 
-    def show_job_results(self, rows, geometry_text: str = "") -> None:
+    def show_job_results(self, rows, geometry_text: str = "",
+                         text_label: str = "Final geometry") -> None:
         """The rows this job type reports, each one a line of the output.
 
         A row whose value is None reads "not reported": the output did not
@@ -121,9 +119,12 @@ class SummaryPanel(QGroupBox):
             self._job_form.addRow(title_label, value_label)
             self._job_rows.append((title_label, value_label))
         if geometry_text:
+            self._geometry = QPlainTextEdit()
+            self._geometry.setReadOnly(True)
+            self._geometry.setObjectName("summaryGeometry")
+            self._geometry.setMaximumHeight(110)
             self._geometry.setPlainText(geometry_text)
-            self._geometry.setVisible(True)
-            self._job_form.addRow(QLabel("Final geometry"), self._geometry)
+            self._job_form.addRow(QLabel(text_label or "Final geometry"), self._geometry)
         self._job_box.setVisible(bool(self._job_rows))
 
     def show_idle(self) -> None:

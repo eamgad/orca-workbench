@@ -8,6 +8,7 @@ import os
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, Qt, QUrl, Signal
 from PySide6.QtGui import QAction, QDesktopServices, QFont, QKeySequence
 from PySide6.QtWidgets import (
+    QSizePolicy,
     QCheckBox,
     QComboBox,
     QFileDialog,
@@ -59,6 +60,14 @@ COLUMNS = ("Element", "Z", "x", "y", "z")
 SP_MediaPlay = QStyle.StandardPixmap.SP_MediaPlay
 SP_MediaStop = QStyle.StandardPixmap.SP_MediaStop
 SP_DialogOpenButton = QStyle.StandardPixmap.SP_DialogOpenButton
+
+
+def mono_font() -> QFont:
+    """The monospaced face for the input preview and the log, at the weight
+    the rest of the window uses."""
+    font = QFont("DejaVu Sans Mono", 10)
+    font.setWeight(QFont.Weight.Bold)
+    return font
 
 
 def fill_grouped(box: QComboBox, groups) -> None:
@@ -232,6 +241,8 @@ class MainWindow(QMainWindow):
         form.setVerticalSpacing(6)
 
         self.job_box = QComboBox()
+        self.job_box.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.job_box.setMinimumContentsLength(16)
         for job in JOB_TYPES:
             self.job_box.addItem(job.label, job.key)
             if job.status == NOT_GROUNDED:
@@ -242,12 +253,16 @@ class MainWindow(QMainWindow):
         form.addRow("Job type", self.job_box)
 
         self.method_box = QComboBox()
+        self.method_box.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.method_box.setMinimumContentsLength(16)
         self.method_box.setEditable(True)
         fill_grouped(self.method_box, method_groups_with_d4())
         self.method_box.setToolTip("ORCA method keyword, for example B3LYP or PBE0.")
         form.addRow("Method", self.method_box)
 
         self.basis_box = QComboBox()
+        self.basis_box.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.basis_box.setMinimumContentsLength(16)
         self.basis_box.setEditable(True)
         fill_grouped(self.basis_box, basis_groups())
         self.basis_box.setToolTip("Basis set keyword, for example def2-SVP.")
@@ -328,6 +343,8 @@ class MainWindow(QMainWindow):
 
         self.input_path_label = QLabel("")
         self.input_path_label.setObjectName("hint")
+        # two long paths: wrap rather than letting them set the window's width
+        self.input_path_label.setWordWrap(True)
         layout.addWidget(self.input_path_label)
 
         preview_box = QGroupBox("ORCA input")
@@ -335,8 +352,13 @@ class MainWindow(QMainWindow):
         self.input_preview = QPlainTextEdit()
         self.input_preview.setReadOnly(True)
         self.input_preview.setLineWrapMode(QPlainTextEdit.NoWrap)
-        self.input_preview.setFont(QFont("DejaVu Sans Mono", 10))
+        self.input_preview.setFont(mono_font())
         self.input_preview.setMinimumHeight(160)
+        # a wide monospaced line must not decide how wide the window is: the
+        # box scrolls, so its content width is not a minimum
+        self.input_preview.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding
+        )
         preview_layout.addWidget(self.input_preview)
         self.preview_message = QLabel("")
         self.preview_message.setWordWrap(True)
@@ -355,14 +377,21 @@ class MainWindow(QMainWindow):
         self.log_view.setReadOnly(True)
         self.log_view.setLineWrapMode(QPlainTextEdit.NoWrap)
         self.log_view.setMaximumBlockCount(20000)
-        self.log_view.setFont(QFont("DejaVu Sans Mono", 10))
+        self.log_view.setFont(mono_font())
+        self.log_view.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding
+        )
         log_layout.addWidget(self.log_view)
         bottom.addWidget(log_box)
 
         self.summary = SummaryPanel()
+        self.summary.setMinimumWidth(380)
         bottom.addWidget(self.summary)
         bottom.setStretchFactor(0, 3)
         bottom.setStretchFactor(1, 2)
+        # the summary grew when bold text and the job rows arrived; without
+        # this the log is squeezed to a strip
+        bottom.setSizes([830, 520])
         return bottom
 
     def _build_actions(self) -> None:
@@ -638,6 +667,7 @@ class MainWindow(QMainWindow):
         folder, input_path, log_path = self.job_paths()
         self.folder_label.setText(folder)
         self.input_path_label.setText(f"Input file: {input_path}   ·   log: {log_path}")
+        self.input_path_label.setToolTip(f"{input_path}\n{log_path}")
         job = self.current_job()
         try:
             job.validate()
@@ -761,9 +791,10 @@ class MainWindow(QMainWindow):
             self.show_banner(headline)
 
         if not result.stopped_by_user and summary.terminated_normally:
-            self.summary.show_job_results(
-                *job_results(self.job_box.currentData(), result.output_text)
+            rows, block, block_label = job_results(
+                self.job_box.currentData(), result.output_text
             )
+            self.summary.show_job_results(rows, block, block_label)
         else:
             self.summary.clear_job_results()
 
