@@ -1,4 +1,4 @@
-# ORCA Workbench 1.4.0
+# ORCA Workbench 1.5.0
 
 One file. Double-click `ORCAWorkbench.exe`. No Python needed.
 
@@ -21,10 +21,42 @@ A single window for running ORCA 7 jobs on a molecule you already have as an
   sortable table rather than the log scrolled to a place.
 - The IR / Raman and NMR views draw the spectrum itself: broadening you control,
   TMS-referenced shifts, and PNG and CSV export.
+- The MO Energy view draws the HOMO and the LUMO as pictures: `orca_plot` writes
+  a cube from the run's `.gbw` and Avogadro draws the isosurface.
 - The 3D view drives Avogadro 2 over its own socket: Send to Avogadro pushes the
   geometry across, Take back brings what you edited back into the table and into
   the input, and after a job the coordinates ORCA reports are sent over.
 - The window is bold throughout.
+
+## New in 1.5.0: HOMO and LUMO pictures
+
+The MO Energy view now carries a **Draw HOMO and LUMO** button.
+
+The orbital is not in the output text. ORCA keeps the wavefunction in the
+`.gbw` file it writes beside the input; the output holds only energies and
+occupations. So the picture is a chain of two programs, and the window says so
+rather than implying it drew an orbital itself.
+
+1. ORCA's own `orca_plot` reads the `.gbw` and writes a Gaussian cube for each of
+   the two orbitals the table marks: HOMO and LUMO by the rule stated under the
+   table. The answers the window gives `orca_plot` are the ones the ORCA 7.0
+   manual prints in its own worked example (option 2 orbital, 3 operator, 4 grid,
+   8 MO, 11 generate, 12 exit). The manual documents no batch mode, so those
+   answers are scripted into the program's prompts; if your build does not take
+   them, the window shows what `orca_plot` printed rather than failing quietly.
+2. Avogadro opens that cube and draws its isosurface, at an isovalue you can
+   change in the window (0.03 to start, Avogadro's own default).
+
+Each panel is labelled with the orbital number and its energy, so the two
+pictures cannot be confused, and **Save PNG** writes both panels with their
+labels and the isovalue on one sheet. Avogadro holds the cube afterwards instead
+of your molecule; **Send to Avogadro** in the main window puts the geometry back.
+
+When a step cannot happen the window names it: the `.gbw` missing beside the
+output (with the path it looked for), `orca_plot` missing beside `orca.exe`
+(with the paths tried), Avogadro not running, an Avogadro older than 2.1 that has
+no `renderCube` command, or `orca_plot` finishing without a cube (with what it
+printed).
 
 ## New in 1.4.0: Drawing the spectra
 
@@ -155,6 +187,12 @@ about it, rather than showing an empty pane.
   method and basis, the shift axis is that literature level's, not yours.
 - The plotted curve is the app's own Gaussian or Lorentzian broadening of the
   sticks, not a spectrum ORCA simulated.
+- The HOMO/LUMO pictures have never been drawn from a real `.gbw` on a real ORCA
+  and Avogadro pair. The chain is documented at both ends (the manual's prompt
+  list for `orca_plot`, the Avogadro 2.1 `renderCube` command), but the step
+  where the answers are scripted into `orca_plot`'s prompts is inferred from the
+  manual's prompt list, not proven against a build. If it does not work, the
+  window will show you `orca_plot`'s own output.
 - Nothing here has been run against a real ORCA 7 except the single-point path
   that earlier releases were built around.
 
