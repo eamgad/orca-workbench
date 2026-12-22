@@ -23,6 +23,21 @@ with open(os.path.join(HERE, "fixtures", "formaldehyde_nmr.out"), encoding="utf-
           errors="replace") as handle:
     NMR_OUT = handle.read()
 
+# A NumFreq + Raman output: the water fixture as it is, followed by the RAMAN
+# SPECTRUM table in the layout and with the numbers the ORCA 7 manual prints
+# (5.19.4, Raman Spectra), carrying the water fixture's three modes so the two
+# tables describe one run.
+RAMAN_TABLE = """ --------------
+RAMAN SPECTRUM
+--------------
+ Mode   freq (cm**-1)   Activity   Depolarization
+--------------------------------------------------------------------
+  6:      1637.67      0.007372     0.750000
+  7:      3787.04      3.043255     0.750000
+  8:      3881.99     16.391016     0.707257
+"""
+NUMFREQ_RAMAN = OPT_FREQ + "\n" + RAMAN_TABLE
+
 
 class IrTableTests(unittest.TestCase):
     def test_real_ir_table(self):
@@ -58,8 +73,9 @@ class IrSpectrumTests(unittest.TestCase):
         spectrum = spectra.ir_spectrum((), (), raman)
         self.assertIsNotNone(spectrum)
         self.assertEqual(spectrum.title, "Raman spectrum")
-        self.assertIn("no IR intensity", spectrum.caption)
+        self.assertIn("no IR SPECTRUM table", spectrum.caption)
         self.assertAlmostEqual(spectrum.peaks[1].height, 3.043255)
+        self.assertEqual(spectrum.quantities, (spectra.RAMAN_ACTIVITY,))
 
     def test_no_intensity_at_all_returns_nothing(self):
         self.assertIsNone(spectra.ir_spectrum((1600.0, 3700.0), (), ()))
@@ -210,7 +226,11 @@ class IrAxisTests(unittest.TestCase):
         app = QApplication.instance() or QApplication([])
         window = SpectrumWindow(self._spectrum())
         self.assertIsNotNone(window.quantity_box)
-        self.assertEqual(window.quantity_box.count(), 3)
+        # Three IR axes to pick, and Raman named but not pickable: this run has
+        # no RAMAN SPECTRUM table.
+        self.assertEqual(window.quantity_box.count(), 4)
+        self.assertFalse(window.quantity_box.model().item(3).isEnabled())
+        self.assertIn("RAMAN SPECTRUM", window.missing_note.text())
         self.assertTrue(window.concentration_spin.isHidden())
         self.assertTrue(window.factor_spin.isHidden())
         window.quantity_box.setCurrentIndex(2)  # transmittance
@@ -249,6 +269,119 @@ class IrAxisTests(unittest.TestCase):
                                   window.spectrum.y_label).splitlines()[0]
         self.assertIn("Transmittance", header)
         self.assertIn("%", header)
+
+
+class RamanAxisTests(unittest.TestCase):
+    """Raman activity as a real y axis in the spectrum window."""
+
+    def setUp(self):
+        section = analysis.section(analysis.IR_RAMAN, NUMFREQ_RAMAN)
+        self.payload = section.spectrum_payload
+        self.frequencies, self.ir_modes, self.raman = self.payload
+
+    def _window(self):
+        from PySide6.QtWidgets import QApplication
+
+        from orca_workbench.spectrum_window import SpectrumWindow
+
+        app = QApplication.instance() or QApplication([])
+        window = SpectrumWindow(spectra.ir_spectrum(*self.payload))
+        app.processEvents()
+        return window
+
+    def test_the_raman_rows_are_matched_to_the_ir_modes_by_mode_number(self):
+        spectrum = spectra.ir_spectrum(*self.payload)
+        self.assertEqual(len(spectrum.peaks), 3)
+        self.assertAlmostEqual(spectrum.peaks[0].raman, 0.007372)
+        self.assertAlmostEqual(spectrum.peaks[1].raman, 3.043255)
+        self.assertAlmostEqual(spectrum.peaks[2].raman, 16.391016)
+        self.assertEqual(
+            spectrum.quantities,
+            (spectra.IR_INTENSITY, spectra.IR_ABSORPTION,
+             spectra.IR_TRANSMITTANCE, spectra.RAMAN_ACTIVITY),
+        )
+
+    def test_the_window_offers_the_raman_axis_and_draws_it(self):
+        window = self._window()
+        self.assertEqual(window.quantity_box.count(), 4)
+        self.assertTrue(window.quantity_box.model().item(3).isEnabled())
+        self.assertIsNone(window.missing_note)
+        # The IR intensity is what a run with an IR table opens on.
+        self.assertEqual(window.quantity(), spectra.IR_INTENSITY)
+
+        window.quantity_box.setCurrentIndex(3)
+        self.assertEqual(window.quantity(), spectra.RAMAN_ACTIVITY)
+        self.assertEqual(window.windowTitle(), "Raman spectrum")
+        self.assertEqual(window.spectrum.y_label, spectra.RAMAN_LABEL)
+        self.assertIn("A**4/amu", window.spectrum.y_label)
+        self.assertIn("RAMAN SPECTRUM", window.spectrum.caption)
+        self.assertIn("not an absorption", window.spectrum.caption)
+        self.assertIn("no Beer-Lambert conversion applies", window.spectrum.caption)
+        # The factor and the Beer-Lambert numbers belong to eps, not to Raman.
+        self.assertTrue(window.factor_spin.isHidden())
+        self.assertTrue(window.concentration_spin.isHidden())
+        self.assertTrue(window.path_spin.isHidden())
+        self.assertTrue(window.mode_box.isEnabled())
+
+    def test_the_raman_curve_peaks_at_the_printed_activity(self):
+        spectrum = spectra.ir_spectrum(*self.payload)
+        xs, ys, label, caption = spectra.ir_curve(
+            spectrum, spectra.GAUSSIAN, 1.0, spectra.RAMAN_ACTIVITY
+        )
+        self.assertEqual(label, spectra.RAMAN_LABEL)
+        self.assertAlmostEqual(max(ys), 16.391016, places=5)
+        self.assertAlmostEqual(xs[ys.index(max(ys))], 3881.99, places=2)
+        self.assertIn("A**4/amu", caption)
+
+    def test_lorentzian_and_sticks_work_on_the_raman_axis(self):
+        window = self._window()
+        window.quantity_box.setCurrentIndex(3)
+        window.function_box.setCurrentText(spectra.LORENTZIAN)
+        self.assertEqual(window.plot.function, spectra.LORENTZIAN)
+        window.mode_box.setCurrentText("Sticks")
+        self.assertTrue(window.plot.draw_sticks)
+        heights = [peak.height for peak in window.plot.spectrum.peaks]
+        self.assertAlmostEqual(heights[2], 16.391016)
+        window.fwhm_spin.setValue(5.0)
+        self.assertAlmostEqual(window.plot.fwhm, 5.0)
+
+    def test_the_csv_names_the_raman_quantity_and_its_units(self):
+        window = self._window()
+        window.quantity_box.setCurrentIndex(3)
+        header = spectra.csv_text(window.plot.xs, window.plot.ys,
+                                  window.spectrum.x_label,
+                                  window.spectrum.y_label).splitlines()[0]
+        self.assertEqual(header, "Wavenumber (cm**-1),Raman activity (A**4/amu)")
+
+    def test_a_run_with_no_raman_table_says_so_instead_of_drawing_an_axis(self):
+        from PySide6.QtWidgets import QApplication
+
+        from orca_workbench.spectrum_window import SpectrumWindow
+
+        QApplication.instance() or QApplication([])
+        spectrum = spectra.ir_spectrum(orca_parser.parse_frequencies(OPT_FREQ),
+                                       orca_parser.parse_ir_spectrum(OPT_FREQ))
+        window = SpectrumWindow(spectrum)
+        self.assertFalse(window.quantity_box.model().item(3).isEnabled())
+        self.assertIn("RAMAN SPECTRUM", window.missing_note.text())
+        self.assertIn("NumFreq + Raman", window.missing_note.text())
+        # A disabled entry cannot be picked, so the axis stays on IR.
+        window.quantity_box.setCurrentIndex(3)
+        self.assertEqual(window.quantity(), spectra.IR_INTENSITY)
+
+    def test_a_raman_only_run_opens_on_the_raman_axis(self):
+        from PySide6.QtWidgets import QApplication
+
+        from orca_workbench.spectrum_window import SpectrumWindow
+
+        QApplication.instance() or QApplication([])
+        raman = orca_parser.parse_raman_spectrum(RAMAN_TABLE)
+        spectrum = spectra.ir_spectrum((), (), raman)
+        window = SpectrumWindow(spectrum)
+        self.assertEqual(window.quantity(), spectra.RAMAN_ACTIVITY)
+        self.assertEqual(window.windowTitle(), "Raman spectrum")
+        self.assertIn("IR SPECTRUM", window.missing_note.text())
+        self.assertFalse(window.quantity_box.model().item(0).isEnabled())
 
 
 class WindowTests(unittest.TestCase):

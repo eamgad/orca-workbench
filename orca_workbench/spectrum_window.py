@@ -39,8 +39,18 @@ class SpectrumWindow(QDialog):
         self.resize(880, 640)
         self.spectrum = spectrum
         self.base_spectrum = spectrum
-        # An IR trace carries ORCA's eps column, so the y axis can be chosen.
-        self.is_ir = any(getattr(peak, "epsilon", 0.0) > 0.0 for peak in spectrum.peaks)
+        # Which y axes this run can draw. A spectrum built by hand that carries
+        # only an eps column still gets the three IR axes, so nothing that used
+        # to have them loses them.
+        self.quantities = tuple(getattr(spectrum, "quantities", ()) or ())
+        if not self.quantities and any(
+            getattr(peak, "epsilon", 0.0) > 0.0 for peak in spectrum.peaks
+        ):
+            self.quantities = (
+                spectra.IR_INTENSITY, spectra.IR_ABSORPTION,
+                spectra.IR_TRANSMITTANCE,
+            )
+        self.is_ir = bool(self.quantities)
         self.elements = list(elements)
         self.references = dict(references or {})
         self.builder = builder
@@ -105,13 +115,32 @@ class SpectrumWindow(QDialog):
         self.path_spin = None
         self.xmin_spin = None
         self.xmax_spin = None
+        self.missing_note = None
         if self.is_ir:
             axis_row = QHBoxLayout()
             axis_row.addWidget(QLabel("Y axis"))
             self.quantity_box = QComboBox()
+            missing: list[str] = []
             for key, label in spectra.IR_QUANTITIES:
-                self.quantity_box.addItem(label, key)
+                if key in self.quantities:
+                    self.quantity_box.addItem(label, key)
+                    continue
+                # Shown but not pickable: the axis this run cannot draw is
+                # named here with the table it is missing, rather than being
+                # offered and drawing an empty plot.
+                self.quantity_box.addItem(f"{label} (not in this output)", key)
+                item = self.quantity_box.model().item(self.quantity_box.count() - 1)
+                if item is not None:
+                    item.setEnabled(False)
+                    item.setToolTip(spectra.NO_TABLE[key])
+                if spectra.NO_TABLE[key] not in missing:
+                    missing.append(spectra.NO_TABLE[key])
+            self.quantity_box.setCurrentIndex(next(
+                (index for index, (key, _label) in enumerate(spectra.IR_QUANTITIES)
+                 if key in self.quantities), 0))
             axis_row.addWidget(self.quantity_box)
+            if missing:
+                self.quantity_box.setToolTip(" ".join(missing))
 
             axis_row.addSpacing(10)
             self.factor_label = QLabel("eps factor")
@@ -157,6 +186,13 @@ class SpectrumWindow(QDialog):
             axis_row.addWidget(self.xmax_spin)
             axis_row.addStretch(1)
             layout.addLayout(axis_row)
+            if missing:
+                # The same reason in plain words under the controls, so it is
+                # read without hovering anything.
+                self.missing_note = QLabel(" ".join(missing))
+                self.missing_note.setWordWrap(True)
+                self.missing_note.setObjectName("summaryNote")
+                layout.addWidget(self.missing_note)
 
             self.quantity_box.currentIndexChanged.connect(self.apply_settings)
             self.factor_spin.valueChanged.connect(self.apply_settings)
@@ -210,7 +246,18 @@ class SpectrumWindow(QDialog):
     def quantity(self) -> str:
         if self.quantity_box is None:
             return spectra.IR_INTENSITY
-        return self.quantity_box.currentData() or spectra.IR_INTENSITY
+        key = self.quantity_box.currentData() or spectra.IR_INTENSITY
+        if key not in self.quantities:
+            # A disabled entry cannot be picked in the list, but nothing here
+            # relies on that: an axis this run cannot draw is refused, and the
+            # box goes back to one it can.
+            key = self.quantities[0] if self.quantities else spectra.IR_INTENSITY
+            index = self.quantity_box.findData(key)
+            if index >= 0:
+                self.quantity_box.blockSignals(True)
+                self.quantity_box.setCurrentIndex(index)
+                self.quantity_box.blockSignals(False)
+        return key
 
     def apply_ir(self) -> None:
         """Recompute the trace for the chosen y axis, range and settings."""
@@ -221,8 +268,10 @@ class SpectrumWindow(QDialog):
             widget.setVisible(transmittance)
         # The factor only means something once eps is on the axis, so both the
         # box and its label go away rather than sitting there doing nothing.
-        self.factor_label.setVisible(quantity != spectra.IR_INTENSITY)
-        self.factor_spin.setVisible(quantity != spectra.IR_INTENSITY)
+        # Raman activity is not an absorption, so it takes no factor either.
+        scaled = quantity in (spectra.IR_ABSORPTION, spectra.IR_TRANSMITTANCE)
+        self.factor_label.setVisible(scaled)
+        self.factor_spin.setVisible(scaled)
         # Transmittance is not a sum of peak heights, so sticks make no sense
         # there and the control says why rather than drawing something wrong.
         self.mode_box.setEnabled(not transmittance)
@@ -252,10 +301,20 @@ class SpectrumWindow(QDialog):
                 dataclasses.replace(peak, height=peak.epsilon * self.factor_spin.value())
                 for peak in base.peaks
             )
+        elif quantity == spectra.RAMAN_ACTIVITY:
+            # Sticks are drawn from the peak height, so the Raman activity goes
+            # there; the curve itself is broadened from the activity directly.
+            peaks = tuple(
+                dataclasses.replace(peak, height=peak.raman) for peak in base.peaks
+            )
         else:
             peaks = base.peaks
-        shown = dataclasses.replace(base, y_label=y_label, caption=caption, peaks=peaks)
+        shown = dataclasses.replace(
+            base, title=spectra.quantity_title(quantity), y_label=y_label,
+            caption=caption, peaks=peaks,
+        )
         self.spectrum = shown
+        self.setWindowTitle(shown.title)
         self.plot.spectrum = shown
         self.plot.curve = (xs, ys)
         if transmittance and ys:

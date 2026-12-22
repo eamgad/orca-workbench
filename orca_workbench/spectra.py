@@ -27,6 +27,10 @@ class Peak:
     # the intensity so the absorption axis plots ORCA's number, not one this
     # app worked out.
     epsilon: float = 0.0
+    # ORCA's Raman activity for the same mode, in A**4/amu, from the RAMAN
+    # SPECTRUM table. Zero when that table is not in the output, which is what
+    # tells the window the Raman axis has nothing to draw.
+    raman: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -44,6 +48,9 @@ class Spectrum:
     # A sensible line width for this axis: cm**-1 and ppm are not the same
     # scale, so a frequency trace and a shift trace cannot share a default.
     default_fwhm: float = DEFAULT_FWHM
+    # Which y axes this run can actually draw, in menu order. Empty for a
+    # trace that has only one ordinate, such as an NMR spectrum.
+    quantities: tuple[str, ...] = ()
 
     @property
     def empty(self) -> bool:
@@ -61,73 +68,99 @@ def _axis_range(positions, margin: float = 0.08) -> tuple[float, float]:
 
 
 def ir_spectrum(frequencies, ir_modes, raman_modes=None) -> Spectrum | None:
-    """The IR trace from ORCA's own table, or Raman activity when that is all
-    the run has. Returns None when there is nothing with an intensity."""
+    """One set of modes, with every ordinate the run printed for them.
+
+    The peaks are ORCA's own modes, each carrying the IR intensity, the molar
+    absorption coefficient and the Raman activity that were printed for it, so
+    the window can switch the y axis without anything being rebuilt or
+    re-read. Returns None when the output has neither an IR SPECTRUM table nor
+    a RAMAN SPECTRUM table, because then there is no height to draw.
+    """
+    raman_by_mode = {row.mode: row for row in (raman_modes or ())}
+    ir_modes = tuple(ir_modes or ())
+
     if ir_modes:
+        # The IR table is the fuller one: it is what carries the frequencies
+        # and the imaginary modes, and the Raman rows are matched to it by
+        # mode number, the numbering both tables share.
         peaks = tuple(
             Peak(row.frequency, row.intensity, f"{row.mode}", row.frequency < 0,
-                 getattr(row, "epsilon", 0.0))
+                 getattr(row, "epsilon", 0.0),
+                 getattr(raman_by_mode.get(row.mode), "activity", 0.0))
             for row in ir_modes
         )
-        # The axis covers the real modes: a negative wavenumber is not a place
-        # on a spectrum, so the default range starts at zero rather than
-        # following an imaginary mode down to -250 cm**-1.
-        real = [peak.position for peak in peaks if peak.position > 0.0]
-        if real:
-            high = max(real) * 1.06
-            low = 0.0
-        else:
-            low, high = _axis_range([peak.position for peak in peaks])
-        imaginary = [peak for peak in peaks if peak.imaginary]
-        notes = [
-            "Intensities are ORCA's own IR intensities, in km/mol.",
-        ]
-        if imaginary:
-            listed = ", ".join(f"{peak.position:.1f}" for peak in imaginary)
-            notes.append(
-                f"{len(imaginary)} imaginary mode(s) at {listed} cm**-1: they are "
-                "in the table and not drawn on this axis, which starts at 0. Set "
-                "the left end below zero to see them."
-            )
-        caption = (
-            "IR intensities in km/mol, read from the IR SPECTRUM table ORCA "
-            "printed."
-        )
-        return Spectrum(
-            title="IR spectrum",
-            x_label="Wavenumber (cm**-1)",
-            y_label="Intensity (km/mol)",
-            peaks=peaks,
-            x_range=(low, high),
-            caption=caption,
-            reversed_axis=True,
-            notes=tuple(notes),
-        )
-
-    if raman_modes:
+    elif raman_modes:
+        # A Raman run with no IR intensities at all: the Raman rows are the
+        # only heights there are, so they are the peaks.
         peaks = tuple(
-            Peak(row.frequency, row.activity, f"{row.mode}", row.frequency < 0)
+            Peak(row.frequency, row.activity, f"{row.mode}", row.frequency < 0,
+                 raman=row.activity)
             for row in raman_modes
             if row.frequency > 0.0
         )
         if not peaks:
             return None
+    else:
+        return None
+
+    # The axis covers the real modes: a negative wavenumber is not a place on a
+    # spectrum, so the default range starts at zero rather than following an
+    # imaginary mode down to -250 cm**-1.
+    real = [peak.position for peak in peaks if peak.position > 0.0]
+    if real:
+        low, high = 0.0, max(real) * 1.06
+    else:
         low, high = _axis_range([peak.position for peak in peaks])
-        return Spectrum(
-            title="Raman spectrum",
-            x_label="Wavenumber (cm**-1)",
-            y_label="Raman activity",
-            peaks=peaks,
-            x_range=(low, high),
-            caption=(
-                "Raman activity as ORCA printed it, in the units of the RAMAN "
-                "SPECTRUM table. This run has no IR intensity column."
-            ),
-            reversed_axis=True,
-            notes=("Raman activity is not km/mol, so this is not an IR trace.",),
+
+    notes = []
+    imaginary = [peak for peak in peaks if peak.imaginary]
+    if imaginary:
+        listed = ", ".join(f"{peak.position:.1f}" for peak in imaginary)
+        notes.append(
+            f"{len(imaginary)} imaginary mode(s) at {listed} cm**-1: they are "
+            "in the table and not drawn on this axis, which starts at 0. Set "
+            "the left end below zero to see them."
         )
 
-    return None
+    # Which y axes this run can honestly offer. An axis is offered only when
+    # the table behind it was printed, so a run without a RAMAN SPECTRUM block
+    # cannot be switched to an empty Raman axis.
+    quantities = []
+    if ir_modes:
+        quantities.append(IR_INTENSITY)
+        if any(peak.epsilon > 0.0 for peak in peaks):
+            quantities.extend((IR_ABSORPTION, IR_TRANSMITTANCE))
+    if raman_modes:
+        quantities.append(RAMAN_ACTIVITY)
+
+    if ir_modes:
+        title = "IR spectrum"
+        y_label = "Intensity (km/mol)"
+        caption = (
+            "IR intensities in km/mol, read from the IR SPECTRUM table ORCA "
+            "printed."
+        )
+        notes.insert(0, "Intensities are ORCA's own IR intensities, in km/mol.")
+    else:
+        title = "Raman spectrum"
+        y_label = RAMAN_LABEL
+        caption = (
+            "Raman activity as ORCA printed it, in A**4/amu, from the RAMAN "
+            "SPECTRUM table. This output has no IR SPECTRUM table."
+        )
+        notes.append("Raman activity is not km/mol, so this is not an IR trace.")
+
+    return Spectrum(
+        title=title,
+        x_label="Wavenumber (cm**-1)",
+        y_label=y_label,
+        peaks=peaks,
+        x_range=(low, high),
+        caption=caption,
+        reversed_axis=True,
+        notes=tuple(notes),
+        quantities=tuple(quantities),
+    )
 
 
 def _shift(element: str, shielding: float, reference: float) -> float:
@@ -259,11 +292,40 @@ IR_INTENSITY = "intensity"
 IR_ABSORPTION = "absorption"
 IR_TRANSMITTANCE = "transmittance"
 
+# Raman activity is ORCA's own number for the mode, in A**4/amu. It is a
+# scattering activity, not an absorption, so it has no Beer-Lambert form and is
+# never drawn on the absorption or transmittance axes.
+RAMAN_ACTIVITY = "raman"
+RAMAN_LABEL = "Raman activity (A**4/amu)"
+
 IR_QUANTITIES = (
     (IR_INTENSITY, "Intensity (km/mol)"),
     (IR_ABSORPTION, "Molar absorption (L mol**-1 cm**-1)"),
     (IR_TRANSMITTANCE, "Transmittance (%)"),
+    (RAMAN_ACTIVITY, RAMAN_LABEL),
 )
+
+# Why a quantity cannot be offered, in the words the window shows when the
+# output does not have the table behind it.
+NO_IR_TABLE = (
+    "This output has no IR SPECTRUM table, so there is no IR intensity or "
+    "absorption to plot."
+)
+NO_RAMAN_TABLE = (
+    "This output has no RAMAN SPECTRUM table, so there is no Raman activity to "
+    "plot. A NumFreq + Raman job prints one."
+)
+NO_TABLE = {
+    IR_INTENSITY: NO_IR_TABLE,
+    IR_ABSORPTION: NO_IR_TABLE,
+    IR_TRANSMITTANCE: NO_IR_TABLE,
+    RAMAN_ACTIVITY: NO_RAMAN_TABLE,
+}
+
+
+def quantity_title(quantity: str) -> str:
+    """The window and plot title for one choice of y axis."""
+    return "Raman spectrum" if quantity == RAMAN_ACTIVITY else "IR spectrum"
 
 # Beer-Lambert needs a concentration and a path length. These are the starting
 # values, not measurements of anything: a 0.01 mol/L solution in a 1 mm cell.
@@ -275,6 +337,13 @@ ABSORPTION_NOTE = (
     "unit-height line shape of the width you chose, so an isolated band peaks at "
     "the printed eps. The app applies no conversion of its own: the factor is "
     "yours to set, and 1 means ORCA's numbers unconverted."
+)
+
+RAMAN_NOTE = (
+    "Raman activity is ORCA's own number from the RAMAN SPECTRUM table, in "
+    "A**4/amu. It is a scattering activity, not an absorption, so it is not "
+    "comparable with the km/mol intensities and no Beer-Lambert conversion "
+    "applies to it."
 )
 
 TRANSMITTANCE_NOTE = (
@@ -314,6 +383,10 @@ def ir_curve(spectrum, function: str, fwhm: float, quantity: str = IR_INTENSITY,
                 TRANSMITTANCE_NOTE
                 + f" Here c = {concentration:g} mol/L, l = {path_cm:g} cm, "
                   f"factor {factor:g}.")
+    if quantity == RAMAN_ACTIVITY:
+        xs, ys = broaden(spectrum.peaks, spectrum.x_range, function, fwhm, points,
+                         attribute="raman")
+        return xs, ys, RAMAN_LABEL, RAMAN_NOTE
     xs, ys = broaden(spectrum.peaks, spectrum.x_range, function, fwhm, points)
     return xs, ys, "Intensity (km/mol)", (
         "Intensity in km/mol, read from the IR SPECTRUM table ORCA printed, and "

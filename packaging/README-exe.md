@@ -1,4 +1,4 @@
-# ORCA Workbench 1.5.12
+# ORCA Workbench 1.5.13
 
 One file. Double-click `ORCAWorkbench.exe`. No Python needed.
 
@@ -29,6 +29,27 @@ A single window for running ORCA 7 jobs on a molecule you already have as an
   the input, and after a job the coordinates ORCA reports are sent over.
 - The window is bold throughout, and it opens at a size that fits the screen it
   launches on, remembering the size and place you leave it at.
+
+## New in 1.5.13: Raman activity is a plot, not only a column
+
+The spectrum window's **Y axis** list has a fourth choice: **Raman activity
+(A\*\*4/amu)**, ORCA's own number from the RAMAN SPECTRUM table. It is drawn
+with the same line shape, the same editable width and the same broadened curve
+or sticks choice as the IR traces, and the x range is the same editable range.
+Save PNG and Save CSV work on it exactly as they do on the others, and the CSV
+column names the quantity and its units.
+
+Raman activity is a scattering activity, not an absorption, so the factor box
+and the Beer-Lambert numbers are not offered with it, and the caption says so
+rather than implying it is comparable with the km/mol intensities.
+
+A run with no RAMAN SPECTRUM table shows the choice greyed out, with a line
+under the controls naming the table it is missing and the job that prints one,
+so it cannot be picked and no empty axis is ever drawn. A run that has only a
+Raman table now opens on the Raman axis with the same window, one behaviour
+rather than two.
+
+Nothing else in the program changed.
 
 ## New in 1.5.12: his name on the About button
 

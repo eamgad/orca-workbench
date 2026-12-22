@@ -189,10 +189,29 @@ def selftest(argv: list[str] | None = None) -> int:
             31.8821,
         )
     )
+    # The Raman axis is new in 1.5.13: a window built from a RAMAN SPECTRUM
+    # table opens on that axis, so a broken one fails this check rather than his
+    # click. The numbers are the ORCA 7 manual's own Raman table (5.19.4).
+    raman_window = SpectrumWindow(
+        ir_spectrum(
+            (),
+            (),
+            [
+                SimpleNamespace(mode=6, frequency=1637.67, activity=0.007372,
+                                depolarization=0.750000),
+                SimpleNamespace(mode=7, frequency=3787.04, activity=3.043255,
+                                depolarization=0.750000),
+                SimpleNamespace(mode=8, frequency=3881.99, activity=16.391016,
+                                depolarization=0.707257),
+            ],
+        )
+    )
     ir_ink = inked(ir_window.plot)
     nmr_ink = inked(nmr_window.plot)
+    raman_ink = inked(raman_window.plot)
     ir_window.close()
     nmr_window.close()
+    raman_window.close()
 
     # The orbital renderer is the other drawing surface: build a cube, extract
     # the isosurface and rasterise it here, so a broken numpy or a missing
@@ -234,6 +253,7 @@ def selftest(argv: list[str] | None = None) -> int:
         f"frozen={getattr(sys, 'frozen', False)}",
         f"ir_plot={ir_ink}px",
         f"nmr_plot={nmr_ink}px",
+        f"raman_plot={raman_ink}px",
         f"orbital_plot={orbital_ink}px",
     ]
     print("SELFTEST OK | " + " | ".join(parts))
