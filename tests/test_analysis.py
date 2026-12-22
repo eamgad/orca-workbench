@@ -81,6 +81,30 @@ class SectionTests(unittest.TestCase):
         self.assertEqual(section.second_rows[0][0], "C0 - H2")
         self.assertEqual(section.second_title, "Spin-spin coupling")
 
+    def test_the_nmr_input_order_and_the_shieldings_are_both_intact(self):
+        """Both ends of an NMR job: the input ORCA 7 accepts, and the output.
+
+        The block order is what ORCA 7 demands; the shieldings come from the
+        output. This checks the generated input has %eprnmr after the
+        coordinates, and that a real ORCA NMR output still yields its
+        shieldings and couplings in the analysis view.
+        """
+        from orca_workbench.geometry import Atom
+        from orca_workbench.jobtypes import JobOptions, input_text, job_type
+
+        water = [Atom("O", 0.0, 0.0, 0.1173), Atom("H", 0.0, 0.7572, -0.4692),
+                 Atom("H", 0.0, -0.7572, -0.4692)]
+        text = input_text(job_type("nmr"), "PBE", "def2-SVP", "D4", 0, 1, water,
+                          JobOptions())
+        lines = text.splitlines()
+        self.assertLess(lines.index("* xyz 0 1"), lines.index("%eprnmr"))
+        self.assertIn("Nuclei = all H { shift }", text)
+
+        section = analysis.section(analysis.NMR, NMR_OUT)
+        self.assertTrue(section.present)
+        self.assertEqual(len(section.rows), 3)
+        self.assertEqual(section.rows[0][0], "C0")
+
     def test_every_absent_message_names_a_job_type(self):
         empty = "nothing to analyse here"
         for key in analysis.MENU_ORDER:

@@ -426,17 +426,44 @@ def blocks_for(job: JobType, options: JobOptions | None = None) -> list[str]:
     return lines
 
 
+# ORCA reads these blocks only after it has the coordinates. %eprnmr selects
+# nuclei by element ("all H"), so it has nothing to match until the atoms have
+# been read, and ORCA 7 stops with "[EPRNMR] block: nuclear properties are
+# requested but no coordinates have been read!" when it comes first.
+#
+# It is the only such block: the ORCA 7 NMR tutorial says "The %EPRNMR block
+# must be placed after the coordinates specification!", the EPR tutorial says
+# these "are the only options on the ORCA input that should come after the
+# geometry section", and the OPI block model marks eprnmr, and no other block,
+# as aftercoord = True. The blocks we write for %geom, %scan, %irc, %tddft,
+# %qmmm and %esd stay where they are, which is also where the manual's own
+# examples put them.
+AFTER_COORDINATES = ("%eprnmr",)
+
+
+def split_blocks(blocks) -> tuple[list[str], list[str]]:
+    """The blocks ORCA reads before the coordinates, and those after them."""
+    before: list[str] = []
+    after: list[str] = []
+    target = before
+    for line in blocks:
+        if line.startswith("%"):
+            target = after if line.strip().lower() in AFTER_COORDINATES else before
+        target.append(line)
+    return before, after
+
+
 def input_text(job: JobType, method: str, basis: str, extra: str, charge: int,
                multiplicity: int, atoms, options: JobOptions | None = None,
                comment: str = "") -> str:
     """The whole ORCA input file for a job type."""
     if not atoms:
         raise InputError("There is no geometry loaded, so there is nothing to run.")
+    before, after = split_blocks(blocks_for(job, options))
     lines = [keyword_line(job, method, basis, extra, options)]
-    blocks = blocks_for(job, options)
-    if blocks:
+    if before:
         lines.append("")
-        lines.extend(blocks)
+        lines.extend(before)
     lines.append("")
     if comment:
         for part in comment.splitlines():
@@ -445,6 +472,9 @@ def input_text(job: JobType, method: str, basis: str, extra: str, charge: int,
     lines.append(f"* xyz {charge} {multiplicity}")
     lines.extend(atom.as_xyz_line() for atom in atoms)
     lines.append("*")
+    if after:
+        lines.append("")
+        lines.extend(after)
     text = "\n".join(lines) + "\n"
     check_method_and_basis(method, basis)
     require_ascii(text)

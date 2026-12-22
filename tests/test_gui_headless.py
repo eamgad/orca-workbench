@@ -124,6 +124,31 @@ class FinishedJobTests(WindowTestCase):
         self.assertIn("--- running:", log)
         self.assertIn("exit code 0", log)
 
+    def test_the_nmr_job_writes_the_eprnmr_block_after_the_coordinates(self):
+        """The order ORCA 7 demands, in the pane and in the file on disk."""
+        self.load_water()
+        self.settings.set_orca_path(make_stub_executable())
+        index = self.window.job_box.findData("nmr")
+        self.assertGreaterEqual(index, 0)
+        self.window.job_box.setCurrentIndex(index)
+        self.app.processEvents()
+        preview = self.window.input_preview.toPlainText()
+        self.assertTrue(self.run_and_wait())
+
+        written = [name for name in os.listdir(self.folder) if name.endswith(".inp")]
+        self.assertEqual(len(written), 1, written)
+        with open(os.path.join(self.folder, written[0]), "r", encoding="utf-8") as handle:
+            text = handle.read()
+        self.assertEqual(text, preview)
+
+        lines = text.splitlines()
+        start = lines.index("* xyz 0 1")
+        closing = lines.index("*", start + 1)
+        block = lines.index("%eprnmr")
+        self.assertLess(closing, block)
+        self.assertEqual(lines[-1], "end")
+        self.assertEqual([line for line in lines[:start] if line.startswith("%")], [])
+
     def test_input_file_on_disk_is_what_the_pane_shows(self):
         self.load_water()
         self.settings.set_orca_path(make_stub_executable())

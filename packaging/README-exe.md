@@ -1,4 +1,4 @@
-# ORCA Workbench 1.5.13
+# ORCA Workbench 1.5.14
 
 One file. Double-click `ORCAWorkbench.exe`. No Python needed.
 
@@ -29,6 +29,43 @@ A single window for running ORCA 7 jobs on a molecule you already have as an
   the input, and after a job the coordinates ORCA reports are sent over.
 - The window is bold throughout, and it opens at a size that fits the screen it
   launches on, remembering the size and place you leave it at.
+
+## New in 1.5.14: an NMR job starts now
+
+ORCA 7 refused every NMR Shielding job this program wrote, with
+
+```
+Error in [EPRNMR] block: nuclear properties are requested but no coordinates
+have been read! Please put the coordinates input before the [EPRNMR] block
+```
+
+The `%eprnmr` block selects nuclei by element ("all H"), so ORCA has nothing to
+match until it has read the atoms, and it stopped with exit code 55 before the
+calculation began. The block is now written **after** the coordinate block, in
+the order the ORCA 7 NMR tutorial shows:
+
+```
+! PBE def2-SVP NMR D4
+
+* xyz 0 1
+...
+*
+
+%eprnmr
+  Nuclei = all H { shift }
+  Nuclei = all C { shift }
+end
+```
+
+The input pane shows that order, and the file written is that same text.
+
+No other block moved. `%eprnmr` is the only block ORCA reads after the
+coordinates: the ORCA 7 EPR tutorial says so in as many words, and OPI's block
+model marks `eprnmr`, and no other block, as after-coordinate. `%geom`,
+`%scan`, `%irc`, `%tddft`, `%qmmm` and `%esd` stay before the coordinates,
+which is where the manual's own examples put them.
+
+Nothing else in the program changed.
 
 ## New in 1.5.13: Raman activity is a plot, not only a column
 

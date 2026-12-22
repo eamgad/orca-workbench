@@ -33,6 +33,81 @@ WATER = [
 ]
 
 
+class BlockOrderTests(unittest.TestCase):
+    """ORCA reads %eprnmr only after the coordinates; every other block before.
+
+    ORCA 7 stops an NMR job with "[EPRNMR] block: nuclear properties are
+    requested but no coordinates have been read!" when the block comes first,
+    because it selects nuclei by element and has nothing to match yet.
+    """
+
+    def options_for(self, key: str) -> JobOptions:
+        options = JobOptions()
+        if key in ("relaxed_scan", "unrelaxed_scan", "scants", "scants_freq"):
+            options.scan_coordinate = "B 0 1 = 1.35, 1.10, 12"
+        if key.startswith("esd_"):
+            options.gs_hessian = "gs.hess"
+            options.es_hessian = "es.hess"
+            options.ts_hessian = "ts.hess"
+            options.isc_i_hessian = "i.hess"
+            options.isc_f_hessian = "f.hess"
+            options.socme_re = "0.0"
+            options.socme_im = "1.45e-5"
+            options.dele = "2500"
+        if key == "oniom2":
+            options.qm_atoms = "{0:3}"
+        return options
+
+    def nmr_input(self) -> str:
+        return input_text(job_type("nmr"), "PBE", "def2-SVP", "D4", 0, 1, WATER,
+                          JobOptions(nuclei=["all H { shift }", "all C { shift }"]))
+
+    def test_the_coordinates_come_before_the_eprnmr_block(self):
+        lines = self.nmr_input().splitlines()
+        start = lines.index("* xyz 0 1")
+        closing = lines.index("*", start + 1)
+        block = lines.index("%eprnmr")
+        end = lines.index("end", block)
+        self.assertLess(start, closing)
+        self.assertLess(closing, block)
+        self.assertEqual([line.split()[0] for line in lines[start + 1:closing]],
+                         ["O", "H", "H"])
+        self.assertEqual(lines[block + 1:end],
+                         ["  Nuclei = all H { shift }", "  Nuclei = all C { shift }"])
+        # The block closes the file: nothing follows its end.
+        self.assertEqual(lines[end + 1:], [])
+        # And nothing that ORCA reads early is left before the coordinates.
+        self.assertEqual([line for line in lines[:start] if line.startswith("%")], [])
+
+    def test_only_the_eprnmr_block_follows_the_coordinates(self):
+        ready = [job for job in JOB_TYPES if job.status == READY]
+        for job in ready:
+            text = input_text(job, "PBE", "def2-SVP", "", 0, 1, WATER,
+                              self.options_for(job.key))
+            lines = text.splitlines()
+            start = lines.index("* xyz 0 1")
+            closing = lines.index("*", start + 1)
+            after = [line for line in lines[closing + 1:] if line.startswith("%")]
+            expected = ["%eprnmr"] if job.key == "nmr" else []
+            self.assertEqual(after, expected, job.key)
+            if expected:
+                self.assertEqual(lines[-1], "end", job.key)
+
+    def test_the_other_blocks_stay_before_the_coordinates(self):
+        for key in ("tddft_absorption", "optts_freq_irc", "oniom2"):
+            text = input_text(job_type(key), "PBE", "def2-SVP", "", 0, 1, WATER,
+                              self.options_for(key))
+            lines = text.splitlines()
+            start = lines.index("* xyz 0 1")
+            blocks = [line for line in lines if line.startswith("%")]
+            self.assertTrue(blocks, key)
+            for line in blocks:
+                self.assertLess(lines.index(line), start, key)
+
+    def test_the_input_is_still_plain_ascii(self):
+        self.assertTrue(self.nmr_input().isascii())
+
+
 class TableTests(unittest.TestCase):
     def test_every_job_type_has_a_unique_key(self):
         keys = [job.key for job in JOB_TYPES]
