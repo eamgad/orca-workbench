@@ -19,12 +19,31 @@ from dataclasses import dataclass, field
 
 CONSTITUTIONAL = "constitutional"
 TOPOLOGICAL = "topological"
+GEOMETRICAL = "geometrical"
+ELECTROSTATIC = "electrostatic"
+SURFACE = "surface"
 QUANTUM = "quantum"
 
 GROUPS = (
     (CONSTITUTIONAL, "Constitutional"),
     (TOPOLOGICAL, "Topological"),
+    (GEOMETRICAL, "Geometrical"),
+    (ELECTROSTATIC, "Electrostatic"),
+    (SURFACE, "Surface area (VSA)"),
     (QUANTUM, "Quantum"),
+)
+
+# The fixed seed a generated conformation is embedded with, so the same flat
+# geometry always gives the same geometrical numbers.
+EMBED_SEED = 0xF00D
+
+SURFACE_NOTE = (
+    "This group is RDKit's VSA family: the molecular surface area split into bins "
+    "by each atom's contribution to logP (SlogP_VSA) and to molar refractivity "
+    "(SMR_VSA), plus Labute's approximate surface area. The charge-binned "
+    "PEOE_VSA family sits under Electrostatic, beside the charges it is computed "
+    "from. The classic Stanton-Smith CPSA set is not in RDKit, so it is not here, "
+    "and nothing in this group is labelled as if it were."
 )
 
 # Hartree to kcal/mol, the CODATA value ORCA itself prints with
@@ -66,6 +85,9 @@ class DescriptorSet:
     note: str = ""
     problem: str = ""
     molecule_name: str = ""
+    # Which conformation the geometrical descriptors describe: the loaded one, or
+    # one generated here because the geometry was flat.
+    geometry_note: str = ""
     # Set when a run's output is there but belongs to another geometry, so the
     # page can say why the quantum columns are empty rather than show one
     # molecule's structure beside another's orbital energies.
@@ -303,6 +325,168 @@ def topological(mol) -> list[Descriptor]:
     return rows
 
 
+def geometrical(mol) -> list[Descriptor]:
+    """The shape of the 3D conformer: its inertia, its spread, its flatness."""
+    from rdkit.Chem import Descriptors3D, rdMolDescriptors
+
+    rows: list[Descriptor] = []
+    source = "RDKit, measured on the 3D conformer"
+
+    def add(name, value, unit=""):
+        rows.append(Descriptor(name, value, GEOMETRICAL, unit, source))
+
+    add("PMI1", round(Descriptors3D.PMI1(mol), 6), "amu A**2")
+    add("PMI2", round(Descriptors3D.PMI2(mol), 6), "amu A**2")
+    add("PMI3", round(Descriptors3D.PMI3(mol), 6), "amu A**2")
+    add("NPR1", round(Descriptors3D.NPR1(mol), 6))
+    add("NPR2", round(Descriptors3D.NPR2(mol), 6))
+    add("Radius of gyration", round(Descriptors3D.RadiusOfGyration(mol), 6), "A")
+    add("Asphericity", round(Descriptors3D.Asphericity(mol), 6), "A**2")
+    add("Eccentricity", round(Descriptors3D.Eccentricity(mol), 6))
+    add("Spherocity index", round(Descriptors3D.SpherocityIndex(mol), 6))
+    add("Inertial shape factor", round(Descriptors3D.InertialShapeFactor(mol), 6))
+    add("PBF (plane of best fit)", round(Descriptors3D.PBF(mol), 6), "A")
+
+    # RDKit returns the 3D autocorrelation as one vector and publishes no name
+    # per element, so the elements are numbered rather than given names that
+    # would suggest DRAGON's MORSE ones.
+    values = rdMolDescriptors.CalcAUTOCORR3D(mol)
+    for index, value in enumerate(values, start=1):
+        rows.append(Descriptor(
+            f"AUTOCORR3D {index:02d}", round(float(value), 6), GEOMETRICAL, "",
+            "RDKit's AUTOCORR3D vector, in RDKit's own order",
+        ))
+    return rows
+
+
+def electrostatic(mol) -> list[Descriptor]:
+    """The Gasteiger charges, and the surface area binned by them."""
+    from rdkit import Chem
+    from rdkit.Chem import AllChem, rdMolDescriptors
+
+    rows: list[Descriptor] = []
+    source = "RDKit, Gasteiger charges"
+
+    def add(name, value, unit=""):
+        rows.append(Descriptor(name, value, ELECTROSTATIC, unit, source))
+
+    charged = Chem.Mol(mol)
+    try:
+        AllChem.ComputeGasteigerCharges(charged)
+        charges = []
+        for atom in charged.GetAtoms():
+            try:
+                value = atom.GetDoubleProp("_GasteigerCharge")
+            except KeyError:
+                continue
+            if math.isfinite(value):
+                charges.append(float(value))
+    except Exception:  # noqa: BLE001 - reported as an empty group, not a crash
+        charges = []
+
+    if charges:
+        add("Gasteiger charge, minimum", round(min(charges), 6), "e")
+        add("Gasteiger charge, maximum", round(max(charges), 6), "e")
+        add("Gasteiger charge, mean", round(sum(charges) / len(charges), 6), "e")
+        add("Gasteiger charge, mean absolute",
+            round(sum(abs(value) for value in charges) / len(charges), 6), "e")
+    else:
+        for name in ("Gasteiger charge, minimum", "Gasteiger charge, maximum",
+                     "Gasteiger charge, mean", "Gasteiger charge, mean absolute"):
+            add(name, None, "e")
+
+    # PEOE_VSA: the surface area in bins of the Gasteiger charge of the atom it
+    # belongs to. This RDKit exposes the family as one vector, not as PEOE_VSA1
+    # and so on, so the bins are numbered here in the order RDKit returns them.
+    try:
+        bins = list(rdMolDescriptors.PEOE_VSA_(charged))
+    except Exception:  # noqa: BLE001
+        bins = []
+    for index in range(14):
+        value = round(float(bins[index]), 6) if index < len(bins) else None
+        rows.append(Descriptor(f"PEOE_VSA{index + 1}", value, ELECTROSTATIC, "A**2",
+                               "RDKit, surface area in Gasteiger-charge bins"))
+    return rows
+
+
+def surface(mol) -> list[Descriptor]:
+    """The rest of RDKit's VSA family, and Labute's approximate surface area."""
+    from rdkit.Chem import rdMolDescriptors
+
+    rows: list[Descriptor] = []
+
+    def add(name, value, where):
+        rows.append(Descriptor(name, value, SURFACE, "A**2", where))
+
+    for family, count, where in (
+        ("SlogP_VSA", 12, "RDKit, surface area in bins of the atom's logP contribution"),
+        ("SMR_VSA", 10, "RDKit, surface area in bins of the atom's molar refractivity"),
+    ):
+        function = getattr(rdMolDescriptors, f"{family}_", None)
+        bins = []
+        if function is not None:
+            try:
+                bins = list(function(mol))
+            except Exception:  # noqa: BLE001
+                bins = []
+        for index in range(count):
+            value = round(float(bins[index]), 6) if index < len(bins) else None
+            add(f"{family}{index + 1}", value, where)
+
+    try:
+        asa = round(float(rdMolDescriptors.CalcLabuteASA(mol)), 6)
+    except Exception:  # noqa: BLE001
+        asa = None
+    rows.append(Descriptor("Labute ASA", asa, SURFACE, "A**2",
+                           "RDKit, Labute's approximate surface area"))
+    return rows
+
+
+def _embedded(mol):
+    """A conformer generated here, or None when RDKit cannot make one."""
+    from rdkit import Chem
+    from rdkit.Chem import AllChem
+
+    try:
+        work = Chem.AddHs(Chem.Mol(mol))
+        params = AllChem.ETKDGv3()
+        params.randomSeed = EMBED_SEED
+        if AllChem.EmbedMolecule(work, params) != 0:
+            return None
+        return work
+    except Exception:  # noqa: BLE001 - a geometry that cannot be embedded is a fact
+        return None
+
+
+def geometry_rows(mol, atoms) -> tuple[list[Descriptor], str]:
+    """The geometrical rows, and the sentence saying which conformation they mean.
+
+    A flat geometry (every z is 0, which is what a drawing looks like) has no
+    shape to measure, so a conformation is generated at a fixed seed and the
+    note says so. A real 3D geometry is measured as it stands. The two are never
+    mixed silently: whichever it is, the page says which.
+    """
+    has_3d = any(abs(float(atom.z)) > 0.0 for atom in atoms)
+    if has_3d:
+        return geometrical(mol), (
+            "The geometrical descriptors are measured on the 3D geometry as it is "
+            "in the table, not on an optimised structure."
+        )
+    work = _embedded(mol)
+    if work is None:
+        return [], (
+            "The geometrical descriptors are missing: this geometry has no 3D "
+            "coordinates (every z is 0) and RDKit could not generate a "
+            "conformation from it."
+        )
+    return geometrical(work), (
+        "This geometry has no 3D coordinates (every z is 0), so the geometrical "
+        "descriptors were computed on a conformation generated here with ETKDG at "
+        f"a fixed seed ({EMBED_SEED:#x}), hydrogens added. They describe that "
+        "generated conformation, not a geometry you loaded."
+    )
+
+
 def quantum(orbitals=None, gap=None, energy_eh=None, dipole=None) -> list[Descriptor]:
     """The quantum descriptors, from what the run printed.
 
@@ -388,7 +572,13 @@ def for_molecule(atoms, bonds=None, charge: int = 0, orbitals=None, gap=None,
         # offered when a run has produced them.
         result.rows = quantum(orbitals, gap, energy_eh, dipole)
         return result
-    result.rows = (constitutional(prepared.mol) + topological(prepared.mol)
+    shape_rows, shape_note = geometry_rows(prepared.mol, atoms)
+    result.geometry_note = shape_note
+    result.rows = (constitutional(prepared.mol)
+                   + topological(prepared.mol)
+                   + shape_rows
+                   + electrostatic(prepared.mol)
+                   + surface(prepared.mol)
                    + quantum(orbitals, gap, energy_eh, dipole))
     return result
 
@@ -504,8 +694,8 @@ def _bond_counts(mol) -> dict[str, int]:
 # the export
 # ----------------------------------------------------------------------
 def qspr_columns(rows: list[Descriptor]) -> list[Descriptor]:
-    """The columns of the QSPR row: constitutional, topological, then quantum."""
-    order = {CONSTITUTIONAL: 0, TOPOLOGICAL: 1, QUANTUM: 2}
+    """The columns of the QSPR row, in the order the groups are listed."""
+    order = {key: index for index, (key, _label) in enumerate(GROUPS)}
     indexed = list(enumerate(rows))
     indexed.sort(key=lambda pair: (order.get(pair[1].group, 9), pair[0]))
     return [row for _index, row in indexed]
@@ -540,6 +730,10 @@ def _format_value(row: Descriptor) -> str:
         return ""
     value = row.value
     if isinstance(value, float):
+        if value == 0.0:
+            # A charge of -0 and a charge of 0 are the same number; only one of
+            # them reads like a number on a page.
+            value = 0.0
         return f"{value:.6g}"
     return str(value)
 

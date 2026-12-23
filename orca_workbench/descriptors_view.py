@@ -94,6 +94,17 @@ class DescriptorsDialog(QDialog):
         self.bonds_label.setWordWrap(True)
         self.bonds_label.setObjectName("summaryNote")
         layout.addWidget(self.bonds_label)
+        # Which conformation the geometrical numbers describe: the loaded one or
+        # one generated here. Never left to be guessed.
+        self.geometry_label = QLabel("")
+        self.geometry_label.setWordWrap(True)
+        self.geometry_label.setObjectName("summaryNote")
+        layout.addWidget(self.geometry_label)
+        # What the surface group actually holds, said once, in one line.
+        self.surface_label = QLabel(descriptors.SURFACE_NOTE)
+        self.surface_label.setWordWrap(True)
+        self.surface_label.setObjectName("summaryNote")
+        layout.addWidget(self.surface_label)
         self.quantum_label = QLabel("")
         self.quantum_label.setWordWrap(True)
         self.quantum_label.setObjectName("summaryNote")
@@ -119,6 +130,7 @@ class DescriptorsDialog(QDialog):
         layout.addLayout(buttons)
 
         self.group_box.currentIndexChanged.connect(self.fill_table)
+        self.group_box.currentIndexChanged.connect(self._update_notes)
         self.search_edit.textChanged.connect(self.fill_table)
         self.export_button.clicked.connect(self.export_csv)
         self.recompute_button.clicked.connect(self.recompute)
@@ -135,19 +147,45 @@ class DescriptorsDialog(QDialog):
         self.problem_label.setVisible(bool(self.result_set.problem))
         self.bonds_label.setText(self.result_set.note)
         self.bonds_label.setVisible(bool(self.result_set.note))
+        self.geometry_label.setText(self.result_set.geometry_note)
+        self.surface_label.setVisible(
+            self.result_set.usable and bool(self.result_set.of(descriptors.SURFACE))
+        )
+        self._update_notes()
         self.export_button.setEnabled(self.result_set.usable)
         if self.result_set.usable and self.result_set.quantum_note:
             # A run is there, but it was on another geometry: say so instead of
             # putting its numbers beside this molecule's structure.
             self.quantum_label.setText(self.result_set.quantum_note)
-            self.quantum_label.show()
         elif self.result_set.usable and self.result_set.quantum_empty:
             self.quantum_label.setText(NO_QUANTUM_NOTE)
-            self.quantum_label.show()
         else:
             self.quantum_label.setText("")
-            self.quantum_label.hide()
+        self._update_notes()
         self.fill_table()
+
+    def _update_notes(self) -> None:
+        """Show each group's note only when that group is on screen.
+
+        The bonds note is about the molecule, so it is always there; the others
+        explain columns that are not visible when another group is picked, and
+        three paragraphs of explanation above an unrelated table is noise.
+        """
+        group = self.group_box.currentData() or ""
+        everything = not group
+        self.geometry_label.setVisible(
+            bool(self.geometry_label.text())
+            and (everything or group == descriptors.GEOMETRICAL)
+        )
+        self.surface_label.setVisible(
+            self.result_set is not None and self.result_set.usable
+            and bool(self.result_set.of(descriptors.SURFACE))
+            and (everything or group == descriptors.SURFACE)
+        )
+        self.quantum_label.setVisible(
+            bool(self.quantum_label.text())
+            and (everything or group == descriptors.QUANTUM)
+        )
 
     def visible_rows(self) -> list[descriptors.Descriptor]:
         if self.result_set is None:

@@ -1,4 +1,4 @@
-# ORCA Workbench 1.6.0
+# ORCA Workbench 1.6.1
 
 One file. Double-click `ORCAWorkbench.exe`. No Python needed.
 
@@ -29,6 +29,37 @@ A single window for running ORCA 7 jobs on a molecule you already have as an
   the input, and after a job the coordinates ORCA reports are sent over.
 - The window is bold throughout, and it opens at a size that fits the screen it
   launches on, remembering the size and place you leave it at.
+
+## New in 1.6.1: geometrical, electrostatic and surface descriptors
+
+The Descriptors page now carries all seven of the usual descriptor families, in
+six selectable groups. The three new ones:
+
+- **Geometrical**, from the 3D shape: PMI1, PMI2, PMI3 and their ratios NPR1 and
+  NPR2, radius of gyration, asphericity, eccentricity, spherocity index,
+  inertial shape factor, PBF (plane of best fit), and RDKit's 3D autocorrelation
+  vector (80 values, numbered because RDKit publishes no name for each).
+- **Electrostatic**: the Gasteiger partial charge, with its minimum, maximum,
+  mean and mean absolute value, and the PEOE_VSA family, which is the molecular
+  surface area in bins of that charge.
+- **Surface area (VSA)**: the SlogP_VSA and SMR_VSA families, which are the same
+  surface area binned by each atom's contribution to logP and to molar
+  refractivity, plus Labute's approximate surface area.
+
+Two things are said on the page rather than left to be assumed:
+
+- **Which conformation the geometrical numbers describe.** A real 3D geometry is
+  measured as it stands. A flat drawing (every z is 0) has no shape to measure,
+  so a conformation is generated with ETKDG at a fixed seed, hydrogens added,
+  and the page says so in a line of its own. The same flat geometry always gives
+  the same numbers.
+- **What the surface group actually contains.** RDKit has no Stanton-Smith CPSA
+  set, so the group is not called that; it holds RDKit's VSA families and
+  Labute's approximate area, and the page says so in one line.
+
+The QSPR export carries the new columns in the same single row, in group order,
+and a molecule with no 3D coordinates still exports its 2D and charge
+descriptors. Nothing else in the program changed.
 
 ## New in 1.6.0: molecular descriptors, and a QSPR row to export
 

@@ -182,7 +182,8 @@ class MoleculeTests(unittest.TestCase):
         result = self.result(SMILES["ethanol"])
         groups = {row.group for row in result.rows}
         self.assertEqual(groups, {descriptors.CONSTITUTIONAL, descriptors.TOPOLOGICAL,
-                                  descriptors.QUANTUM})
+                                  descriptors.GEOMETRICAL, descriptors.ELECTROSTATIC,
+                                  descriptors.SURFACE, descriptors.QUANTUM})
         self.assertGreater(len(result.of(descriptors.CONSTITUTIONAL)), 20)
         self.assertGreater(len(result.of(descriptors.TOPOLOGICAL)), 20)
         self.assertTrue(all(row.name for row in result.rows))
@@ -307,6 +308,127 @@ class QuantumTests(unittest.TestCase):
         self.assertFalse(result.of(descriptors.CONSTITUTIONAL)[0].empty)
 
 
+class GeometricalTests(unittest.TestCase):
+    """The 3D shape group: values, the fixed seed, and the flat-geometry note."""
+
+    def result(self, smiles: str):
+        return descriptors.for_molecule(atoms_from_smiles(smiles), None, 0,
+                                        name=smiles)
+
+    def test_benzene_is_flat_and_its_two_first_moments_are_equal(self):
+        result = self.result(SMILES["benzene"])
+        self.assertEqual(result.problem, "")
+        # A hexagon has two equal moments of inertia about the ring plane.
+        self.assertAlmostEqual(value_of(result, "PMI1"), value_of(result, "PMI2"),
+                               delta=abs(value_of(result, "PMI1")) * 0.08)
+        self.assertLess(value_of(result, "Spherocity index"), 0.05)
+        self.assertLess(value_of(result, "PBF (plane of best fit)"), 0.05)
+        self.assertGreater(value_of(result, "PMI3"), value_of(result, "PMI2"))
+
+    def test_ethanol_shape_values(self):
+        result = self.result(SMILES["ethanol"])
+        # Pinned from RDKit on the same fixed conformation the test builds.
+        self.assertAlmostEqual(value_of(result, "Radius of gyration"), 1.182945,
+                               places=4)
+        self.assertGreater(value_of(result, "NPR1"), 0.0)
+        self.assertLess(value_of(result, "NPR1"), value_of(result, "NPR2"))
+        self.assertLessEqual(value_of(result, "NPR2"), 1.000001)
+
+    def test_the_autocorrelation_vector_is_80_values(self):
+        result = self.result(SMILES["ethanol"])
+        rows = [row for row in result.rows if row.name.startswith("AUTOCORR3D")]
+        self.assertEqual(len(rows), 80)
+        self.assertEqual(rows[0].name, "AUTOCORR3D 01")
+        self.assertEqual(rows[-1].name, "AUTOCORR3D 80")
+        self.assertTrue(all(row.group == descriptors.GEOMETRICAL for row in rows))
+
+    def flat_molfile(self, smiles: str) -> str:
+        """A molfile with every z at 0, which is what a drawing looks like.
+
+        The atom block starts on the fifth line, and in a V2000 atom line the x,
+        y and z fields are ten columns each, so the z field is [20:30].
+        """
+        block = molfile_of(smiles)
+        lines = block.splitlines()
+        counts = next(index for index, line in enumerate(lines) if "V2000" in line)
+        atom_count = int(lines[counts][0:3])
+        for offset in range(counts + 1, counts + 1 + atom_count):
+            line = lines[offset]
+            lines[offset] = line[:20] + "    0.0000" + line[30:]
+        return "\n".join(lines) + "\n"
+
+    def test_a_flat_geometry_gets_a_generated_conformation_and_says_so(self):
+        record = parse_molfile(self.flat_molfile(SMILES["ethanol"]))[0]
+        self.assertTrue(all(atom.z == 0.0 for atom in record.atoms))
+        result = descriptors.for_molecule(list(record.atoms), record.bond_list, 0)
+        self.assertEqual(result.problem, "")
+        self.assertIn("no 3D coordinates", result.geometry_note)
+        self.assertIn("generated here with ETKDG", result.geometry_note)
+        self.assertIn("fixed seed", result.geometry_note)
+        # The numbers are there, from that conformation.
+        self.assertGreater(value_of(result, "Radius of gyration"), 0.0)
+
+    def test_the_same_flat_geometry_always_gives_the_same_numbers(self):
+        # The bonds come from the file here: a flat geometry has no 3D shape for
+        # perception to work from, and the point of this test is the seed.
+        record = parse_molfile(self.flat_molfile(SMILES["aspirin"]))[0]
+        first = descriptors.for_molecule(list(record.atoms), record.bond_list, 0)
+        second = descriptors.for_molecule(list(record.atoms), record.bond_list, 0)
+        for name in ("PMI1", "PMI2", "PMI3", "NPR1", "Radius of gyration",
+                     "Asphericity", "AUTOCORR3D 01", "AUTOCORR3D 40"):
+            self.assertAlmostEqual(value_of(first, name), value_of(second, name),
+                                   places=9, msg=name)
+
+    def test_a_3d_geometry_is_measured_as_it_stands(self):
+        result = self.result(SMILES["ethanol"])
+        self.assertIn("as it is in the table", result.geometry_note)
+        self.assertNotIn("generated here", result.geometry_note)
+
+
+class ElectrostaticTests(unittest.TestCase):
+    """The charges, and the surface area binned by them."""
+
+    def setUp(self):
+        self.result = descriptors.for_molecule(atoms_from_smiles(SMILES["ethanol"]),
+                                               None, 0)
+
+    def test_the_charges_are_reported(self):
+        self.assertLess(value_of(self.result, "Gasteiger charge, minimum"), 0.0)
+        self.assertGreater(value_of(self.result, "Gasteiger charge, maximum"), 0.0)
+        # The Gasteiger charges of a neutral molecule sum to zero, so the mean
+        # over its atoms is zero too, and the mean absolute value is not.
+        self.assertAlmostEqual(value_of(self.result, "Gasteiger charge, mean"), 0.0,
+                               places=4)
+        self.assertGreater(value_of(self.result, "Gasteiger charge, mean absolute"), 0.0)
+
+    def test_the_peoe_bins_sum_to_the_surface_area(self):
+        bins = [row.value for row in self.result.rows
+                if row.name.startswith("PEOE_VSA")]
+        self.assertEqual(len(bins), 14)
+        total = sum(value for value in bins if value is not None)
+        # Every VSA family partitions the same surface, so the three sums agree.
+        for family, count in (("SlogP_VSA", 12), ("SMR_VSA", 10)):
+            other = sum(row.value for row in self.result.rows
+                        if row.name.startswith(family) and row.value is not None)
+            self.assertAlmostEqual(other, total, places=4, msg=family)
+            self.assertEqual(len([row for row in self.result.rows
+                                  if row.name.startswith(family)]), count)
+        self.assertGreater(total, 0.0)
+
+    def test_labute_area_is_reported_and_near_the_vsa_sum(self):
+        bins = sum(row.value for row in self.result.rows
+                   if row.name.startswith("PEOE_VSA") and row.value is not None)
+        labute = value_of(self.result, "Labute ASA")
+        self.assertGreater(labute, 0.0)
+        self.assertAlmostEqual(labute / bins, 1.0, delta=0.15)
+
+    def test_the_surface_group_is_labelled_for_what_it_holds(self):
+        self.assertIn("Stanton-Smith", descriptors.SURFACE_NOTE)
+        self.assertIn("not in RDKit", descriptors.SURFACE_NOTE)
+        labels = dict(descriptors.GROUPS)
+        self.assertEqual(labels[descriptors.SURFACE], "Surface area (VSA)")
+
+
 class CsvTests(unittest.TestCase):
     """The QSPR row: one header, one line, quantum last, blanks not zeros."""
 
@@ -342,6 +464,23 @@ class CsvTests(unittest.TestCase):
             descriptors.csv_row(self.plain.rows, "water"))))
         index = header.index("Molecular formula")
         self.assertEqual(row[index], "H2O")
+
+    def test_the_new_groups_are_in_the_same_row(self):
+        header = next(csv.reader(io.StringIO(descriptors.csv_header(self.plain.rows))))
+        row = next(csv.reader(io.StringIO(
+            descriptors.csv_row(self.plain.rows, "water"))))
+        self.assertEqual(len(header), len(row))
+        for name in ("PMI1", "Radius of gyration", "AUTOCORR3D 80",
+                     "Gasteiger charge, mean", "PEOE_VSA14", "SlogP_VSA12",
+                     "SMR_VSA10", "Labute ASA"):
+            self.assertTrue(any(title == name or title.startswith(name + " (")
+                                for title in header), name)
+        # Quantum columns are still last.
+        quantum_names = {row_.name for row_ in self.plain.quantum_rows()}
+        positions = [index for index, title in enumerate(header)
+                     if any(title.startswith(name + " (") or title == name
+                            for name in quantum_names)]
+        self.assertEqual(min(positions), len(header) - len(positions))
 
     def test_a_name_with_a_comma_is_quoted(self):
         text = descriptors.csv_text(self.plain.rows, "water, pure")
@@ -414,8 +553,12 @@ class WindowTests(unittest.TestCase):
         self.assertEqual(dialog.table.item(dialog.table.rowCount() - 1, 1).text(), "")
         dialog.sort_by(1)  # the same column again: reversed
         self.app.processEvents()
-        # Aspirin's Wiener index, 850, is the largest number in the table.
-        self.assertEqual(dialog.table.item(0, 1).text(), "850")
+        # Reversed, the first row is the largest number in the table, whatever
+        # that is: compared as a number, not as text.
+        numbers = [row.value for row in dialog.result_set.rows
+                   if isinstance(row.value, (int, float))]
+        self.assertAlmostEqual(float(dialog.table.item(0, 1).text()),
+                               float(max(numbers)), places=3)
         self.assertEqual(dialog.table.item(dialog.table.rowCount() - 1, 1).text(), "")
         dialog.close()
 

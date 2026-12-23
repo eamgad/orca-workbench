@@ -247,6 +247,7 @@ def selftest(argv: list[str] | None = None) -> int:
              Atom("H", 0.0, -0.7572, -0.4692)]
     descriptor_set = descriptor_module.for_molecule(water, None, 0, name="selftest")
     descriptor_rows = len(descriptor_set.rows)
+    descriptor_groups = len({row.group for row in descriptor_set.rows})
     descriptor_problem = descriptor_set.problem
     formula = ""
     for row in descriptor_set.rows:
@@ -280,6 +281,7 @@ def selftest(argv: list[str] | None = None) -> int:
         f"orbital_plot={orbital_ink}px",
         f"rdkit={rdkit_version}",
         f"descriptors={descriptor_rows}",
+        f"descriptor_groups={descriptor_groups}",
         f"descriptor_formula={formula or descriptor_problem[:24] or 'none'}",
     ]
     print("SELFTEST OK | " + " | ".join(parts))
