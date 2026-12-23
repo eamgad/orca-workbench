@@ -6,8 +6,8 @@ import os
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
-    QAbstractItemView, QDialog, QFileDialog, QHBoxLayout, QLabel, QMessageBox,
-    QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout,
+    QAbstractItemView, QDialog, QDoubleSpinBox, QFileDialog, QHBoxLayout, QLabel,
+    QMessageBox, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout,
 )
 
 from . import analysis, geometry, parser as orca_parser, spectra
@@ -81,6 +81,11 @@ class AnalysisDialog(QDialog):
         # the window, since GOAT writes the geometries to a file beside the log.
         self.load_geometry = load_geometry
         self.section = section
+        # The plot payload the section carries; replaced when the conformer
+        # temperature changes, without rebuilding the section.
+        self.spectrum_payload = section.spectrum_payload
+        self.note_label = None
+        self.temperature_spin = None
         self.output_path = output_path
         self.orca_paths = list(orca_paths or [])
         self.output_text = output_text or ""
@@ -127,6 +132,26 @@ class AnalysisDialog(QDialog):
             self.spectrum_message.setObjectName("analysisMissing")
             self.spectrum_message.hide()
             layout.addWidget(self.spectrum_message)
+        if section.key == analysis.CONFORMERS and section.population_payload:
+            # The populations depend on the temperature, and the one ORCA used
+            # is not necessarily the one you want to read them at.
+            temperature_row = QHBoxLayout()
+            temperature_row.addWidget(QLabel("Boltzmann temperature (K)"))
+            self.temperature_spin = QDoubleSpinBox()
+            self.temperature_spin.setDecimals(2)
+            self.temperature_spin.setRange(1.0, 2000.0)
+            self.temperature_spin.setSingleStep(5.0)
+            self.temperature_spin.setValue(section.temperature)
+            self.temperature_spin.setToolTip(
+                "The last column and the population plot are computed here at "
+                "this temperature from ORCA's relative energies. ORCA's own "
+                "columns stay at its ensemble temperature."
+            )
+            self.temperature_spin.valueChanged.connect(self.change_temperature)
+            temperature_row.addWidget(self.temperature_spin)
+            temperature_row.addStretch(1)
+            layout.addLayout(temperature_row)
+
         if section.key == analysis.CONFORMERS and self.load_geometry is not None:
             row = QHBoxLayout()
             self.conformer_button = QPushButton("Load the selected conformer…")
@@ -202,6 +227,39 @@ class AnalysisDialog(QDialog):
             note.setWordWrap(True)
             note.setObjectName("summaryNote")
             layout.addWidget(note)
+            self.note_label = note
+
+    # -- the conformer temperature -------------------------------------
+    def change_temperature(self, value: float) -> None:
+        """Recompute the Boltzmann column, the note and the plot at this T."""
+        payload = self.section.population_payload
+        if not payload or not self.tables:
+            return
+        indices, energies, degeneracies, ensemble = payload
+        shares = analysis.boltzmann_populations(energies, degeneracies, value)
+        table = self.tables[0]
+        column = table.columnCount() - 1
+        by_index = dict(zip(indices, shares))
+        for row in range(table.rowCount()):
+            key_item = table.item(row, 0)
+            if key_item is None:
+                continue
+            try:
+                index = int(key_item.text())
+            except ValueError:
+                continue
+            share = by_index.get(index)
+            item = table.item(row, column)
+            if share is not None and item is not None:
+                item.setText(f"{share:.2f}")
+                item.number = float(f"{share:.2f}")
+        header = table.horizontalHeaderItem(column)
+        if header is not None:
+            header.setText(f"Boltzmann % at {value:g} K")
+        if self.note_label is not None:
+            self.note_label.setText(
+                analysis.conformer_note(ensemble, len(indices), value))
+        self.spectrum_payload = analysis.conformer_spectrum(indices, shares, value)
 
     # -- the plot ------------------------------------------------------
     def make_spectrum_window(self):
@@ -227,7 +285,7 @@ class AnalysisDialog(QDialog):
             return SpectrumWindow(spectrum, self)
 
         if section.spectrum_kind in ("mass", "conformers"):
-            spectrum = section.spectrum_payload
+            spectrum = self.spectrum_payload
             if spectrum is None or not spectrum.peaks:
                 self.spectrum_message.setText(
                     "There is nothing to draw in this view."
@@ -455,9 +513,9 @@ class FukuiDialog(QDialog):
         self.state_label.setObjectName("summaryNote")
         layout.addWidget(self.state_label)
 
-        self.table = QTableWidget(0, 7)
+        self.table = QTableWidget(0, 8)
         self.table.setHorizontalHeaderLabels(
-            ["Atom", "Element", "q(N)", "q(N-1)", "q(N+1)", "f-", "f+"]
+            ["Atom", "Element", "q(N)", "q(N-1)", "q(N+1)", "f-", "f+", "f0"]
         )
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.table.setAlternatingRowColors(True)
@@ -467,7 +525,8 @@ class FukuiDialog(QDialog):
         self.note = QLabel(
             "f- = q(N) - q(N-1) (electrophilic attack), f+ = q(N+1) - q(N) "
             "(nucleophilic attack), f0 = (f+ + f-)/2, all from Mulliken charges. "
-            "The largest value of each column is marked in bold."
+            "The largest value in each of those three columns is marked with a "
+            "yellow background; a tie marks every atom that shares it."
         )
         self.note.setWordWrap(True)
         self.note.setObjectName("summaryNote")
@@ -546,7 +605,8 @@ class FukuiDialog(QDialog):
             f_plus = q_plus.charge - q0.charge
             rows.append((str(index), q0.symbol, f"{q0.charge:.6f}",
                          f"{q_minus.charge:.6f}", f"{q_plus.charge:.6f}",
-                         f"{f_minus:.6f}", f"{f_plus:.6f}"))
+                         f"{f_minus:.6f}", f"{f_plus:.6f}",
+                         f"{(f_minus + f_plus) / 2.0:.6f}"))
         self.table.setRowCount(0)
         for row in rows:
             position = self.table.rowCount()
@@ -555,7 +615,7 @@ class FukuiDialog(QDialog):
                 item = QTableWidgetItem(text)
                 self.table.setItem(position, column, item)
         self.table.resizeColumnsToContents()
-        for column in (5, 6):
+        for column in (5, 6, 7):
             values = []
             for position, row in enumerate(rows):
                 try:

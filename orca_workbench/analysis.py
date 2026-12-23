@@ -47,6 +47,10 @@ class AnalysisSection:
     # in the log itself.
     file_kind: str = ""
     file_name: str = ""
+    # The temperature the populations were computed at, and the numbers needed
+    # to compute them again when the view's temperature box is changed.
+    temperature: float = DEFAULT_POPULATION_TEMPERATURE
+    population_payload: object = None
 
     @property
     def present(self) -> bool:
@@ -361,23 +365,42 @@ def conformers(text: str, temperature: float = DEFAULT_POPULATION_TEMPERATURE
          f"{conformer.cumulative:.2f}", f"{share:.2f}")
         for conformer, share in zip(ensemble.conformers, ours)
     )
-    peaks = tuple(
-        spectra.Peak(conformer.index + 1, share, str(conformer.index))
-        for conformer, share in zip(ensemble.conformers, ours) if share > 0.0
+    indices = tuple(conformer.index for conformer in ensemble.conformers)
+    spectrum = conformer_spectrum(indices, ours, temperature)
+    note = conformer_note(ensemble, len(energies), temperature)
+    return AnalysisSection(
+        CONFORMERS, "Conformer Analysis",
+        headers=("Conformer", "Energy (kcal/mol)", "Degeneracy", "ORCA % total",
+                 "ORCA % cumulative", f"Boltzmann % at {temperature:g} K"),
+        rows=rows, note=note, spectrum_kind="conformers",
+        spectrum_payload=spectrum, temperature=temperature,
+        population_payload=(indices, tuple(energies), tuple(degeneracies), ensemble),
     )
-    spectrum = spectra.Spectrum(
+
+
+def conformer_spectrum(indices, shares, temperature: float):
+    """The population sticks, so a new temperature redraws the same plot."""
+    peaks = tuple(
+        spectra.Peak(index + 1, share, str(index))
+        for index, share in zip(indices, shares) if share > 0.0
+    )
+    return spectra.Spectrum(
         title="Conformer populations",
         x_label="Conformer",
         y_label="Population (%)",
         peaks=peaks,
-        x_range=(0.0, float(len(energies)) + 1.0),
+        x_range=(0.0, float(len(indices)) + 1.0),
         caption=(
-            f"Boltzmann populations of the {len(energies)} conformers GOAT found, "
+            f"Boltzmann populations of the {len(indices)} conformers GOAT found, "
             f"computed here at {temperature:g} K from ORCA's relative energies."
         ),
     )
+
+
+def conformer_note(ensemble, count: int, temperature: float) -> str:
+    """The line under the table, rewritten when the temperature changes."""
     note = (
-        f"{len(energies)} conformers. ORCA's own shares are at its ensemble "
+        f"{count} conformers. ORCA's own shares are at its ensemble "
         f"temperature ({ensemble.temperature:g} K) and are printed in the output; "
         f"the last column is the Boltzmann share computed here at {temperature:g} K "
         "from the same relative energies and degeneracies."
@@ -392,13 +415,7 @@ def conformers(text: str, temperature: float = DEFAULT_POPULATION_TEMPERATURE
     if ensemble.ensemble_file:
         note += (" The geometries are in " + ensemble.ensemble_file +
                  " beside the output, one per conformer in this order.")
-    return AnalysisSection(
-        CONFORMERS, "Conformer Analysis",
-        headers=("Conformer", "Energy (kcal/mol)", "Degeneracy", "ORCA % total",
-                 "ORCA % cumulative", f"Boltzmann % at {temperature:g} K"),
-        rows=rows, note=note, spectrum_kind="conformers",
-        spectrum_payload=spectrum,
-    )
+    return note
 
 
 def fukui(text: str) -> AnalysisSection:

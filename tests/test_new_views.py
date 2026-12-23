@@ -175,6 +175,29 @@ class ConformerTests(unittest.TestCase):
         section = analysis.conformers(GOAT_OUT, temperature=350.0)
         self.assertIn("350 K", section.headers[-1])
 
+    def test_the_temperature_box_recomputes_the_column(self):
+        from PySide6.QtWidgets import QApplication
+
+        from orca_workbench.app import build_app
+        from orca_workbench.analysis_view import AnalysisDialog
+
+        build_app([])
+        QApplication.instance() or QApplication([])
+        section = analysis.section(analysis.CONFORMERS, GOAT_OUT)
+        dialog = AnalysisDialog(section, output_text=GOAT_OUT)
+        self.assertIsNotNone(dialog.temperature_spin)
+        self.assertAlmostEqual(dialog.temperature_spin.value(), 298.15)
+        cold = float(dialog.tables[0].item(0, 5).text())
+        dialog.temperature_spin.setValue(1000.0)
+        warm = float(dialog.tables[0].item(0, 5).text())
+        # Hotter means flatter: the lowest conformer holds less of the ensemble.
+        self.assertLess(warm, cold)
+        self.assertIn("1000 K", dialog.tables[0].horizontalHeaderItem(5).text())
+        self.assertIn("1000 K", dialog.note_label.text())
+        # And the plot that the button draws carries the new temperature too.
+        self.assertIn("1000 K", dialog.spectrum_payload.caption)
+        dialog.close()
+
     def test_no_goat_table_says_which_job_makes_one(self):
         section = analysis.section(analysis.CONFORMERS, WATER_OUT)
         self.assertFalse(section.present)
@@ -208,6 +231,10 @@ class FukuiTests(unittest.TestCase):
         # f+ = q(N+1) - q(N): -0.433606 - (-0.293606) = -0.140000
         self.assertEqual(dialog.table.item(0, 5).text(), "-0.150000")
         self.assertEqual(dialog.table.item(0, 6).text(), "-0.140000")
+        # f0 = (f+ + f-)/2: (-0.150000 + -0.140000)/2 = -0.145000
+        self.assertEqual(dialog.table.columnCount(), 8)
+        self.assertEqual(dialog.table.horizontalHeaderItem(7).text(), "f0")
+        self.assertEqual(dialog.table.item(0, 7).text(), "-0.145000")
         # The largest f- is a hydrogen (0.075000, against -0.150000 on the
         # oxygen), so the hydrogens' cells are the marked ones. The window's
         # font is bold throughout, so the mark is a background colour.
