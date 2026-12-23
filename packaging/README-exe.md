@@ -52,6 +52,13 @@ error itself was invisible.
 - A finished calculation states how many atoms it used: "Calculated from three
   states, 20 atoms in each."
 
+The folder search reads every `.out` file in the folder, not the first two
+hundred: a cation that sorts late is found in a big folder. Only a file over
+64 MB is skipped, and the note says so, since a single-point output is a few
+hundred kilobytes. The search note also stays on the page: choosing a file by
+hand no longer replaces it, so what the folder held is still readable after a
+file has been picked.
+
 ## New in 1.8.8: the candidates are a list you can click, and the search says what it left out and why
 
 **The cation and anion candidates are on the page.** They used to sit behind a

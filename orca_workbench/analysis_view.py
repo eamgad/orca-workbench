@@ -17,6 +17,11 @@ from .orbital_window import OrbitalWindow
 from .spectrum_window import SpectrumWindow
 
 
+# A single-point ORCA output is a few hundred kilobytes. A file past this is
+# not one, and the search skips it rather than reading it to find out.
+LARGEST_READ = 64 * 1024 * 1024
+
+
 class _Item(QTableWidgetItem):
     """A cell that sorts as a number when it holds one, as text otherwise."""
 
@@ -722,7 +727,7 @@ class FukuiDialog(QDialog):
         seen = {"cation": 0, "anion": 0}
         dropped: dict[str, list[tuple[str, str]]] = {"cation": [], "anion": []}
         unread: list[str] = []
-        note = ""
+        too_big: list[str] = []
         scanned = 0
         for name in sorted(os.listdir(folder)):
             if not name.lower().endswith(".out"):
@@ -739,9 +744,15 @@ class FukuiDialog(QDialog):
                     )
                 continue
             scanned += 1
-            if scanned > 200:
-                note = "only the first 200 .out files in the folder were read"
-                break
+            try:
+                size = os.path.getsize(path)
+            except OSError:
+                size = 0
+            if size > LARGEST_READ:
+                # A single-point output is a few hundred kilobytes; a file this
+                # big is not one, and reading it would only slow the search.
+                too_big.append(name)
+                continue
             try:
                 with open(path, "r", encoding="utf-8", errors="replace") as handle:
                     text = handle.read()
@@ -772,13 +783,13 @@ class FukuiDialog(QDialog):
         self.anion_candidates = anions
 
         where = os.path.basename(folder.rstrip(os.sep)) or folder
-        tally = self._search_sentence(where, seen, dropped, unread, note,
+        tally = self._search_sentence(where, seen, dropped, unread, too_big,
                                       len(cations), len(anions))
         both = len(cations) == 1 and len(anions) == 1
         if both:
             self.load_state("cation", cations[0]["path"])
             self.load_state("anion", anions[0]["path"])
-            extra = self._drops_only(seen, dropped, unread, note,
+            extra = self._drops_only(seen, dropped, unread, too_big,
                                      {"cation": len(cations),
                                       "anion": len(anions)})
             self.scan_message.setText(
@@ -792,11 +803,11 @@ class FukuiDialog(QDialog):
             return
         self.fill_candidate_box(self.cation_box, cations)
         self.fill_candidate_box(self.anion_box, anions)
-        # One copy of the sentence, on the status line directly above the two
-        # lists, rather than the same words twice on the page.
-        self.scan_message.setText("")
+        # The note under the buttons, where it stays: the status line changes
+        # as files are chosen, and the search result must survive that.
+        self.scan_message.setText(tally)
+        self.scan_message.show()
         self.update_state_line()
-        self.state_label.setText(self.state_label.text() + " " + tally)
 
     @staticmethod
     def _why_not_the_same_atoms(found: list[str], wanted: list[str]) -> str:
@@ -838,16 +849,17 @@ class FukuiDialog(QDialog):
                     f"{self._plural(seen[side], 'output')} read charge {sign}")
         return head + ": " + self._drop_phrases(dropped[side])
 
-    def _extra_notes(self, unread, note) -> list[str]:
+    def _extra_notes(self, unread, too_big) -> list[str]:
         notes = []
         if unread:
             notes.append(f"{self._plural(len(unread), 'file')} could not be read "
                          f"({', '.join(unread[:2])})")
-        if note:
-            notes.append(note)
+        if too_big:
+            notes.append(f"{self._plural(len(too_big), 'file')} was too large to "
+                         f"read ({', '.join(too_big[:2])})")
         return notes
 
-    def _search_sentence(self, where, seen, dropped, unread, note,
+    def _search_sentence(self, where, seen, dropped, unread, too_big,
                          cation_count: int, anion_count: int) -> str:
         """One sentence: what was looked at, what was kept, what was dropped."""
         counts = {"cation": cation_count, "anion": anion_count}
@@ -875,7 +887,7 @@ class FukuiDialog(QDialog):
             if not dropped[side] and counts[side]:
                 continue
             parts.append(self._side_phrase(side, seen, counts[side], dropped, signs))
-        parts.extend(self._extra_notes(unread, note))
+        parts.extend(self._extra_notes(unread, too_big))
         if kept_sides:
             parts.append("Choose one from each list, or choose a file by hand")
         else:
@@ -883,12 +895,12 @@ class FukuiDialog(QDialog):
         parts = [part[0].upper() + part[1:] for part in parts]
         return ". ".join(parts) + "."
 
-    def _drops_only(self, seen, dropped, unread, note, counts) -> str:
+    def _drops_only(self, seen, dropped, unread, too_big, counts) -> str:
         """The files left out, with their counts, for when the pair was found."""
         signs = {"cation": "+1", "anion": "-1"}
         parts = [self._side_phrase(side, seen, counts[side], dropped, signs)
                  for side in ("cation", "anion") if dropped[side]]
-        parts.extend(self._extra_notes(unread, note))
+        parts.extend(self._extra_notes(unread, too_big))
         return "; ".join(parts)
 
     def _candidate_list(self, which: str) -> QListWidget:
@@ -995,9 +1007,7 @@ class FukuiDialog(QDialog):
             self.table.setRowCount(0)
             self.state_label.setText(reason)
             return
-        # The line above now names both files with their charges, so the search
-        # note has done its job and would only repeat itself.
-        self.scan_message.hide()
+        # The search note stays: it is the record of what the folder held.
         self.update_table()
 
     def states(self):

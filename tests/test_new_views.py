@@ -745,8 +745,8 @@ class CandidateDiagnosisTests(unittest.TestCase):
     def test_the_anion_side_is_named_when_nothing_is_offered(self):
         dialog = self.dialog(anion_text=output_with_state(
             [("O", -0.1), ("H", 0.05)], -1, 2))
-        # The sentence is on the status line, right above the two lists.
-        text = dialog.state_label.text()
+        # The note under the buttons, where it stays after a hand-pick too.
+        text = dialog.scan_message.text()
         self.assertIn("anion candidate, though 1 output read charge -1", text)
         self.assertIn("aa_sp_an.out", text)
         self.assertIn("holds 2 atoms where this run has 3", text)
@@ -758,10 +758,45 @@ class CandidateDiagnosisTests(unittest.TestCase):
         neutral_path = self.write("aa_sp.out", output_with_state(NEUTRAL, 0, 1))
         self.write("aa_sp_cat.out", output_with_state(CATION, 1, 2))
         dialog = FukuiDialog(output_with_state(NEUTRAL, 0, 1), neutral_path)
-        text = dialog.state_label.text()
+        text = dialog.scan_message.text()
         self.assertIn("found 1 cation candidate", text)
         self.assertIn("No anion candidate", text)
         self.assertIn("no output there reads charge -1", text)
+        dialog.close()
+
+    def test_the_search_reads_the_whole_folder_not_the_first_two_hundred(self):
+        from orca_workbench.analysis_view import FukuiDialog
+
+        neutral_path = self.write("aa_sp.out", output_with_state(NEUTRAL, 0, 1))
+        # Two hundred and ten outputs that are not candidates, sorting before
+        # the cation, so a search that stops early would never reach it.
+        for index in range(210):
+            self.write(f"aaa_{index:03d}.out", output_with_state(NEUTRAL, 0, 1))
+        self.write("aa_sp_cat.out", output_with_state(CATION, 1, 2))
+        dialog = FukuiDialog(output_with_state(NEUTRAL, 0, 1), neutral_path)
+        self.assertEqual(dialog.cation_box.count(), 1)
+        self.assertIn("aa_sp_cat.out", dialog.cation_box.item(0).text())
+        self.assertNotIn("first 200", dialog.scan_message.text())
+        dialog.close()
+
+    def test_the_search_note_survives_a_file_picked_by_hand(self):
+        from orca_workbench.analysis_view import FukuiDialog
+
+        neutral_path = self.write("aa_sp.out", output_with_state(NEUTRAL, 0, 1))
+        self.write("aa_sp_an.out", output_with_state(ANION, -1, 2))
+        # A .log, so the search never sees it and the cation has to be picked
+        # by hand, which is the case where the note used to be replaced.
+        cation_path = self.write("by_hand_cat.log", output_with_state(CATION, 1, 2))
+        dialog = FukuiDialog(output_with_state(NEUTRAL, 0, 1), neutral_path)
+        note = dialog.scan_message.text()
+        self.assertIn("No cation candidate", note)
+        self.assertTrue(dialog.load_state("cation", cation_path))
+        self.assertEqual(dialog.scan_message.text(), note)
+        self.assertIn("charge +1", dialog.state_label.text())
+        dialog.anion_box.itemClicked.emit(dialog.anion_box.item(0))
+        dialog.calculate()
+        self.assertEqual(dialog.scan_message.text(), note)
+        self.assertEqual(dialog.table.rowCount(), 3)
         dialog.close()
 
     def test_a_file_chosen_by_hand_says_whether_it_is_half_written(self):
@@ -936,7 +971,7 @@ class FukuiFolderTests(unittest.TestCase):
         dialog = self.dialog(cation_rows=other)
         self.assertEqual(dialog.cation_path, "")
         self.assertEqual(dialog.anion_path, "")
-        self.assertIn("1 anion candidate", dialog.state_label.text())
+        self.assertIn("1 anion candidate", dialog.scan_message.text())
         self.assertFalse(dialog.anion_box.isHidden())
         self.assertEqual(dialog.anion_box.count(), 1)
         dialog.close()
@@ -952,7 +987,7 @@ class FukuiFolderTests(unittest.TestCase):
         self.assertEqual(dialog.cation_path, "")
         self.assertFalse(dialog.cation_box.isHidden())
         self.assertEqual(dialog.cation_box.count(), 2)
-        self.assertIn("2 cation candidate", dialog.state_label.text())
+        self.assertIn("2 cation candidate", dialog.scan_message.text())
         # Choosing one from the list fills that state.
         dialog.choose_candidate("cation", 0)
         self.assertTrue(dialog.cation_path.endswith("a_cation.out"))
@@ -995,7 +1030,7 @@ class FukuiFolderTests(unittest.TestCase):
         dialog = FukuiDialog(output_with_state(NEUTRAL, 0, 1), neutral_path)
         self.assertEqual(dialog.cation_path, "")
         self.assertEqual(dialog.anion_path, "")
-        self.assertIn("chosen by hand", dialog.state_label.text())
+        self.assertIn("chosen by hand", dialog.scan_message.text())
         self.assertFalse(dialog.calculate_button.isEnabled())
         dialog.close()
 
