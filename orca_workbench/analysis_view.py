@@ -473,6 +473,8 @@ class FukuiDialog(QDialog):
         self.anion_text = ""
         self.cation_label = ""
         self.anion_label = ""
+        self.cation_path = ""
+        self.anion_path = ""
         self.setWindowTitle("Fukui Indices")
         self.resize(860, 640)
 
@@ -500,14 +502,22 @@ class FukuiDialog(QDialog):
         self.cation_button.clicked.connect(lambda: self.choose("cation"))
         self.anion_button = QPushButton("Choose the anion output…")
         self.anion_button.clicked.connect(lambda: self.choose("anion"))
+        self.calculate_button = QPushButton("Calculate")
+        self.calculate_button.setToolTip(
+            "Work the indices out from the three states chosen above."
+        )
+        self.calculate_button.setEnabled(False)
+        self.calculate_button.clicked.connect(self.calculate)
         picker.addWidget(self.cation_button)
         picker.addWidget(self.anion_button)
+        picker.addSpacing(12)
+        picker.addWidget(self.calculate_button)
         picker.addStretch(1)
         layout.addLayout(picker)
 
         self.state_label = QLabel(
             "Neutral: the run in this window. Choose the cation (charge +1) and "
-            "the anion (charge -1) outputs to work the indices out."
+            "the anion (charge -1) outputs, then press Calculate."
         )
         self.state_label.setWordWrap(True)
         self.state_label.setObjectName("summaryNote")
@@ -567,9 +577,92 @@ class FukuiDialog(QDialog):
         if which == "cation":
             self.cation_text = text
             self.cation_label = os.path.basename(path)
+            self.cation_path = path
         else:
             self.anion_text = text
             self.anion_label = os.path.basename(path)
+            self.anion_path = path
+        # Choosing a file no longer computes anything: a table that fills the
+        # moment a picker closes is a table nobody asked for, and when both
+        # pickers defaulted to the file already open it filled with zeros.
+        self.table.setRowCount(0)
+        self.calculate_button.setEnabled(bool(self.cation_path and self.anion_path))
+        chosen = []
+        if self.cation_path:
+            chosen.append(f"cation {self.cation_label}")
+        if self.anion_path:
+            chosen.append(f"anion {self.anion_label}")
+        if self.calculate_button.isEnabled():
+            self.state_label.setText(
+                f"Neutral: the run in this window. Chosen: "
+                + " and ".join(chosen) + ". Press Calculate."
+            )
+        else:
+            self.state_label.setText(
+                f"Neutral: the run in this window. Chosen: "
+                + " and ".join(chosen) + ". Choose the other state as well."
+            )
+
+    # -- the button -----------------------------------------------------
+    def _same_file(self, first: str, second: str) -> bool:
+        """Whether two chosen outputs are one file, by path or by content."""
+        if not first or not second:
+            return False
+        try:
+            if os.path.realpath(first) == os.path.realpath(second):
+                return True
+        except OSError:
+            pass
+        try:
+            with open(first, "rb") as handle:
+                first_bytes = handle.read()
+            with open(second, "rb") as handle:
+                second_bytes = handle.read()
+        except OSError:
+            return False
+        return first_bytes == second_bytes
+
+    def _same_charges(self, first, second) -> bool:
+        if not first or not second or len(first) != len(second):
+            return False
+        return all(one.symbol == two.symbol
+                   and round(one.charge, 6) == round(two.charge, 6)
+                   for one, two in zip(first, second))
+
+    def refusal(self) -> str:
+        """Why the three states cannot give Fukui indices, or "" if they can."""
+        if not self.cation_path or not self.anion_path:
+            return ("Choose both the cation and the anion output first, then "
+                    "press Calculate.")
+        if self._same_file(self.cation_path, self.anion_path):
+            return (f"The cation and the anion are the same file "
+                    f"({self.anion_label}). One run cannot be both states, and "
+                    "every f- and f+ would come out as zero. Choose two "
+                    "different outputs.")
+        if self.output_path and self._same_file(self.cation_path, self.output_path):
+            return (f"The cation output is the file already open in the window "
+                    f"({self.cation_label}), so the cation would be the neutral "
+                    "run and every f- and f+ would come out as zero. Choose the "
+                    "output of a run at charge +1.")
+        if self.output_path and self._same_file(self.anion_path, self.output_path):
+            return (f"The anion output is the file already open in the window "
+                    f"({self.anion_label}), so the anion would be the neutral "
+                    "run and every f- and f+ would come out as zero. Choose the "
+                    "output of a run at charge -1.")
+        neutral, cation, anion = self.states()
+        if self._same_charges(neutral, cation) or self._same_charges(neutral, anion):
+            return ("Two of the three runs print the same Mulliken charges, so "
+                    "every Fukui index would be zero. Check that the cation and "
+                    "the anion outputs really are runs at charge +1 and -1.")
+        return ""
+
+    def calculate(self) -> None:
+        """The button: check the three states, then fill the table."""
+        reason = self.refusal()
+        if reason:
+            self.table.setRowCount(0)
+            self.state_label.setText(reason)
+            return
         self.update_table()
 
     def states(self):
@@ -595,8 +688,8 @@ class FukuiDialog(QDialog):
             self.table.setRowCount(0)
             return
         self.state_label.setText(
-            f"Neutral: the run in this window. Cation: {self.cation_label}. "
-            f"Anion: {self.anion_label}."
+            f"Calculated from three states. Neutral: the run in this window. "
+            f"Cation: {self.cation_label}. Anion: {self.anion_label}."
         )
         rows = []
         for index, (q0, q_minus, q_plus) in enumerate(

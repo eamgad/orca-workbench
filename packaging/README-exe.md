@@ -1,4 +1,4 @@
-# ORCA Workbench 1.8.2
+# ORCA Workbench 1.8.3
 
 One file. Double-click `ORCAWorkbench.exe`. No Python needed.
 
@@ -29,6 +29,25 @@ A single window for running ORCA 7 jobs on a molecule you already have as an
   the input, and after a job the coordinates ORCA reports are sent over.
 - The window is bold throughout, and it opens at a size that fits the screen it
   launches on, remembering the size and place you leave it at.
+
+## New in 1.8.3: Fukui asks before it computes
+
+The Fukui Indices window now has a **Calculate** button. Choosing the cation and
+the anion outputs no longer fills the table on its own: the table waits for the
+button, and the line above it says what is chosen and what is still missing.
+
+The button refuses, in words on the page, three cases that can only produce a
+table of zeros:
+
+- the cation and the anion are the same file;
+- the cation, or the anion, is the file already open in the window, so that
+  state would be the neutral run;
+- two of the three runs print the same Mulliken charges, which is what happens
+  when a copy of one output is picked for another state.
+
+Files are compared by their real path and by their contents, so a copy under
+another name is caught as well. The yellow tie marking and the explanation line
+under the table are unchanged.
 
 ## New in 1.8.2: the L or D mapping is a table, not a guess
 

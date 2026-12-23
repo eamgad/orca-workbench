@@ -267,6 +267,114 @@ class FukuiTests(unittest.TestCase):
         self.assertIn("MULLIKEN ATOMIC CHARGES", section.missing)
 
 
+class FukuiButtonTests(unittest.TestCase):
+    """The Calculate button: nothing computes until it is pressed, and three
+    states that cannot give an answer are refused instead of shown as zeros."""
+
+    def setUp(self):
+        from PySide6.QtWidgets import QApplication
+
+        from orca_workbench.app import build_app
+
+        build_app([])
+        QApplication.instance() or QApplication([])
+        self.folder = tempfile.TemporaryDirectory()
+
+    def tearDown(self):
+        self.folder.cleanup()
+
+    def write(self, name, text):
+        path = os.path.join(self.folder.name, name)
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(text)
+        return path
+
+    def dialog(self, cation_name="cation.out", anion_name="anion.out",
+               cation_text=None, anion_text=None):
+        from orca_workbench.analysis_view import FukuiDialog
+
+        neutral_path = self.write("neutral.out", output_with_charges(NEUTRAL))
+        cation_path = self.write(cation_name, cation_text or output_with_charges(CATION))
+        anion_path = self.write(anion_name, anion_text or output_with_charges(ANION))
+        dialog = FukuiDialog(output_with_charges(NEUTRAL), neutral_path)
+        dialog.cation_text = cation_text or output_with_charges(CATION)
+        dialog.cation_label = os.path.basename(cation_path)
+        dialog.cation_path = cation_path
+        dialog.anion_text = anion_text or output_with_charges(ANION)
+        dialog.anion_label = os.path.basename(anion_path)
+        dialog.anion_path = anion_path
+        dialog.calculate_button.setEnabled(True)
+        return dialog
+
+    def test_the_button_starts_disabled(self):
+        from orca_workbench.analysis_view import FukuiDialog
+
+        neutral_path = self.write("neutral.out", output_with_charges(NEUTRAL))
+        dialog = FukuiDialog(output_with_charges(NEUTRAL), neutral_path)
+        self.assertFalse(dialog.calculate_button.isEnabled())
+        dialog.calculate()
+        self.assertIn("Choose both", dialog.state_label.text())
+        self.assertEqual(dialog.table.rowCount(), 0)
+        dialog.close()
+
+    def test_choosing_a_file_does_not_fill_the_table(self):
+        dialog = self.dialog()
+        # Both states are chosen, and nothing has been computed: the table is
+        # empty until Calculate is pressed.
+        self.assertEqual(dialog.table.rowCount(), 0)
+        dialog.close()
+
+    def test_the_button_fills_the_table_and_marks_the_ties(self):
+        dialog = self.dialog()
+        dialog.calculate()
+        self.assertEqual(dialog.table.rowCount(), 3)
+        self.assertEqual(dialog.table.item(0, 5).text(), "-0.150000")
+        self.assertEqual(dialog.table.item(0, 7).text(), "-0.145000")
+        self.assertIn("Calculated from three states", dialog.state_label.text())
+        # The yellow tie marking is still there.
+        marked = dialog.table.item(1, 5).background().color().name()
+        plain = dialog.table.item(0, 5).background().color().name()
+        self.assertNotEqual(marked, plain)
+        dialog.close()
+
+    def test_the_cation_and_the_anion_cannot_be_the_same_file(self):
+        dialog = self.dialog(cation_name="same.out", anion_name="same.out")
+        dialog.calculate()
+        self.assertEqual(dialog.table.rowCount(), 0)
+        text = dialog.state_label.text()
+        self.assertIn("same file", text)
+        self.assertIn("zero", text)
+        dialog.close()
+
+    def test_the_cation_cannot_be_the_neutral_run(self):
+        from orca_workbench.analysis_view import FukuiDialog
+
+        neutral_path = self.write("neutral.out", output_with_charges(NEUTRAL))
+        anion_path = self.write("anion.out", output_with_charges(ANION))
+        dialog = FukuiDialog(output_with_charges(NEUTRAL), neutral_path)
+        dialog.cation_text = output_with_charges(NEUTRAL)
+        dialog.cation_label = "neutral.out"
+        dialog.cation_path = neutral_path
+        dialog.anion_text = output_with_charges(ANION)
+        dialog.anion_label = "anion.out"
+        dialog.anion_path = anion_path
+        dialog.calculate()
+        self.assertEqual(dialog.table.rowCount(), 0)
+        self.assertIn("already open in the window", dialog.state_label.text())
+        dialog.close()
+
+    def test_two_files_with_the_same_charges_are_refused(self):
+        # A different file that prints the same charges as the neutral run is
+        # still the neutral state, and every index would be zero.
+        same_charges = ("# a rerun of the neutral job\n"
+                        + output_with_charges(NEUTRAL))
+        dialog = self.dialog(cation_text=same_charges)
+        dialog.calculate()
+        self.assertEqual(dialog.table.rowCount(), 0)
+        self.assertIn("same Mulliken charges", dialog.state_label.text())
+        dialog.close()
+
+
 class VibronicTests(unittest.TestCase):
     """ORCA writes the vibronic spectrum to a file; the view reads that file."""
 
