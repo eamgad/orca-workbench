@@ -477,6 +477,64 @@ class FukuiFailureTests(unittest.TestCase):
         dialog.close()
 
 
+class NeutralStateTests(unittest.TestCase):
+    """The run in the window has to be the neutral, and the refusal says which
+    two runs matched when it is not."""
+
+    def setUp(self):
+        from PySide6.QtWidgets import QApplication
+
+        from orca_workbench.app import build_app
+
+        build_app([])
+        QApplication.instance() or QApplication([])
+
+    def dialog(self, neutral_charge=0, cation_rows=None):
+        from orca_workbench.analysis_view import FukuiDialog
+
+        neutral_text = output_with_state(NEUTRAL, neutral_charge,
+                                        1 if neutral_charge == 0 else 2)
+        dialog = FukuiDialog(neutral_text, None)
+        dialog.cation_text = output_with_state(cation_rows or CATION, 1, 2)
+        dialog.anion_text = output_with_state(ANION, -1, 2)
+        dialog.cation_label = "aa_sp_cat.out"
+        dialog.anion_label = "aa_sp_an.out"
+        dialog.cation_state = (1, 2)
+        dialog.anion_state = (-1, 2)
+        dialog.cation_path = "/tmp/aa_sp_cat.out"
+        dialog.anion_path = "/tmp/aa_sp_an.out"
+        return dialog
+
+    def test_three_different_states_are_not_refused(self):
+        dialog = self.dialog()
+        self.assertEqual(dialog.refusal(), "")
+        dialog.calculate()
+        self.assertEqual(dialog.table.rowCount(), 3)
+        self.assertEqual(dialog.table.item(0, 5).text(), "-0.150000")
+        dialog.close()
+
+    def test_a_neutral_that_is_not_charge_zero_is_refused_by_name(self):
+        dialog = self.dialog(neutral_charge=1)
+        reason = dialog.refusal()
+        self.assertIn("charge +1", reason)
+        self.assertIn("not the neutral state", reason)
+        self.assertIn("charge 0 run", reason)
+        dialog.close()
+
+    def test_two_runs_with_one_table_are_refused_with_the_pair_named(self):
+        # A cation run whose charges are the neutral's, which is what a copy of
+        # the neutral saved under the cation's name looks like.
+        dialog = self.dialog(cation_rows=NEUTRAL)
+        reason = dialog.refusal()
+        self.assertIn("neutral run in this window and the cation", reason)
+        self.assertIn("same Mulliken charges", reason)
+        self.assertIn("O -0.293606", reason)
+        # It also states what each of the three files says it is.
+        self.assertIn("states charge +1, multiplicity 2", reason)
+        self.assertIn("states charge -1, multiplicity 2", reason)
+        dialog.close()
+
+
 class RealOpenShellFukuiTests(unittest.TestCase):
     """His own three runs, through the window: the neutral, a doublet cation
     and a doublet anion, the last two printing the spin-population table."""
@@ -505,6 +563,7 @@ class RealOpenShellFukuiTests(unittest.TestCase):
         self.assertTrue(dialog.load_state("cation", cation_path))
         self.assertTrue(dialog.load_state("anion", anion_path))
         self.assertNotIn("no Mulliken charges", dialog.state_label.text())
+        self.assertEqual(dialog.refusal(), "")
         dialog.update_table()
         self.assertEqual(dialog.table.rowCount(), 20)
         # f- = q(N) - q(N-1) on the nitrogen:

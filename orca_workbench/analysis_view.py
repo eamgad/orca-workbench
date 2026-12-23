@@ -985,6 +985,13 @@ class FukuiDialog(QDialog):
                     f"({self.anion_label}), so the anion would be the neutral "
                     "run and every f- and f+ would come out as zero. Choose the "
                     "output of a run at charge -1.")
+        neutral_state = orca_parser.parse_charge_multiplicity(self.neutral_text)
+        if neutral_state is not None and neutral_state[0] != 0:
+            return (f"The run in this window states charge {neutral_state[0]:+d} "
+                    f"and multiplicity {neutral_state[1]}, so it is not the "
+                    "neutral state, and Fukui indices are measured from the "
+                    "neutral. Open the charge 0 run in the window and work the "
+                    "indices out there.")
         if self.cation_state is not None and self.cation_state[0] != 1:
             return (f"The cation file reads charge {self.cation_state[0]:+d}, so "
                     "it is not the cation state. Choose the output of a run at "
@@ -994,11 +1001,39 @@ class FukuiDialog(QDialog):
                     "is not the anion state. Choose the output of a run at "
                     "charge -1.")
         neutral, cation, anion = self.states()
-        if self._same_charges(neutral, cation) or self._same_charges(neutral, anion):
-            return ("Two of the three runs print the same Mulliken charges, so "
-                    "every Fukui index would be zero. Check that the cation and "
-                    "the anion outputs really are runs at charge +1 and -1.")
+        duplicate = self._duplicate_pair(neutral, cation, anion)
+        if duplicate is not None:
+            which, first = duplicate
+            sample = ", ".join(f"{charge.symbol} {charge.charge:.6f}"
+                               for charge in first[:3])
+            return (f"{which} print the same Mulliken charges ({sample}), so "
+                    "every Fukui index would be zero, which means one of them is "
+                    "not the state it is named. What the three files state: "
+                    + self._stated_charges() + ".")
         return ""
+
+    def _duplicate_pair(self, neutral, cation, anion):
+        """Which pair prints one table twice, or None when all three differ."""
+        if self._same_charges(neutral, cation):
+            return ("The neutral run in this window and the cation",
+                    neutral)
+        if self._same_charges(neutral, anion):
+            return ("The neutral run in this window and the anion", neutral)
+        return None
+
+    def _stated_charges(self) -> str:
+        """What each of the three runs says its charge and multiplicity are."""
+        parts = []
+        for label, text in (("the neutral run", self.neutral_text),
+                            (self.cation_label or "the cation", self.cation_text),
+                            (self.anion_label or "the anion", self.anion_text)):
+            state = orca_parser.parse_charge_multiplicity(text)
+            if state is None:
+                parts.append(f"{label} states neither")
+            else:
+                parts.append(f"{label} states charge {state[0]:+d}, "
+                             f"multiplicity {state[1]}")
+        return "; ".join(parts)
 
     def calculate(self) -> None:
         """The button: check the three states, then fill the table."""

@@ -1,4 +1,4 @@
-# ORCA Workbench 1.8.9
+# ORCA Workbench 1.8.10
 
 One file. Double-click `ORCAWorkbench.exe`. No Python needed.
 
@@ -29,6 +29,20 @@ A single window for running ORCA 7 jobs on a molecule you already have as an
   the input, and after a job the coordinates ORCA reports are sent over.
 - The window is bold throughout, and it opens at a size that fits the screen it
   launches on, remembering the size and place you leave it at.
+
+## New in 1.8.10: the neutral has to be the neutral, and a refusal names what it compared
+
+The indices are measured from the neutral, so the run in the window must be the
+charge 0 run. A run at any other charge is now refused, in words that say what
+that file states: "The run in this window states charge +1 and multiplicity 2,
+so it is not the neutral state."
+
+The refusal for two runs that print one table also says which two and what each
+file claims to be, instead of a bare "two of the three runs print the same
+charges". A copy of a run saved under another name, or the same job run twice,
+is what that refusal usually means, and the line now shows the matching
+charges, the first three atoms of them, and the charge and multiplicity each of
+the three files states.
 
 ## New in 1.8.9: a calculation that cannot finish says so, and never shows half a table
 
