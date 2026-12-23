@@ -1,4 +1,4 @@
-# ORCA Workbench 1.8.4
+# ORCA Workbench 1.8.5
 
 One file. Double-click `ORCAWorkbench.exe`. No Python needed.
 
@@ -29,6 +29,30 @@ A single window for running ORCA 7 jobs on a molecule you already have as an
   the input, and after a job the coordinates ORCA reports are sent over.
 - The window is bold throughout, and it opens at a size that fits the screen it
   launches on, remembering the size and place you leave it at.
+
+## New in 1.8.5: the cation and the anion are found for you
+
+The Fukui Indices window used to ask for two files with nothing to tell them
+apart. Now, when the neutral run is opened, it searches the neutral's own folder
+for the other two states and offers them.
+
+- A file is a cation candidate when its own output says charge +1, and an anion
+  candidate when it says charge -1, and in both cases only when its atoms match
+  the neutral run atom for atom. A different molecule sitting in the same folder
+  is not offered.
+- When exactly one of each is found, both are filled in and Calculate is ready,
+  with each one's charge and multiplicity written beside its name.
+- When there are several, they are listed in a drop-down beside each picker so
+  he chooses, rather than the program guessing.
+- When none is found, the window says what it looked for and where, and the two
+  pickers stay manual.
+- The charge and multiplicity come from the last SCF settings block in the file,
+  or from the echoed `* xyz <charge> <multiplicity>` line when the run stopped
+  before the SCF.
+- Calculate refuses when the cation's charge is not +1 or the anion's is not -1,
+  naming the charge it found. Multiplicity is shown but never tested: a
+  protonated amine cation is a legitimate singlet. A file that states no charge
+  is shown as "charge not stated in this file" and is not refused on that basis.
 
 ## New in 1.8.4: open a finished output, and get back to it
 

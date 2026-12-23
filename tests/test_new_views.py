@@ -375,6 +375,158 @@ class FukuiButtonTests(unittest.TestCase):
         dialog.close()
 
 
+def output_with_state(rows, charge, multiplicity):
+    """A small output that states its charge and multiplicity, as ORCA does."""
+    return (output_with_charges(rows)
+            + f" Total Charge           Charge          ....    {charge}\n"
+              f" Multiplicity           Mult            ....    {multiplicity}\n")
+
+
+class ChargeTests(unittest.TestCase):
+    """The charge and multiplicity ORCA prints, and where it prints them."""
+
+    def test_the_scf_settings_block_is_read(self):
+        charge, multiplicity = orca_parser.parse_charge_multiplicity(WATER_OUT)
+        self.assertEqual((charge, multiplicity), (0, 1))
+
+    def test_the_last_block_wins(self):
+        text = (" Total Charge           Charge          ....    0\n"
+                " Multiplicity           Mult            ....    1\n"
+                " Total Charge           Charge          ....    1\n"
+                " Multiplicity           Mult            ....    2\n")
+        self.assertEqual(orca_parser.parse_charge_multiplicity(text), (1, 2))
+
+    def test_the_echoed_input_is_the_fallback(self):
+        text = "|  8> * xyz -1 2\n|  9> O 0 0 0\n"
+        self.assertEqual(orca_parser.parse_charge_multiplicity(text), (-1, 2))
+
+    def test_a_file_that_states_neither_gives_nothing(self):
+        self.assertIsNone(orca_parser.parse_charge_multiplicity("nothing here"))
+
+
+class FukuiFolderTests(unittest.TestCase):
+    """The other two states are found beside the neutral run, not guessed."""
+
+    def setUp(self):
+        from PySide6.QtWidgets import QApplication
+
+        from orca_workbench.app import build_app
+
+        build_app([])
+        QApplication.instance() or QApplication([])
+        self.folder = tempfile.TemporaryDirectory()
+
+    def tearDown(self):
+        self.folder.cleanup()
+
+    def write(self, name, text):
+        path = os.path.join(self.folder.name, name)
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(text)
+        return path
+
+    def dialog(self, neutral_charge=0, cation_charge=1, anion_charge=-1,
+               cation_rows=None, anion_rows=None):
+        from orca_workbench.analysis_view import FukuiDialog
+
+        neutral_path = self.write(
+            "aa_opt_freq.out",
+            output_with_state(NEUTRAL, neutral_charge, 1 if neutral_charge == 0 else 2))
+        if cation_charge is not None:
+            self.write("aa_cation.out",
+                       output_with_state(cation_rows or CATION, cation_charge, 2))
+        if anion_charge is not None:
+            self.write("aa_anion.out",
+                       output_with_state(anion_rows or ANION, anion_charge, 2))
+        return FukuiDialog(
+            output_with_state(NEUTRAL, neutral_charge, 1 if neutral_charge == 0 else 2),
+            neutral_path)
+
+    def test_one_candidate_each_is_filled_in_automatically(self):
+        dialog = self.dialog()
+        self.assertTrue(dialog.cation_path.endswith("aa_cation.out"))
+        self.assertTrue(dialog.anion_path.endswith("aa_anion.out"))
+        self.assertIn("charge +1", dialog.state_label.text())
+        self.assertIn("charge -1", dialog.state_label.text())
+        self.assertIn("multiplicity 2", dialog.state_label.text())
+        self.assertTrue(dialog.calculate_button.isEnabled())
+        self.assertIn("Found both other states", dialog.scan_message.text())
+        dialog.calculate()
+        self.assertEqual(dialog.table.rowCount(), 3)
+        dialog.close()
+
+    def test_a_different_molecule_in_the_folder_is_not_a_candidate(self):
+        # The +1 file holds another molecule, so it is not a cation for this
+        # neutral run; only the anion is found, and it is not filled in on its
+        # own because the pair is incomplete.
+        other = [("O", -0.1), ("H", 0.05)]
+        dialog = self.dialog(cation_rows=other)
+        self.assertEqual(dialog.cation_path, "")
+        self.assertEqual(dialog.anion_path, "")
+        self.assertIn("1 anion candidate", dialog.scan_message.text())
+        self.assertFalse(dialog.anion_box.isHidden())
+        self.assertEqual(dialog.anion_box.count(), 1)
+        dialog.close()
+
+    def test_several_candidates_are_offered_rather_than_guessed(self):
+        from orca_workbench.analysis_view import FukuiDialog
+
+        neutral_path = self.write("aa_opt_freq.out", output_with_state(NEUTRAL, 0, 1))
+        self.write("a_cation.out", output_with_state(CATION, 1, 2))
+        self.write("b_cation.out", output_with_state(CATION, 1, 2))
+        self.write("aa_anion.out", output_with_state(ANION, -1, 2))
+        dialog = FukuiDialog(output_with_state(NEUTRAL, 0, 1), neutral_path)
+        self.assertEqual(dialog.cation_path, "")
+        self.assertFalse(dialog.cation_box.isHidden())
+        self.assertEqual(dialog.cation_box.count(), 2)
+        self.assertIn("2 cation candidate", dialog.scan_message.text())
+        # Choosing one from the list fills that state.
+        dialog.choose_candidate("cation", 0)
+        self.assertTrue(dialog.cation_path.endswith("a_cation.out"))
+        dialog.close()
+
+    def test_a_wrongly_charged_cation_is_refused_with_what_it_found(self):
+        from orca_workbench.analysis_view import FukuiDialog
+
+        # A file with charge 0 chosen by hand as the cation: the scan will not
+        # offer it, but nothing stops it being picked, so Calculate must refuse.
+        neutral_path = self.write("aa_opt_freq.out", output_with_state(NEUTRAL, 0, 1))
+        wrong = self.write("not_a_cation.out", output_with_state(CATION, 0, 1))
+        anion_path = self.write("anion.out", output_with_state(ANION, -1, 2))
+        dialog = FukuiDialog(output_with_state(NEUTRAL, 0, 1), neutral_path)
+        dialog.load_state("cation", wrong)
+        dialog.load_state("anion", anion_path)
+        dialog.calculate()
+        self.assertEqual(dialog.table.rowCount(), 0)
+        self.assertIn("reads charge +0", dialog.state_label.text())
+        dialog.close()
+
+    def test_a_file_that_does_not_state_its_charge_is_not_refused(self):
+        from orca_workbench.analysis_view import FukuiDialog
+
+        neutral_path = self.write("aa_opt_freq.out", output_with_charges(NEUTRAL))
+        cation_path = self.write("cation.out", output_with_charges(CATION))
+        anion_path = self.write("anion.out", output_with_charges(ANION))
+        dialog = FukuiDialog(output_with_charges(NEUTRAL), neutral_path)
+        dialog.load_state("cation", cation_path)
+        dialog.load_state("anion", anion_path)
+        self.assertIn("charge not stated", dialog.state_label.text())
+        dialog.calculate()
+        self.assertEqual(dialog.table.rowCount(), 3)
+        dialog.close()
+
+    def test_nothing_found_leaves_the_pickers_by_hand(self):
+        from orca_workbench.analysis_view import FukuiDialog
+
+        neutral_path = self.write("aa_opt_freq.out", output_with_state(NEUTRAL, 0, 1))
+        dialog = FukuiDialog(output_with_state(NEUTRAL, 0, 1), neutral_path)
+        self.assertEqual(dialog.cation_path, "")
+        self.assertEqual(dialog.anion_path, "")
+        self.assertIn("chosen by hand", dialog.scan_message.text())
+        self.assertFalse(dialog.calculate_button.isEnabled())
+        dialog.close()
+
+
 class VibronicTests(unittest.TestCase):
     """ORCA writes the vibronic spectrum to a file; the view reads that file."""
 

@@ -6,8 +6,9 @@ import os
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
-    QAbstractItemView, QDialog, QDoubleSpinBox, QFileDialog, QHBoxLayout, QLabel,
-    QMessageBox, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout,
+    QAbstractItemView, QComboBox, QDialog, QDoubleSpinBox, QFileDialog,
+    QHBoxLayout, QLabel, QMessageBox, QPushButton, QTableWidget,
+    QTableWidgetItem, QVBoxLayout,
 )
 
 from . import analysis, geometry, parser as orca_parser, spectra
@@ -475,6 +476,12 @@ class FukuiDialog(QDialog):
         self.anion_label = ""
         self.cation_path = ""
         self.anion_path = ""
+        # What each chosen file says its charge and multiplicity are, read when
+        # it is chosen. None means the file does not state them.
+        self.cation_state: tuple[int, int] | None = None
+        self.anion_state: tuple[int, int] | None = None
+        self.cation_candidates: list[dict] = []
+        self.anion_candidates: list[dict] = ""
         self.setWindowTitle("Fukui Indices")
         self.resize(860, 640)
 
@@ -502,6 +509,16 @@ class FukuiDialog(QDialog):
         self.cation_button.clicked.connect(lambda: self.choose("cation"))
         self.anion_button = QPushButton("Choose the anion output…")
         self.anion_button.clicked.connect(lambda: self.choose("anion"))
+        self.cation_box = QComboBox()
+        self.cation_box.setPlaceholderText("Choose a cation candidate…")
+        self.cation_box.hide()
+        self.cation_box.activated.connect(
+            lambda index: self.choose_candidate("cation", index))
+        self.anion_box = QComboBox()
+        self.anion_box.setPlaceholderText("Choose an anion candidate…")
+        self.anion_box.hide()
+        self.anion_box.activated.connect(
+            lambda index: self.choose_candidate("anion", index))
         self.calculate_button = QPushButton("Calculate")
         self.calculate_button.setToolTip(
             "Work the indices out from the three states chosen above."
@@ -509,7 +526,9 @@ class FukuiDialog(QDialog):
         self.calculate_button.setEnabled(False)
         self.calculate_button.clicked.connect(self.calculate)
         picker.addWidget(self.cation_button)
+        picker.addWidget(self.cation_box)
         picker.addWidget(self.anion_button)
+        picker.addWidget(self.anion_box)
         picker.addSpacing(12)
         picker.addWidget(self.calculate_button)
         picker.addStretch(1)
@@ -522,6 +541,12 @@ class FukuiDialog(QDialog):
         self.state_label.setWordWrap(True)
         self.state_label.setObjectName("summaryNote")
         layout.addWidget(self.state_label)
+
+        # What the folder search found, said whether or not it found anything.
+        self.scan_message = QLabel("")
+        self.scan_message.setWordWrap(True)
+        self.scan_message.setObjectName("summaryNote")
+        layout.addWidget(self.scan_message)
 
         self.table = QTableWidget(0, 8)
         self.table.setHorizontalHeaderLabels(
@@ -542,6 +567,7 @@ class FukuiDialog(QDialog):
         self.note.setObjectName("summaryNote")
         layout.addWidget(self.note)
         self._add_close(layout)
+        self.find_candidates()
 
     def _add_close(self, layout) -> None:
         buttons = QHBoxLayout()
@@ -559,13 +585,17 @@ class FukuiDialog(QDialog):
         )
         if not path:
             return
+        self.load_state(which, path)
+
+    def load_state(self, which: str, path: str) -> bool:
+        """Read one state's output and remember what it says it is."""
         try:
             with open(path, "r", encoding="utf-8", errors="replace") as handle:
                 text = handle.read()
         except OSError as error:
             QMessageBox.warning(self, "Not read",
                                 f"{path} could not be read: {error}")
-            return
+            return False
         charges = orca_parser.parse_mulliken_charges(text)
         if not charges:
             QMessageBox.warning(
@@ -573,35 +603,147 @@ class FukuiDialog(QDialog):
                 f"{path} has no MULLIKEN ATOMIC CHARGES table, so it cannot be "
                 f"the {which} state."
             )
-            return
+            return False
+        state = orca_parser.parse_charge_multiplicity(text)
         if which == "cation":
             self.cation_text = text
             self.cation_label = os.path.basename(path)
             self.cation_path = path
+            self.cation_state = state
         else:
             self.anion_text = text
             self.anion_label = os.path.basename(path)
             self.anion_path = path
+            self.anion_state = state
         # Choosing a file no longer computes anything: a table that fills the
         # moment a picker closes is a table nobody asked for, and when both
         # pickers defaulted to the file already open it filled with zeros.
         self.table.setRowCount(0)
         self.calculate_button.setEnabled(bool(self.cation_path and self.anion_path))
+        self.update_state_line()
+        return True
+
+    def choose_candidate(self, which: str, index: int) -> None:
+        box = self.cation_box if which == "cation" else self.anion_box
+        path = box.itemData(index)
+        if path:
+            self.load_state(which, path)
+
+    def charge_text(self, which: str) -> str:
+        state = self.cation_state if which == "cation" else self.anion_state
+        if state is None:
+            return "charge not stated in this file"
+        charge, multiplicity = state
+        return f"charge {charge:+d}, multiplicity {multiplicity}"
+
+    def update_state_line(self) -> None:
         chosen = []
         if self.cation_path:
-            chosen.append(f"cation {self.cation_label}")
+            chosen.append(f"cation {self.cation_label} ({self.charge_text('cation')})")
         if self.anion_path:
-            chosen.append(f"anion {self.anion_label}")
-        if self.calculate_button.isEnabled():
+            chosen.append(f"anion {self.anion_label} ({self.charge_text('anion')})")
+        head = "Neutral: the run in this window."
+        if not chosen:
             self.state_label.setText(
-                f"Neutral: the run in this window. Chosen: "
-                + " and ".join(chosen) + ". Press Calculate."
+                head + " Choose the cation (charge +1) and the anion (charge -1) "
+                "outputs, then press Calculate."
             )
+        elif self.calculate_button.isEnabled():
+            self.state_label.setText(head + " Chosen: " + " and ".join(chosen)
+                                     + ". Press Calculate.")
         else:
-            self.state_label.setText(
-                f"Neutral: the run in this window. Chosen: "
-                + " and ".join(chosen) + ". Choose the other state as well."
+            self.state_label.setText(head + " Chosen: " + " and ".join(chosen)
+                                     + ". Choose the other state as well.")
+
+    # -- finding the other two states in the same folder ---------------
+    def find_candidates(self) -> None:
+        """Look beside the neutral run for a +1 and a -1 output of this molecule.
+
+        Only outputs whose own charge reads +1 or -1, and whose atoms match the
+        neutral run's atom for atom, are offered: a different molecule sitting
+        in the same folder is not a candidate for either state.
+        """
+        folder = (os.path.dirname(os.path.abspath(self.output_path))
+                  if self.output_path else "")
+        if not folder or not os.path.isdir(folder):
+            self.scan_message.setText(
+                "The neutral run has no file path, so there is no folder to "
+                "search. Choose the cation and the anion by hand."
             )
+            return
+        symbols = [charge.symbol for charge in self.neutral]
+        neutral_real = os.path.realpath(self.output_path)
+        cations: list[dict] = []
+        anions: list[dict] = []
+        scanned = 0
+        for name in sorted(os.listdir(folder)):
+            if not name.lower().endswith(".out"):
+                continue
+            path = os.path.join(folder, name)
+            if not os.path.isfile(path):
+                continue
+            if os.path.realpath(path) == neutral_real:
+                continue
+            scanned += 1
+            if scanned > 200:
+                break
+            try:
+                with open(path, "r", encoding="utf-8", errors="replace") as handle:
+                    text = handle.read()
+            except OSError:
+                continue
+            state = orca_parser.parse_charge_multiplicity(text)
+            if state is None or state[0] not in (1, -1):
+                continue
+            charges = orca_parser.parse_mulliken_charges(text)
+            if not charges or [charge.symbol for charge in charges] != symbols:
+                continue
+            entry = {"path": path, "label": name, "state": state, "text": text}
+            (cations if state[0] == 1 else anions).append(entry)
+        self.cation_candidates = cations
+        self.anion_candidates = anions
+
+        found = []
+        if cations:
+            found.append(f"{len(cations)} cation candidate(s)")
+        if anions:
+            found.append(f"{len(anions)} anion candidate(s)")
+        where = os.path.basename(folder.rstrip(os.sep)) or folder
+
+        if len(cations) == 1 and len(anions) == 1:
+            self.load_state("cation", cations[0]["path"])
+            self.load_state("anion", anions[0]["path"])
+            self.scan_message.setText(
+                f"Found both other states in {where}: cation "
+                f"{cations[0]['label']} ({self.charge_text('cation')}) and anion "
+                f"{anions[0]['label']} ({self.charge_text('anion')}). Check them "
+                "and press Calculate."
+            )
+            return
+        if cations or anions:
+            self.fill_candidate_box(self.cation_box, cations)
+            self.fill_candidate_box(self.anion_box, anions)
+            self.scan_message.setText(
+                f"Searched {where} for other outputs of this molecule and found "
+                + " and ".join(found)
+                + ". Choose one from each list, or choose a file by hand."
+            )
+            self.update_state_line()
+            return
+        self.scan_message.setText(
+            f"Searched {where} for another output of this molecule: no file there "
+            "reads charge +1 and none reads charge -1 with the same atoms, so the "
+            "cation and the anion have to be chosen by hand."
+        )
+
+    def fill_candidate_box(self, box: QComboBox, candidates: list[dict]) -> None:
+        box.clear()
+        for entry in candidates:
+            charge, multiplicity = entry["state"]
+            box.addItem(f"{entry['label']} (charge {charge:+d}, multiplicity "
+                        f"{multiplicity})", entry["path"])
+        box.setVisible(bool(candidates))
+        box.setCurrentIndex(-1)
 
     # -- the button -----------------------------------------------------
     def _same_file(self, first: str, second: str) -> bool:
@@ -649,6 +791,14 @@ class FukuiDialog(QDialog):
                     f"({self.anion_label}), so the anion would be the neutral "
                     "run and every f- and f+ would come out as zero. Choose the "
                     "output of a run at charge -1.")
+        if self.cation_state is not None and self.cation_state[0] != 1:
+            return (f"The cation file reads charge {self.cation_state[0]:+d}, so "
+                    "it is not the cation state. Choose the output of a run at "
+                    "charge +1.")
+        if self.anion_state is not None and self.anion_state[0] != -1:
+            return (f"The anion file reads charge {self.anion_state[0]:+d}, so it "
+                    "is not the anion state. Choose the output of a run at "
+                    "charge -1.")
         neutral, cation, anion = self.states()
         if self._same_charges(neutral, cation) or self._same_charges(neutral, anion):
             return ("Two of the three runs print the same Mulliken charges, so "
@@ -663,6 +813,9 @@ class FukuiDialog(QDialog):
             self.table.setRowCount(0)
             self.state_label.setText(reason)
             return
+        # The line above now names both files with their charges, so the search
+        # note has done its job and would only repeat itself.
+        self.scan_message.hide()
         self.update_table()
 
     def states(self):
@@ -689,7 +842,8 @@ class FukuiDialog(QDialog):
             return
         self.state_label.setText(
             f"Calculated from three states. Neutral: the run in this window. "
-            f"Cation: {self.cation_label}. Anion: {self.anion_label}."
+            f"Cation: {self.cation_label} ({self.charge_text('cation')}). "
+            f"Anion: {self.anion_label} ({self.charge_text('anion')})."
         )
         rows = []
         for index, (q0, q_minus, q_plus) in enumerate(

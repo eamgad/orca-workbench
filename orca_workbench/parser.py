@@ -306,6 +306,35 @@ def parse_mulliken_charges(text: str) -> list[MullikenCharge] | None:
     return rows or None
 
 
+_RE_TOTAL_CHARGE = re.compile(r"^\s*Total Charge\s+Charge\s+\.\.\.\.\s+(-?\d+)\s*$",
+                               re.MULTILINE)
+_RE_MULTIPLICITY = re.compile(r"^\s*Multiplicity\s+Mult\s+\.\.\.\.\s+(\d+)\s*$",
+                              re.MULTILINE)
+_RE_ECHO_XYZ = re.compile(r"^\|\s*\d+>\s*\*\s*xyz\s+(-?\d+)\s+(\d+)\s*$",
+                          re.MULTILINE)
+
+
+def parse_charge_multiplicity(text: str) -> tuple[int, int] | None:
+    """The charge and multiplicity ORCA used, or None when it printed neither.
+
+    The SCF settings block states both, and ORCA prints one such block per SCF,
+    so the last block is the state the final numbers belong to. A run that
+    stopped before the SCF still echoes its input, and the echoed
+    ``* xyz <charge> <multiplicity>`` line carries the same two numbers, so that
+    is the fallback.
+    """
+    charges = list(_RE_TOTAL_CHARGE.finditer(text))
+    if charges:
+        last = charges[-1]
+        multiplicity = _RE_MULTIPLICITY.search(text, last.end())
+        if multiplicity is not None:
+            return int(last.group(1)), int(multiplicity.group(1))
+    echoes = list(_RE_ECHO_XYZ.finditer(text))
+    if echoes:
+        return int(echoes[-1].group(1)), int(echoes[-1].group(2))
+    return None
+
+
 @dataclass(frozen=True)
 class Conformer:
     index: int
