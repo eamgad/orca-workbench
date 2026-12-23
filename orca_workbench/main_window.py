@@ -4,6 +4,7 @@ ORCA's log at the bottom with the parsed summary beside it.
 from __future__ import annotations
 
 import os
+import time
 
 from PySide6.QtCore import (
     QAbstractTableModel,
@@ -1631,6 +1632,34 @@ class MainWindow(QMainWindow):
             atoms=list(self.atoms),
         )
 
+    def charge_suffix(self) -> str:
+        """What the charge adds to the log name: nothing, _cat, _an, _q+2."""
+        charge = int(self.charge_spin.value())
+        if charge == 0:
+            return ""
+        if charge == 1:
+            return "_cat"
+        if charge == -1:
+            return "_an"
+        return f"_q{charge:+d}"
+
+    def free_path(self, folder: str, name: str) -> tuple[str, bool]:
+        """`name` in `folder`, or the next free numbered name when it is taken.
+
+        The second value says the plain name was taken, so the window can say
+        so: a run never replaces a log that is already there.
+        """
+        path = os.path.join(folder, name)
+        if not os.path.exists(path):
+            return path, False
+        stem, extension = os.path.splitext(name)
+        for index in range(2, 1000):
+            candidate = os.path.join(folder, f"{stem}_{index}{extension}")
+            if not os.path.exists(candidate):
+                return candidate, True
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        return os.path.join(folder, f"{stem}_{stamp}{extension}"), True
+
     def job_paths(self) -> tuple[str, str, str]:
         folder = self.folder or self.settings.last_directory() or os.getcwd()
         stem = safe_stem(os.path.splitext(self.source_name)[0]) if self.source_name else "job"
@@ -1639,10 +1668,17 @@ class MainWindow(QMainWindow):
         suffix = "sp" if self.job_box.currentData() == "single_point" else str(
             self.job_box.currentData()
         )
+        # The log name carries the charge, so the neutral, the cation and the
+        # anion of one input cannot overwrite each other. The input file keeps
+        # its own name: ORCA reads it once and the window writes it fresh.
+        plain = f"{stem}_{suffix}{self.charge_suffix()}.out"
+        log_path, taken = self.free_path(folder, plain)
+        self.log_name_plain = plain
+        self.log_name_taken = taken
         return (
             folder,
             os.path.join(folder, f"{stem}_{suffix}.inp"),
-            os.path.join(folder, f"{stem}_{suffix}.out"),
+            log_path,
         )
 
     def build_input_text(self, job: SinglePointJob | None = None) -> str:
@@ -1662,7 +1698,12 @@ class MainWindow(QMainWindow):
     def _refresh_preview(self, *_args) -> None:
         folder, input_path, log_path = self.job_paths()
         self.folder_label.setText(folder)
-        self.input_path_label.setText(f"Input file: {input_path}   ·   log: {log_path}")
+        note = ""
+        if getattr(self, "log_name_taken", False):
+            note = (f"   ({self.log_name_plain} is already there, so this run "
+                    "writes the next free name and keeps the old one)")
+        self.input_path_label.setText(
+            f"Input file: {input_path}   ·   log: {log_path}{note}")
         self.input_path_label.setToolTip(f"{input_path}\n{log_path}")
         if self.opened_input is not None:
             self._update_opened_controls()

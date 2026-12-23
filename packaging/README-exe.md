@@ -1,4 +1,4 @@
-# ORCA Workbench 1.8.5
+# ORCA Workbench 1.8.6
 
 One file. Double-click `ORCAWorkbench.exe`. No Python needed.
 
@@ -29,6 +29,28 @@ A single window for running ORCA 7 jobs on a molecule you already have as an
   the input, and after a job the coordinates ORCA reports are sent over.
 - The window is bold throughout, and it opens at a size that fits the screen it
   launches on, remembering the size and place you leave it at.
+
+## New in 1.8.6: the log name carries the charge
+
+The neutral, the cation and the anion of one molecule used to write the same
+`job_sp.out`, so each run replaced the last and only one output was left. The
+log name now carries the charge of the run in the form:
+
+- charge 0 keeps the plain name: `aa_opt_freq_sp.out`
+- charge +1: `aa_opt_freq_sp_cat.out`
+- charge -1: `aa_opt_freq_sp_an.out`
+- any other charge appends the signed charge: `aa_opt_freq_sp_q+2.out`
+
+Same folder, and the input file keeps its own name, `aa_opt_freq_sp.inp`.
+
+A run never replaces a log that is already there. When the plain name is taken,
+the window says so on the line that names the files and writes the next free
+numbered name instead, `aa_opt_freq_sp_cat_2.out` and then `_3` and so on, so an
+earlier run is kept.
+
+The log name is shown in the same line as the input file, before Run is pressed,
+so it is clear which file the run will write. The Fukui window reads the charge
+from inside each output, so it finds these whatever they are called.
 
 ## New in 1.8.5: the cation and the anion are found for you
 
