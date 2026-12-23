@@ -37,6 +37,11 @@ class MolRecord:
     version: str
     flat: bool
     radicals: int = 0
+    # (first, second, order) with atom indices counting from zero, in file
+    # order. The file stated these, so they are the bonds to use when the
+    # molecule is handed to RDKit for descriptors rather than perceiving new
+    # ones from the coordinates.
+    bond_list: tuple[tuple[int, int, int], ...] = ()
 
     @property
     def atom_count(self) -> int:
@@ -73,13 +78,25 @@ def _split_records(text: str) -> list[str]:
     return [block.lstrip("\n") for block in blocks if block.strip()]
 
 
-def _counts(block_lines: list[str], number: int) -> tuple[int, int, str]:
-    """Atoms, bonds and the dialect, from the counts line of the block."""
+def _counts(block_lines: list[str], number: int) -> tuple[int, int, str, int]:
+    """Atoms, bonds, the dialect and the counts line's own index.
+
+    The counts line is the fourth line of a molfile by the specification, but a
+    file may have an empty title line and some writers leave a blank line after
+    a $$$$ separator, so the line that names the dialect is looked for rather
+    than counted to. A file with neither marker falls back to the fourth line,
+    which is where the error message then points.
+    """
     if len(block_lines) < 4:
         raise GeometryError(
             "That is not a molfile: it has fewer than four header lines."
         )
-    line = block_lines[3]
+    index = 3
+    for candidate in range(min(6, len(block_lines))):
+        if "V2000" in block_lines[candidate] or "V3000" in block_lines[candidate]:
+            index = candidate
+            break
+    line = block_lines[index]
     try:
         atoms = int(line[0:3])
         bonds = int(line[3:6])
@@ -106,7 +123,7 @@ def _counts(block_lines: list[str], number: int) -> tuple[int, int, str]:
     # line inside the CTAB block, which is checked there.
     if version == "V2000" and atoms <= 0:
         raise GeometryError("The counts line says there are no atoms.")
-    return atoms, bonds, version
+    return atoms, bonds, version, index
 
 
 def _atom_v2000(line: str, number: int) -> tuple[Atom, int, bool]:
@@ -143,7 +160,7 @@ def _atom_v2000(line: str, number: int) -> tuple[Atom, int, bool]:
     return Atom(symbol, x, y, z), _CHARGE_CODES[code], code == 4
 
 
-def _bond_v2000(line: str, number: int, atom_count: int) -> None:
+def _bond_v2000(line: str, number: int, atom_count: int) -> tuple[int, int, int]:
     parts = line.split()
     if len(parts) < 3:
         raise GeometryError(
@@ -166,6 +183,7 @@ def _bond_v2000(line: str, number: int, atom_count: int) -> None:
                 f"Line {number} bonds atom {index}, but the file has "
                 f"{atom_count} atoms."
             )
+    return first - 1, second - 1, order
 
 
 def _v30_lines(block_lines: list[str], start: int) -> list[str]:
@@ -188,12 +206,15 @@ def _v30_lines(block_lines: list[str], start: int) -> list[str]:
 
 
 def _parse_v3000(block_lines: list[str], atoms_declared: int, bonds_declared: int,
-                 number: int) -> tuple[list[Atom], list[int], list[bool], int]:
-    payload = _v30_lines(block_lines, 4)
+                 number: int, first: int = 4) -> tuple[list[Atom], list[int],
+                                                       list[bool], int,
+                                                       list[tuple[int, int, int]]]:
+    payload = _v30_lines(block_lines, first)
     atoms: list[Atom] = []
     charges: list[int] = []
     radicals: list[bool] = []
     bonds = 0
+    bond_list: list[tuple[int, int, int]] = []
     inside = ""
     for entry in payload:
         upper = entry.upper()
@@ -262,32 +283,35 @@ def _parse_v3000(block_lines: list[str], atoms_declared: int, bonds_declared: in
                         f"{max(atoms_declared, len(atoms))} atoms."
                     )
             bonds += 1
+            bond_list.append((first - 1, second - 1, order))
     if not atoms:
         raise GeometryError("The V3000 block has no atom lines.")
-    return atoms, charges, radicals, bonds
+    return atoms, charges, radicals, bonds, bond_list
 
 
 def parse_record(block: str, number: int = 1) -> MolRecord:
     """Read one molfile record."""
     lines = block.splitlines()
-    atoms_declared, bonds_declared, version = _counts(lines, number)
+    atoms_declared, bonds_declared, version, counts_index = _counts(lines, number)
     title = lines[0].strip() if lines else ""
 
     if version == "V3000":
-        atoms, charges, radicals, bonds = _parse_v3000(
-            lines, atoms_declared, bonds_declared, number
+        atoms, charges, radicals, bonds, bond_list = _parse_v3000(
+            lines, atoms_declared, bonds_declared, number, counts_index + 1
         )
         total = sum(charges) if any(charges) else None
         flat = all(atom.z == 0.0 for atom in atoms)
         return MolRecord(title, tuple(atoms), bonds, total, version, flat,
-                         sum(1 for flag in radicals if flag))
+                         sum(1 for flag in radicals if flag), tuple(bond_list))
 
     atoms: list[Atom] = []
     charges = []
     radicals = []
     bonds = 0
+    bond_list: list[tuple[int, int, int]] = []
     explicit_charges = False
-    for offset, raw in enumerate(lines[4:], start=5):
+    for offset, raw in enumerate(lines[counts_index + 1:],
+                                 start=counts_index + 2):
         line = raw.rstrip()
         stripped = line.strip()
         if not stripped:
@@ -337,7 +361,7 @@ def parse_record(block: str, number: int = 1) -> MolRecord:
             radicals.append(radical)
             continue
         if bonds < bonds_declared:
-            _bond_v2000(line, offset, atoms_declared)
+            bond_list.append(_bond_v2000(line, offset, atoms_declared))
             bonds += 1
             continue
         raise GeometryError(
@@ -358,7 +382,7 @@ def parse_record(block: str, number: int = 1) -> MolRecord:
     total = sum(charges) if (explicit_charges or any(charges)) else None
     flat = all(atom.z == 0.0 for atom in atoms)
     return MolRecord(title, tuple(atoms), bonds, total, version, flat,
-                     sum(1 for flag in radicals if flag))
+                     sum(1 for flag in radicals if flag), tuple(bond_list))
 
 
 def parse_molfile(text: str) -> list[MolRecord]:

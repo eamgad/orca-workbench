@@ -1,4 +1,4 @@
-# ORCA Workbench 1.5.14
+# ORCA Workbench 1.6.0
 
 One file. Double-click `ORCAWorkbench.exe`. No Python needed.
 
@@ -29,6 +29,44 @@ A single window for running ORCA 7 jobs on a molecule you already have as an
   the input, and after a job the coordinates ORCA reports are sent over.
 - The window is bold throughout, and it opens at a size that fits the screen it
   launches on, remembering the size and place you leave it at.
+
+## New in 1.6.0: molecular descriptors, and a QSPR row to export
+
+A new **Descriptors** page (the **Descriptors** menu, Ctrl+D, or the
+**Descriptors…** button above the atom table) turns the loaded molecule into
+numbers, in three groups you can filter and a table you can sort and search:
+
+- **Constitutional:** formula, average and exact molecular weight, atom counts
+  for C H N O S P F Cl Br I, heavy atoms, heteroatoms, bonds by type, rings with
+  the aromatic and aliphatic split, Lipinski H-bond donors and acceptors,
+  rotatable bonds, TPSA, Crippen logP and molar refractivity, fraction Csp3, and
+  defined and undefined stereocentres.
+- **Topological:** Wiener index, Zagreb M1 and M2, Balaban J, Bertz complexity,
+  Hall-Kier alpha, Kappa 1 to 3, connectivity chi 0 to 4 in plain and valence
+  form, the Kier shape indices, and the E-state index.
+- **Quantum**, from the output of the run in this window: total energy in Eh and
+  kcal/mol, E(HOMO), E(LUMO), the HOMO-LUMO gap, and the ionisation potential,
+  electron affinity, absolute hardness, softness, electronegativity and Parr
+  electrophilicity index derived from those, plus the dipole moment when ORCA
+  printed one. They are Koopmans-style numbers taken from the printed orbital
+  energies, and the table says so.
+
+**Export QSPR row as CSV…** writes one row: the descriptor names as the header,
+the values underneath, the quantum columns last, and a blank field wherever a
+quantum number does not exist because no job has run. The page says which job
+fills them rather than showing a zero.
+
+RDKit now does the chemistry inside the exe, so nothing else has to be
+installed. Two things are said plainly rather than guessed:
+
+- A geometry with no bonds in it (an .xyz, pasted coordinates) has its bonds
+  perceived from the coordinates at the charge in the job form. A .mol, .sdf or
+  PubChem structure states its own bonds, and those are used unchanged.
+- When the bonds cannot be worked out, the page says so and shows no
+  descriptors. A descriptor computed on a wrong bond graph is a wrong number
+  that looks right.
+
+The download grows with RDKit; that is the price of having it inside one file.
 
 ## New in 1.5.14: an NMR job starts now
 

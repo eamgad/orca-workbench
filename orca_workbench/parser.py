@@ -36,6 +36,8 @@ _RE_WALL_TIME = re.compile(
     r"(\d+)\s+seconds?\s+(\d+)\s+msec"
 )
 _RE_CARTESIANS = re.compile(r"^CARTESIAN COORDINATES \(ANGSTROEM\)", re.MULTILINE)
+_RE_DIPOLE_AU = re.compile(r"Magnitude \(a\.u\.\)\s*:\s*(-?\d+\.\d+)")
+_RE_DIPOLE_DEBYE = re.compile(r"Magnitude \(Debye\)\s*:\s*(-?\d+\.\d+)")
 _RE_ORBITAL_ROW = re.compile(
     r"^\s*(\d+)\s+([\d.]+)\s+(-?\d+\.\d+)\s+(-?\d+\.\d+)\s*$"
 )
@@ -178,6 +180,33 @@ def parse_wall_time(text: str) -> WallTime | None:
         return None
     days, hours, minutes, seconds, msec = (int(part) for part in match.groups())
     return WallTime(days, hours, minutes, seconds, msec)
+
+
+@dataclass(frozen=True)
+class Dipole:
+    """The total dipole moment ORCA printed, in both of its units."""
+
+    au: float
+    debye: float
+    source: str = "the DIPOLE MOMENT block"
+
+
+def parse_dipole_moment(text: str) -> Dipole | None:
+    """The last DIPOLE MOMENT block's magnitude, in a.u. and Debye.
+
+    ORCA prints one such block per converged SCF, so the last one is the one
+    that belongs to the final energy. None when the block or either magnitude
+    is not there.
+    """
+    start = text.rfind("DIPOLE MOMENT")
+    if start == -1:
+        return None
+    block = text[start:start + 2000]
+    au = _RE_DIPOLE_AU.search(block)
+    debye = _RE_DIPOLE_DEBYE.search(block)
+    if au is None or debye is None:
+        return None
+    return Dipole(float(au.group(1)), float(debye.group(1)))
 
 
 def parse_orbital_energies(text: str) -> list[tuple[int, float, float, float]]:

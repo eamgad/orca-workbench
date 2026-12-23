@@ -8,15 +8,21 @@ One file, no console window. Built on Windows in GitHub Actions:
 The same spec builds a working single-file binary on Linux, which is how it was
 checked before the Windows build.
 """
-from PyInstaller.utils.hooks import collect_submodules
+from PyInstaller.utils.hooks import collect_data_files, collect_submodules
 
 hiddenimports = collect_submodules("orca_workbench")
+# RDKit from 1.6.0: its compiled extensions are found by its own hook, but the
+# data files it reads at run time (Crippen parameters, the fragment and ring
+# data) have to be collected or a frozen exe imports fine and then fails on the
+# first descriptor.
+hiddenimports += collect_submodules("rdkit")
+datas = collect_data_files("rdkit")
 
 a = Analysis(
     ["launcher.py"],
     pathex=[".."],
     binaries=[],
-    datas=[],
+    datas=datas,
     hiddenimports=hiddenimports,
     hookspath=[],
     hooksconfig={},

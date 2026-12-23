@@ -236,6 +236,29 @@ def selftest(argv: list[str] | None = None) -> int:
         if orbital_image.pixelColor(x, y).lightness() < 250
     )
 
+    # RDKit ships inside the exe from 1.6.0, and its data files are easy to
+    # leave out of a frozen build: compute a real descriptor set here, on a
+    # geometry with no bonds so the perception path is covered too, so a
+    # missing RDKit fails this check rather than his click.
+    from . import descriptors as descriptor_module
+    from .geometry import Atom
+
+    water = [Atom("O", 0.0, 0.0, 0.1173), Atom("H", 0.0, 0.7572, -0.4692),
+             Atom("H", 0.0, -0.7572, -0.4692)]
+    descriptor_set = descriptor_module.for_molecule(water, None, 0, name="selftest")
+    descriptor_rows = len(descriptor_set.rows)
+    descriptor_problem = descriptor_set.problem
+    formula = ""
+    for row in descriptor_set.rows:
+        if row.name == "Molecular formula":
+            formula = str(row.value)
+    try:
+        import rdkit
+
+        rdkit_version = rdkit.__version__
+    except Exception:  # noqa: BLE001 - reported, not raised
+        rdkit_version = "not found"
+
     orca, orca_places = find_orca()
     avogadro, avogadro_places = find_avogadro()
     parts = [
@@ -255,6 +278,9 @@ def selftest(argv: list[str] | None = None) -> int:
         f"nmr_plot={nmr_ink}px",
         f"raman_plot={raman_ink}px",
         f"orbital_plot={orbital_ink}px",
+        f"rdkit={rdkit_version}",
+        f"descriptors={descriptor_rows}",
+        f"descriptor_formula={formula or descriptor_problem[:24] or 'none'}",
     ]
     print("SELFTEST OK | " + " | ".join(parts))
     window.close()

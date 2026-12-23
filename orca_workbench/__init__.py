@@ -1,3 +1,3 @@
 """ORCA Workbench - a small desktop front end for ORCA single-point jobs."""
 
-__version__ = "1.5.14"
+__version__ = "1.6.0"

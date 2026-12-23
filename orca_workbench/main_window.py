@@ -55,6 +55,8 @@ from .molfiles import MolRecord, read_mol_file
 from . import orca_inp
 from . import pubchem
 from .jobtypes import JOB_TYPES, NOT_GROUNDED, JobOptions, job_type
+from . import descriptors as descriptors_module
+from .descriptors_view import DescriptorsDialog
 from .jobtypes import input_text as job_input_text
 from .lists import basis_groups, method_groups_with_d4
 from .orca_input import (
@@ -168,6 +170,19 @@ def fill_grouped(box: QComboBox, groups) -> None:
     box.editTextChanged.connect(lambda text: leave_heading_text(box, text))
 
 
+def _formula_text(symbols: list[str]) -> str:
+    """A short formula for a list of element symbols, for a plain sentence."""
+    counts: dict[str, int] = {}
+    for symbol in symbols:
+        counts[symbol] = counts.get(symbol, 0) + 1
+    order = sorted(counts, key=lambda symbol: (symbol != "C", symbol != "H", symbol))
+    parts = []
+    for symbol in order:
+        count = counts[symbol]
+        parts.append(symbol if count == 1 else f"{symbol}{count}")
+    return "".join(parts) if parts else "no atoms"
+
+
 class AtomTableModel(QAbstractTableModel):
     """The atoms of the loaded geometry, one row each."""
 
@@ -222,6 +237,11 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.settings = settings or Settings()
         self.atoms: list[Atom] = []
+        # The bonds the loaded file stated, (first, second, order) counting from
+        # zero, or () when the geometry came without them (.xyz, pasted text,
+        # Avogadro). The descriptors page uses them when they are here and
+        # perceives them from the coordinates when they are not.
+        self.bonds: tuple[tuple[int, int, int], ...] = ()
         self.source_name = ""
         self.folder = self.settings.last_directory()
         # An ORCA input that was opened: its own bytes, the form it filled, and
@@ -306,10 +326,17 @@ class MainWindow(QMainWindow):
         )
         self.show_input_button.clicked.connect(self.show_input_dialog)
         self.show_input_button.hide()
+        self.descriptors_button = QPushButton("Descriptors…")
+        self.descriptors_button.setToolTip(
+            "The loaded molecule as numbers: constitutional, topological and, "
+            "once a job has run, quantum descriptors, with a QSPR row to export."
+        )
+        self.descriptors_button.clicked.connect(self.open_descriptors)
         row.addWidget(self.file_label, 1)
         row.addWidget(self.show_input_button)
         row.addWidget(open_button)
         row.addWidget(paste_button)
+        row.addWidget(self.descriptors_button)
         layout.addLayout(row)
 
         self.atom_model = AtomTableModel()
@@ -691,6 +718,23 @@ class MainWindow(QMainWindow):
         insert_menu.addAction(self.smiles_action)
         self._update_insert_actions()
 
+        self.descriptors_menu = self.menuBar().addMenu("&Descriptors")
+        self.show_descriptors_action = QAction("&Show descriptors…", self)
+        self.show_descriptors_action.setShortcut(QKeySequence("Ctrl+D"))
+        self.show_descriptors_action.setToolTip(
+            "Every descriptor for the loaded molecule, by group, with the QSPR row "
+            "export."
+        )
+        self.show_descriptors_action.triggered.connect(self.open_descriptors)
+        self.export_qspr_action = QAction("&Export QSPR row as CSV…", self)
+        self.export_qspr_action.setToolTip(
+            "Write this molecule's descriptor row, quantum columns last and blank "
+            "where no job has filled them."
+        )
+        self.export_qspr_action.triggered.connect(self.export_qspr_row)
+        self.descriptors_menu.addAction(self.show_descriptors_action)
+        self.descriptors_menu.addAction(self.export_qspr_action)
+
         help_menu = self.menuBar().addMenu("&Help")
         about_action = QAction("&About ORCA Workbench", self)
         about_action.triggered.connect(self.show_about)
@@ -916,6 +960,7 @@ class MainWindow(QMainWindow):
 
     def _clear_for_new(self) -> None:
         self.atoms = []
+        self.bonds = ()
         self.source_name = ""
         self.atom_model.set_atoms([])
         self.atom_count_label.setText("0 atoms")
@@ -979,7 +1024,8 @@ class MainWindow(QMainWindow):
             index, record = chosen
         self.folder = os.path.dirname(os.path.abspath(path)) or self.folder
         self.settings.set_last_directory(self.folder)
-        self.set_atoms(list(record.atoms), os.path.basename(path))
+        self.set_atoms(list(record.atoms), os.path.basename(path),
+                       record.bond_list)
         self._apply_record(record, len(records), index)
         return True
 
@@ -1196,7 +1242,8 @@ class MainWindow(QMainWindow):
             if chosen is None:
                 return
             index, record = chosen
-        self.set_atoms(list(record.atoms), f"{name} (PubChem CID {found.cid})")
+        self.set_atoms(list(record.atoms), f"{name} (PubChem CID {found.cid})",
+                       record.bond_list)
         self._apply_record(record, len(records), index)
         self.log_view.appendPlainText(
             f"--- loaded {name} from {found.source_line}: {record.atom_count} atoms, "
@@ -1245,7 +1292,8 @@ class MainWindow(QMainWindow):
             return
         self.set_atoms(atoms, "pasted geometry")
 
-    def set_atoms(self, atoms: list[Atom], source_name: str) -> None:
+    def set_atoms(self, atoms: list[Atom], source_name: str,
+                  bonds: tuple[tuple[int, int, int], ...] | None = None) -> None:
         if self.opened_input is not None and source_name != os.path.basename(
                 self.opened_path):
             # A different file: the opened input no longer describes the job.
@@ -1255,6 +1303,7 @@ class MainWindow(QMainWindow):
             self.opened_path = ""
             self._update_opened_controls()
         self.atoms = list(atoms)
+        self.bonds = tuple(bonds or ())
         self.source_name = source_name
         self.atom_model.set_atoms(self.atoms)
         self.atom_count_label.setText(f"{len(self.atoms)} atoms")
@@ -1643,6 +1692,79 @@ class MainWindow(QMainWindow):
             paths.append(found)
         paths.extend(tried)
         return paths
+
+    # ------------------------------------------------------------------
+    # descriptors
+    # ------------------------------------------------------------------
+    def descriptor_set(self):
+        """Every descriptor for the molecule on screen, and the last run's.
+
+        Built fresh each time: the geometry, the charge and the last output are
+        all things that change while the window is open, and a descriptor table
+        that lagged behind them would be a table of the wrong molecule.
+        """
+        result = getattr(self, "_last_result", None)
+        text = (result.output_text if result is not None else "") or ""
+        orbitals = orca_parser.parse_orbital_energies(text) if text else None
+        gap = orca_parser.parse_homo_lumo_gap(text) if text else None
+        energy = orca_parser.parse_final_energy_eh(text) if text else None
+        dipole = orca_parser.parse_dipole_moment(text) if text else None
+        quantum_note = ""
+        if text and self.atoms:
+            # The output carries the geometry ORCA actually used. If its atoms
+            # are not this molecule's, its orbital energies are not this
+            # molecule's either, so they are left out and the reason is said.
+            used = orca_parser.parse_cartesian_coordinates(text)
+            if used:
+                here = [atom.symbol for atom in self.atoms]
+                there = [atom.symbol for atom in used]
+                if here != there:
+                    orbitals = gap = energy = dipole = None
+                    quantum_note = (
+                        f"The last run was on a different molecule ({len(there)} "
+                        f"atoms: {_formula_text(there)}), so its quantum numbers "
+                        f"are not shown against this one ({len(here)} atoms: "
+                        f"{_formula_text(here)}). Run this geometry to fill them."
+                    )
+        return descriptors_module.for_molecule(
+            list(self.atoms),
+            self.bonds or None,
+            int(self.charge_spin.value()),
+            orbitals=orbitals,
+            gap=gap,
+            energy_eh=energy,
+            dipole=dipole,
+            name=self.source_name or "the loaded geometry",
+            quantum_note=quantum_note,
+        )
+
+    def _descriptors_dialog(self) -> DescriptorsDialog:
+        stem = os.path.splitext(os.path.basename(self.source_name))[0] or "molecule"
+        return DescriptorsDialog(
+            self.descriptor_set, self,
+            molecule_name=self.source_name, stem=stem,
+        )
+
+    def open_descriptors(self) -> None:
+        if not self.atoms:
+            self.show_problem(
+                "There is no geometry loaded, so there is nothing to describe. Open "
+                "a file, paste coordinates, or insert a molecule first."
+            )
+            return
+        dialog = self._descriptors_dialog()
+        dialog.exec()
+
+    def export_qspr_row(self) -> None:
+        """The Descriptors page's own export, reachable from the menu."""
+        if not self.atoms:
+            self.show_problem(
+                "There is no geometry loaded, so there is no row to export."
+            )
+            return
+        dialog = self._descriptors_dialog()
+        dialog.export_csv()
+        dialog.close()
 
     def open_analysis(self, key: str) -> None:
         result = getattr(self, "_last_result", None)

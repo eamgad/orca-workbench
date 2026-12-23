@@ -22,7 +22,7 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          python -m pip install PySide6 pyinstaller numpy
+          python -m pip install PySide6 pyinstaller numpy rdkit
 
       - name: Tests
         # test_parser only: the window tests start tests/stub_orca.py as a
@@ -47,6 +47,9 @@ jobs:
           if ($out -notmatch "ir_plot=[1-9]\d*px") { throw "the IR spectrum did not draw" }
           if ($out -notmatch "nmr_plot=[1-9]\d*px") { throw "the NMR spectrum did not draw" }
           if ($out -notmatch "raman_plot=[1-9]\d*px") { throw "the Raman spectrum did not draw" }
+          if ($out -notmatch "rdkit=\d") { throw "RDKit is not in the exe" }
+          if ($out -notmatch "descriptors=[1-9]\d*") { throw "the descriptors did not compute" }
+          if ($out -notmatch "descriptor_formula=H2O") { throw "the descriptors are wrong" }
           if ($out -notmatch "orbital_plot=[1-9]\d*px") { throw "the orbital isosurface did not draw" }
           Write-Output "the window came up under the real Windows platform plugin"
 
