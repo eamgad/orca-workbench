@@ -527,6 +527,78 @@ class FukuiFolderTests(unittest.TestCase):
         dialog.close()
 
 
+class MissingChargesTests(unittest.TestCase):
+    """A file with no Mulliken table says why, from its own last lines."""
+
+    def setUp(self):
+        from PySide6.QtWidgets import QApplication
+
+        from orca_workbench.app import build_app
+
+        build_app([])
+        QApplication.instance() or QApplication([])
+        self.folder = tempfile.TemporaryDirectory()
+        self.warnings = []
+
+    def tearDown(self):
+        self.folder.cleanup()
+
+    def write(self, name, text):
+        path = os.path.join(self.folder.name, name)
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(text)
+        return path
+
+    def dialog(self):
+        from orca_workbench.analysis_view import FukuiDialog
+
+        neutral = self.write("aa_sp.out", output_with_charges(NEUTRAL))
+        dialog = FukuiDialog(output_with_charges(NEUTRAL), neutral)
+        return dialog
+
+    def load_with_warning_capture(self, dialog, which, path):
+        from orca_workbench import analysis_view
+
+        original = analysis_view.QMessageBox.warning
+        analysis_view.QMessageBox.warning = (
+            lambda parent, title, text: self.warnings.append((title, text)))
+        try:
+            return dialog.load_state(which, path)
+        finally:
+            analysis_view.QMessageBox.warning = original
+
+    def test_an_scf_failure_is_named(self):
+        dialog = self.dialog()
+        path = self.write("cat.out",
+                          "some header\n"
+                          "[ERROR] Error termination : SCF NOT CONVERGED\n"
+                          "ORCA finished by error termination\n")
+        self.assertFalse(self.load_with_warning_capture(dialog, "cation", path))
+        self.assertTrue(self.warnings)
+        text = self.warnings[-1][1]
+        self.assertIn("no MULLIKEN ATOMIC CHARGES table", text)
+        self.assertIn("SCF NOT CONVERGED", text)
+        self.assertIn("SCF NOT CONVERGED", dialog.state_label.text())
+        dialog.close()
+
+    def test_a_normal_end_without_the_table_says_so(self):
+        dialog = self.dialog()
+        path = self.write("cat.out",
+                          "some header\nORCA TERMINATED NORMALLY\n")
+        self.assertFalse(self.load_with_warning_capture(dialog, "cation", path))
+        text = self.warnings[-1][1]
+        self.assertIn("terminated normally", text)
+        self.assertIn("population analysis", text)
+        dialog.close()
+
+    def test_an_empty_file_says_it_is_empty(self):
+        dialog = self.dialog()
+        path = self.write("cat.out", "")
+        self.assertFalse(self.load_with_warning_capture(dialog, "cation", path))
+        self.assertIn("empty", self.warnings[-1][1])
+        dialog.close()
+
+
 class VibronicTests(unittest.TestCase):
     """ORCA writes the vibronic spectrum to a file; the view reads that file."""
 

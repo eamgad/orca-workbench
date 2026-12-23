@@ -598,10 +598,18 @@ class FukuiDialog(QDialog):
             return False
         charges = orca_parser.parse_mulliken_charges(text)
         if not charges:
+            # Say why, from the file itself, rather than sending him to open it:
+            # a run that failed before the population analysis says so in its
+            # own last lines.
             QMessageBox.warning(
                 self, "No charges",
                 f"{path} has no MULLIKEN ATOMIC CHARGES table, so it cannot be "
-                f"the {which} state."
+                f"the {which} state.\n\n"
+                + orca_parser.diagnose_output(text)
+            )
+            self.state_label.setText(
+                f"{os.path.basename(path)} has no Mulliken charges, so it is not "
+                f"the {which} state. " + orca_parser.diagnose_output(text)
             )
             return False
         state = orca_parser.parse_charge_multiplicity(text)

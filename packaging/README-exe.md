@@ -1,4 +1,4 @@
-# ORCA Workbench 1.8.6
+# ORCA Workbench 1.8.7
 
 One file. Double-click `ORCAWorkbench.exe`. No Python needed.
 
@@ -29,6 +29,32 @@ A single window for running ORCA 7 jobs on a molecule you already have as an
   the input, and after a job the coordinates ORCA reports are sent over.
 - The window is bold throughout, and it opens at a size that fits the screen it
   launches on, remembering the size and place you leave it at.
+
+## New in 1.8.7: one writer per log, and a refusal that says why
+
+Two fixes that came out of a cation and an anion that would not load.
+
+**The log is written once.** ORCA writes an output file of its own, named after
+its input, and since 1.8.6 that name is the same as the log this window keeps.
+Two programs writing one file is how a log comes out garbled or half written.
+The window now captures the run's stream beside the log and keeps exactly one
+of the two at the end: ORCA's own file when ORCA wrote one, the captured stream
+when it did not. Whichever it is, there is one complete file per run, and the
+`.stream` file is gone by the time the run ends.
+
+**A refusal says why.** When a chosen cation or anion output holds no Mulliken
+charges, the window now reads that file and says what it found instead of only
+saying the table is missing:
+
+- if ORCA terminated normally, it says so, and that the population analysis was
+  switched off or the job prints no SCF;
+- if it did not, it quotes the line ORCA printed about it, preferring the
+  specific complaint over the generic closing line, so an SCF that did not
+  converge or a charge and multiplicity error appears in the message;
+- an empty file is reported as empty.
+
+The same sentence appears on the window's own line, so it is still there after
+the message box is dismissed.
 
 ## New in 1.8.6: the log name carries the charge
 

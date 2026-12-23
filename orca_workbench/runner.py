@@ -90,11 +90,19 @@ class OrcaRunner(QObject):
         self._executable = executable
         self._input_path = input_path
         self._log_path = log_path
+        # ORCA writes an output file of its own, named after its input, and the
+        # input now carries the charge, so that file has the same name as the
+        # log this window keeps. Two writers on one path is how a log comes out
+        # garbled, so the captured stream goes beside it and is adopted at the
+        # end: ORCA's own file wins when it wrote one, ours when it did not.
+        self._stream_path = log_path + ".stream"
         try:
             os.makedirs(workdir, exist_ok=True)
-            self._log_handle = open(log_path, "w", encoding="utf-8", errors="replace")
+            self._log_handle = open(self._stream_path, "w", encoding="utf-8",
+                                    errors="replace")
         except OSError as error:
             self._log_handle = None
+            self._stream_path = None
             self._log_path = None
             self.failed_to_start.emit(f"The log file could not be opened: {error}")
             return False
@@ -146,17 +154,42 @@ class OrcaRunner(QObject):
             if self._log_handle is not None:
                 self._log_handle.close()
                 self._log_handle = None
+            stream = getattr(self, "_stream_path", None)
+            if stream and os.path.exists(stream):
+                try:
+                    os.remove(stream)
+                except OSError:
+                    pass
+                self._stream_path = None
             self._process = None
             self.failed_to_start.emit(
                 f"ORCA could not be started from {self._executable}. "
                 "The file is there but the system refused to run it."
             )
 
+    def _adopt_log(self) -> None:
+        """Keep one file: ORCA's own output if it wrote one, else the stream."""
+        stream = getattr(self, "_stream_path", None)
+        if not stream or not os.path.exists(stream):
+            return
+        try:
+            if (self._log_path and os.path.exists(self._log_path)
+                    and os.path.getsize(self._log_path) > 0):
+                # ORCA wrote the output itself: that file is the run, and the
+                # captured copy is only a duplicate of it.
+                os.remove(stream)
+            else:
+                os.replace(stream, self._log_path)
+        except OSError:
+            pass
+        self._stream_path = None
+
     def _on_finished(self, exit_code: int, exit_status: QProcess.ExitStatus) -> None:
         self._read_available()
         if self._log_handle is not None:
             self._log_handle.close()
             self._log_handle = None
+        self._adopt_log()
         status_text = "normal exit" if exit_status == QProcess.NormalExit else "crashed"
         result = RunResult(
             executable=self._executable,

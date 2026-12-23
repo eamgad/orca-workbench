@@ -306,6 +306,45 @@ def parse_mulliken_charges(text: str) -> list[MullikenCharge] | None:
     return rows or None
 
 
+_ERROR_LINES = ("error termination", "aborting", "aborted", "fatal error",
+                "scf not converged", "not converged", "error")
+_SOFT_LINES = ("warning", "charge", "multiplicity", "electrons")
+_GENERIC_ERRORS = ("finished by error termination", "aborting the run")
+
+
+def diagnose_output(text: str) -> str:
+    """Why an output holds no population analysis, in one sentence.
+
+    ORCA says what went wrong in its own words, so the reader is given the last
+    line it printed rather than being sent to open the file.
+    """
+    if not text.strip():
+        return "The file is empty: the run wrote nothing into it."
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    if "ORCA TERMINATED NORMALLY" in text:
+        return ("ORCA terminated normally, so the run finished, but it printed no "
+                "MULLIKEN ATOMIC CHARGES table. That happens when the population "
+                "analysis was switched off, or when the run is a job type that "
+                "prints no SCF.")
+    errors = [line for line in lines
+              if any(marker in line.lower() for marker in _ERROR_LINES)]
+    # "ORCA finished by error termination" is the generic closing line; the
+    # specific complaint above it is the one worth quoting.
+    specific = [line for line in errors
+                if not any(generic in line.lower() for generic in _GENERIC_ERRORS)]
+    for group in (specific, errors):
+        if group:
+            return (f"ORCA did not terminate normally. The line it printed about "
+                    f"it is: {group[-1][:200]}")
+    soft = [line for line in lines
+            if any(marker in line.lower() for marker in _SOFT_LINES)]
+    if soft:
+        return (f"ORCA did not terminate normally. The last line it printed about "
+                f"it is: {soft[-1][:200]}")
+    return (f"ORCA did not terminate normally and printed no error line. The "
+            f"file ends with: {lines[-1][:200]}")
+
+
 _RE_TOTAL_CHARGE = re.compile(r"^\s*Total Charge\s+Charge\s+\.\.\.\.\s+(-?\d+)\s*$",
                                re.MULTILINE)
 _RE_MULTIPLICITY = re.compile(r"^\s*Multiplicity\s+Mult\s+\.\.\.\.\s+(\d+)\s*$",
