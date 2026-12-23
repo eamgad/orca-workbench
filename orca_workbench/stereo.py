@@ -62,6 +62,11 @@ class Centre:
     triple: float | None = None
     ld_geometry: str = ""     # "L" or "D", from the triple product
     note: str = ""
+    # What the file said about the atom, when it said anything: a PDB names the
+    # atom and its residue, so the row can say "CA of ALA 12 A" instead of
+    # leaving the reader to count atoms.
+    atom_name: str = ""
+    residue: str = ""
 
     @property
     def disagreement(self) -> bool:
@@ -216,7 +221,7 @@ def _is_cysteine_side_chain(atom, Chem) -> bool:
 # ----------------------------------------------------------------------
 # the report
 # ----------------------------------------------------------------------
-def report(atoms, bonds=None, charge: int = 0) -> StereoReport:
+def report(atoms, bonds=None, charge: int = 0, atom_labels=None) -> StereoReport:
     """Both answers for every stereocentre and every alpha carbon."""
     if not atoms:
         return StereoReport(problem=(
@@ -314,10 +319,17 @@ def report(atoms, bonds=None, charge: int = 0) -> StereoReport:
                 continue
             note = ("RDKit found this atom as a possible stereocentre but could "
                     "not assign R or S from the geometry.")
+        atom_name = ""
+        residue = ""
+        if atom_labels is not None and index < len(atom_labels):
+            label = atom_labels[index]
+            atom_name = getattr(label, "name", "") or ""
+            residue = getattr(label, "residue_text", "") or ""
         rows.append(Centre(
             index=index, symbol=atom.GetSymbol(), cip=cip, alpha=alpha,
             cysteine=cysteine, ld_cip=ld_from_cip(cip, cysteine) if alpha else "",
             triple=triple, ld_geometry=ld_geometry, note=note,
+            atom_name=atom_name, residue=residue,
         ))
 
     if not rows:

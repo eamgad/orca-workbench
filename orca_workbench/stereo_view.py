@@ -16,8 +16,8 @@ from PySide6.QtWidgets import (
 from . import stereo
 
 DISAGREEMENT_COLOUR = "#b3261e"
-HEADERS = ("Atom", "Element", "CIP", "Alpha carbon", "L or D from CIP",
-           "a.(b x c)", "L or D from geometry", "Note")
+HEADERS = ("Atom", "Element", "Residue", "CIP", "Alpha carbon",
+           "L or D from CIP", "a.(b x c)", "L or D from geometry", "Note")
 
 
 class StereoDialog(QDialog):
@@ -85,6 +85,7 @@ class StereoDialog(QDialog):
             values = (
                 str(centre.index),
                 centre.symbol,
+                self._residue_text(centre),
                 centre.cip or "not assigned",
                 "yes" if centre.alpha else "",
                 centre.ld_cip or "",
@@ -102,6 +103,16 @@ class StereoDialog(QDialog):
         self.table.resizeColumnsToContents()
         self.note.setText(report.note)
 
+    def _residue_text(self, centre: stereo.Centre) -> str:
+        if centre.atom_name and centre.residue:
+            return f"{centre.atom_name} of {centre.residue}"
+        return centre.residue or centre.atom_name
+
+    def _where(self, centre: stereo.Centre) -> str:
+        """How to name this atom in a sentence: by residue when the file did."""
+        residue = self._residue_text(centre)
+        return f"{residue} (atom {centre.index})" if residue else f"atom {centre.index}"
+
     def _summary(self, report: stereo.StereoReport) -> str:
         alpha = report.alpha_centres
         if not alpha:
@@ -111,16 +122,17 @@ class StereoDialog(QDialog):
         parts = []
         for centre in alpha:
             if centre.ld_cip and centre.ld_geometry:
-                parts.append(f"atom {centre.index}: {centre.ld_cip}")
+                parts.append(f"{self._where(centre)}: {centre.ld_cip}")
             elif centre.ld_cip:
-                parts.append(f"atom {centre.index}: {centre.ld_cip} from the CIP "
+                parts.append(f"{self._where(centre)}: {centre.ld_cip} from the CIP "
                              "label, no geometry answer")
             else:
-                parts.append(f"atom {centre.index}: no L or D")
+                parts.append(f"{self._where(centre)}: no L or D")
         parts[0] = parts[0][:1].upper() + parts[0][1:]
         text = f"{len(alpha)} alpha carbon(s). " + "; ".join(parts) + "."
         if report.disagreements:
-            atoms = ", ".join(str(centre.index) for centre in report.disagreements)
+            atoms = ", ".join(self._where(centre)
+                              for centre in report.disagreements)
             text += (f" The two routes DISAGREE on atom {atoms}. "
                      + stereo.DISAGREEMENT_CAUSE)
         return text

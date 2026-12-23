@@ -52,6 +52,7 @@ from .dialogs import (
 )
 from .geometry import Atom, GeometryError, parse_geometry, read_xyz_file
 from .molfiles import MolRecord, read_mol_file
+from .pdb import PdbModel, read_pdb_file
 from . import orca_inp
 from . import pubchem
 from .jobtypes import JOB_TYPES, NOT_GROUNDED, JobOptions, job_type
@@ -244,6 +245,9 @@ class MainWindow(QMainWindow):
         # Avogadro). The descriptors page uses them when they are here and
         # perceives them from the coordinates when they are not.
         self.bonds: tuple[tuple[int, int, int], ...] = ()
+        # What a PDB says about each atom beyond its coordinates: atom name,
+        # residue name, residue number and chain. Empty for every other format.
+        self.atom_labels: tuple = ()
         self.source_name = ""
         self.folder = self.settings.last_directory()
         # An ORCA input that was opened: its own bytes, the form it filled, and
@@ -1000,20 +1004,83 @@ class MainWindow(QMainWindow):
             self,
             "Open a geometry",
             start,
-            "Geometries (*.xyz *.mol *.sdf *.sd);;"
+            "Geometries (*.xyz *.mol *.sdf *.sd *.pdb *.ent);;"
             "XYZ files (*.xyz);;"
             "Molfiles and SD files (*.mol *.sdf *.sd);;"
+            "PDB files (*.pdb *.ent);;"
             "All files (*)",
         )
         if path:
             self.load_geometry_file(path)
 
     def load_geometry_file(self, path: str) -> bool:
-        """Read .xyz, .mol or .sdf, choosing the extension's reader."""
+        """Read .xyz, .mol, .sdf or .pdb, choosing the extension's reader."""
         extension = os.path.splitext(path)[1].lower()
         if extension in (".mol", ".sdf", ".sd"):
             return self.load_mol_file(path)
+        if extension in (".pdb", ".ent"):
+            return self.load_pdb_file(path)
         return self.load_xyz_file(path)
+
+    def load_pdb_file(self, path: str, skip_waters: bool = False) -> bool:
+        """A PDB file: the atoms, their residues, and the bonds it states."""
+        try:
+            models = read_pdb_file(path, skip_waters=skip_waters)
+        except GeometryError as error:
+            self.show_problem(str(error))
+            return False
+        if not models:
+            self.show_problem(
+                f"{path} holds no readable atoms. A PDB needs ATOM or HETATM "
+                "records with an element in columns 77-78 or an atom name the "
+                "element can be read from, and three coordinates in columns "
+                "31-54."
+            )
+            return False
+        index = 0
+        model = models[0]
+        if len(models) > 1:
+            chosen = self.choose_record(path, models)
+            if chosen is None:
+                return False
+            index, model = chosen
+        if model.waters and not skip_waters and self.ask_keep_waters(model):
+            self.log_view.appendPlainText(
+                "--- the waters were kept, as they were when the question was "
+                "asked."
+            )
+        elif model.waters and not skip_waters:
+            return self.load_pdb_file(path, skip_waters=True)
+        self.folder = os.path.dirname(os.path.abspath(path)) or self.folder
+        self.settings.set_last_directory(self.folder)
+        self.set_atoms(list(model.atoms), os.path.basename(path),
+                       model.bond_list, model.labels)
+        self.log_view.appendPlainText(
+            f"--- PDB, model {index + 1} of {len(models)}: {model.atom_count} "
+            f"atoms, {len(model.bond_list)} bonds"
+            + (" from CONECT" if model.from_conect else " perceived later")
+            + (f", {model.waters} water atoms" if model.waters else "")
+        )
+        for note in model.notes:
+            self.log_view.appendPlainText(f"--- {note}")
+        if model.from_conect:
+            self.log_view.appendPlainText(
+                "--- CONECT states which atoms are bonded, not the bond orders, "
+                "so every bond is single here. ORCA works the orders out itself."
+            )
+        return True
+
+    def ask_keep_waters(self, model: PdbModel) -> bool:
+        """Whether to keep the water atoms; keeping them is the default."""
+        answer = QMessageBox.question(
+            self,
+            "Waters in this file",
+            f"{model.title.strip() or 'This file'} holds {model.waters} water "
+            "atoms. Keep them?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.Yes,
+        )
+        return answer == QMessageBox.StandardButton.Yes
 
     def load_mol_file(self, path: str) -> bool:
         """A molfile or an SD file: one molecule, or a choice of several."""
@@ -1303,7 +1370,8 @@ class MainWindow(QMainWindow):
         self.set_atoms(atoms, "pasted geometry")
 
     def set_atoms(self, atoms: list[Atom], source_name: str,
-                  bonds: tuple[tuple[int, int, int], ...] | None = None) -> None:
+                  bonds: tuple[tuple[int, int, int], ...] | None = None,
+                  labels: tuple = ()) -> None:
         if self.opened_input is not None and source_name != os.path.basename(
                 self.opened_path):
             # A different file: the opened input no longer describes the job.
@@ -1314,6 +1382,7 @@ class MainWindow(QMainWindow):
             self._update_opened_controls()
         self.atoms = list(atoms)
         self.bonds = tuple(bonds or ())
+        self.atom_labels = tuple(labels or ())
         self.source_name = source_name
         self.atom_model.set_atoms(self.atoms)
         self.atom_count_label.setText(f"{len(self.atoms)} atoms")
@@ -1768,7 +1837,8 @@ class MainWindow(QMainWindow):
     def stereo_report(self):
         """Both answers for the molecule on screen, built fresh each time."""
         return stereo_module.report(
-            list(self.atoms), self.bonds or None, int(self.charge_spin.value())
+            list(self.atoms), self.bonds or None, int(self.charge_spin.value()),
+            atom_labels=self.atom_labels or None,
         )
 
     def open_stereo(self) -> None:

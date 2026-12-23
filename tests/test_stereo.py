@@ -194,7 +194,7 @@ class DisagreementTests(unittest.TestCase):
         dialog = StereoDialog(lambda: forced)
         self.assertIn("DISAGREE", dialog.state_label.text())
         self.assertIn("neither", dialog.state_label.text().lower())
-        colour = dialog.table.item(0, 4).foreground().color().name()
+        colour = dialog.table.item(0, 5).foreground().color().name()
         self.assertEqual(colour, stereo_view_colour())
         dialog.close()
 
@@ -209,9 +209,9 @@ class DisagreementTests(unittest.TestCase):
         atoms = atoms_from(L_ALANINE)
         dialog = StereoDialog(lambda: stereo.report(atoms))
         self.assertEqual(dialog.table.rowCount(), 1)
-        self.assertEqual(dialog.table.item(0, 2).text(), "S")
-        self.assertEqual(dialog.table.item(0, 4).text(), "L")
-        self.assertEqual(dialog.table.item(0, 6).text(), "L")
+        self.assertEqual(dialog.table.item(0, 3).text(), "S")
+        self.assertEqual(dialog.table.item(0, 5).text(), "L")
+        self.assertEqual(dialog.table.item(0, 7).text(), "L")
         self.assertIn("alpha carbon", dialog.state_label.text())
         dialog.close()
 

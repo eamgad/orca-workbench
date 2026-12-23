@@ -1,4 +1,4 @@
-# ORCA Workbench 1.8.0
+# ORCA Workbench 1.8.1
 
 One file. Double-click `ORCAWorkbench.exe`. No Python needed.
 
@@ -29,6 +29,31 @@ A single window for running ORCA 7 jobs on a molecule you already have as an
   the input, and after a job the coordinates ORCA reports are sent over.
 - The window is bold throughout, and it opens at a size that fits the screen it
   launches on, remembering the size and place you leave it at.
+
+## New in 1.8.1: PDB files
+
+**File → Open** now reads .pdb as well, and does it honestly rather than
+optimistically.
+
+- The element comes from columns 77-78 when the file fills them, and from the
+  atom name when it does not. An atom name is not an element name: CA is a
+  carbon alpha in an amino acid and a calcium ion in a HETATM, so the residue
+  decides which reading is meant.
+- Alternate locations: the blank and A conformers are kept, and the log names
+  the ones that were dropped.
+- A file with several models opens the first and offers the rest, the way an
+  SD file does.
+- Bonds come from CONECT when the file has them. Where it has none, they are
+  perceived from the coordinates the way the .xyz path does, and the log says
+  which route was used. CONECT states which atoms are bonded, not the bond
+  orders, so those bonds are single and the log says that too.
+- Waters and hydrogens are kept. When a file holds waters you are asked, with
+  keeping them as the answer that happens if you just press Return.
+- The chain, residue name, residue number and atom name are kept per atom, so
+  the Stereochemistry page names a residue ("CA of ALA 1 A") instead of showing
+  an atom number.
+- A PDB whose atoms cannot be read says why rather than opening an empty
+  window.
 
 ## New in 1.8.0: L or D for every amino acid, decided two ways
 
