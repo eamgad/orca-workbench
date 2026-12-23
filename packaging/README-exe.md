@@ -36,17 +36,20 @@ The neutral, the cation and the anion of one molecule used to write the same
 `job_sp.out`, so each run replaced the last and only one output was left. The
 log name now carries the charge of the run in the form:
 
-- charge 0 keeps the plain name: `aa_opt_freq_sp.out`
-- charge +1: `aa_opt_freq_sp_cat.out`
-- charge -1: `aa_opt_freq_sp_an.out`
-- any other charge appends the signed charge: `aa_opt_freq_sp_q+2.out`
+- charge 0 keeps the plain name: `aa_opt_freq_sp.inp` and `aa_opt_freq_sp.out`
+- charge +1: `aa_opt_freq_sp_cat.inp` and `aa_opt_freq_sp_cat.out`
+- charge -1: `aa_opt_freq_sp_an.inp` and `aa_opt_freq_sp_an.out`
+- any other charge appends the signed charge: `aa_opt_freq_sp_q+2.inp` and
+  `aa_opt_freq_sp_q+2.out`
 
-Same folder, and the input file keeps its own name, `aa_opt_freq_sp.inp`.
+Both names carry the tag, so one state is one input and one output, and the
+output ORCA writes itself, named from its input, carries the charge too.
 
-A run never replaces a log that is already there. When the plain name is taken,
+A run never replaces a file that is already there. When the plain name is taken,
 the window says so on the line that names the files and writes the next free
-numbered name instead, `aa_opt_freq_sp_cat_2.out` and then `_3` and so on, so an
-earlier run is kept.
+number instead, `aa_opt_freq_sp_cat_2.inp` with `aa_opt_freq_sp_cat_2.out` and
+then `_3` and so on, so an earlier run is kept. The two names always carry the
+same number.
 
 The log name is shown in the same line as the input file, before Run is pressed,
 so it is clear which file the run will write. The Fukui window reads the charge

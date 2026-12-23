@@ -169,8 +169,10 @@ class WindowTests(unittest.TestCase):
         self.window.load_orca_input(path)
         self.window._resolve_executable = lambda: ("/bin/true", "")
         self.window.runner.start = lambda *args, **kwargs: False
-        self.window.run_job()
+        # The path is taken before the run: the run writes the input, so asking
+        # afterwards would name the next free number instead.
         folder, input_path, _log = self.window.job_paths()
+        self.window.run_job()
         with open(input_path, "rb") as handle:
             written = handle.read()
         with open(path, "rb") as handle:
@@ -198,8 +200,8 @@ class WindowTests(unittest.TestCase):
         self.window.method_box.setCurrentText("PBE0")
         self.window._resolve_executable = lambda: ("/bin/true", "")
         self.window.runner.start = lambda *args, **kwargs: False
-        self.window.run_job()
         folder, input_path, _log = self.window.job_paths()
+        self.window.run_job()
         with open(input_path, encoding="utf-8") as handle:
             text = handle.read()
         self.assertIn("PBE0", text)

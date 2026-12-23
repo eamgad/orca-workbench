@@ -1643,22 +1643,21 @@ class MainWindow(QMainWindow):
             return "_an"
         return f"_q{charge:+d}"
 
-    def free_path(self, folder: str, name: str) -> tuple[str, bool]:
-        """`name` in `folder`, or the next free numbered name when it is taken.
+    def free_pair(self, folder: str, base: str) -> tuple[str, str, bool]:
+        """The first input/log pair in `folder` that is free, numbered if needed.
 
-        The second value says the plain name was taken, so the window can say
-        so: a run never replaces a log that is already there.
+        The two names always carry the same number, so a run's input and its
+        output stay together and neither one replaces a file that is there.
         """
-        path = os.path.join(folder, name)
-        if not os.path.exists(path):
-            return path, False
-        stem, extension = os.path.splitext(name)
-        for index in range(2, 1000):
-            candidate = os.path.join(folder, f"{stem}_{index}{extension}")
-            if not os.path.exists(candidate):
-                return candidate, True
+        for index in (None, *range(2, 1000)):
+            tail = "" if index is None else f"_{index}"
+            input_name = f"{base}{tail}.inp"
+            log_name = f"{base}{tail}.out"
+            if (not os.path.exists(os.path.join(folder, input_name))
+                    and not os.path.exists(os.path.join(folder, log_name))):
+                return input_name, log_name, index is not None
         stamp = time.strftime("%Y%m%d-%H%M%S")
-        return os.path.join(folder, f"{stem}_{stamp}{extension}"), True
+        return (f"{base}_{stamp}.inp", f"{base}_{stamp}.out", True)
 
     def job_paths(self) -> tuple[str, str, str]:
         folder = self.folder or self.settings.last_directory() or os.getcwd()
@@ -1668,17 +1667,17 @@ class MainWindow(QMainWindow):
         suffix = "sp" if self.job_box.currentData() == "single_point" else str(
             self.job_box.currentData()
         )
-        # The log name carries the charge, so the neutral, the cation and the
-        # anion of one input cannot overwrite each other. The input file keeps
-        # its own name: ORCA reads it once and the window writes it fresh.
-        plain = f"{stem}_{suffix}{self.charge_suffix()}.out"
-        log_path, taken = self.free_path(folder, plain)
-        self.log_name_plain = plain
+        # The charge is in both names, so the neutral, the cation and the anion
+        # of one input cannot overwrite each other, and ORCA's own output file,
+        # which takes its name from the input, carries the charge too.
+        base = f"{stem}_{suffix}{self.charge_suffix()}"
+        input_name, log_name, taken = self.free_pair(folder, base)
+        self.log_name_plain = f"{base}.inp"
         self.log_name_taken = taken
         return (
             folder,
-            os.path.join(folder, f"{stem}_{suffix}.inp"),
-            log_path,
+            os.path.join(folder, input_name),
+            os.path.join(folder, log_name),
         )
 
     def build_input_text(self, job: SinglePointJob | None = None) -> str:
@@ -1701,7 +1700,7 @@ class MainWindow(QMainWindow):
         note = ""
         if getattr(self, "log_name_taken", False):
             note = (f"   ({self.log_name_plain} is already there, so this run "
-                    "writes the next free name and keeps the old one)")
+                    "writes the next free number and keeps the old files)")
         self.input_path_label.setText(
             f"Input file: {input_path}   ·   log: {log_path}{note}")
         self.input_path_label.setToolTip(f"{input_path}\n{log_path}")

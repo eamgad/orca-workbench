@@ -64,13 +64,32 @@ class LogNameTests(unittest.TestCase):
         self.assertEqual(self.log_name(2), "aa_opt_freq_sp_q+2.out")
         self.assertEqual(self.log_name(-2), "aa_opt_freq_sp_q-2.out")
 
-    def test_the_input_keeps_its_own_name(self):
-        for charge in (0, 1, -1):
+    def test_the_input_carries_the_same_charge_tag(self):
+        expected = {
+            0: ("aa_opt_freq_sp.inp", "aa_opt_freq_sp.out"),
+            1: ("aa_opt_freq_sp_cat.inp", "aa_opt_freq_sp_cat.out"),
+            -1: ("aa_opt_freq_sp_an.inp", "aa_opt_freq_sp_an.out"),
+            2: ("aa_opt_freq_sp_q+2.inp", "aa_opt_freq_sp_q+2.out"),
+        }
+        for charge, (input_name, log_name) in expected.items():
             self.window.charge_spin.setValue(charge)
             folder, input_path, log_path = self.window.job_paths()
-            self.assertEqual(os.path.basename(input_path), "aa_opt_freq_sp.inp")
+            self.assertEqual(os.path.basename(input_path), input_name)
+            self.assertEqual(os.path.basename(log_path), log_name)
             self.assertEqual(os.path.dirname(input_path), self.folder)
             self.assertEqual(os.path.dirname(log_path), self.folder)
+
+    def test_the_pair_is_numbered_together(self):
+        # An existing input alone is enough to move both files to _2, so a run
+        # never replaces an input that is there either.
+        first_input = self.window.job_paths()[1]
+        with open(first_input, "w", encoding="utf-8") as handle:
+            handle.write("an input that must survive")
+        folder, input_path, log_path = self.window.job_paths()
+        self.assertEqual(os.path.basename(input_path), "aa_opt_freq_sp_2.inp")
+        self.assertEqual(os.path.basename(log_path), "aa_opt_freq_sp_2.out")
+        with open(first_input, encoding="utf-8") as handle:
+            self.assertEqual(handle.read(), "an input that must survive")
 
     def test_an_existing_log_is_never_replaced(self):
         first = self.window.job_paths()[2]
@@ -91,14 +110,14 @@ class LogNameTests(unittest.TestCase):
         self.window._refresh_preview()
         label = self.window.input_path_label.text()
         self.assertIn("aa_opt_freq_sp_2.out", label)
-        self.assertIn("already there", label)
+        self.assertIn("aa_opt_freq_sp.inp is already there", label)
 
     def test_the_label_shows_the_log_before_anything_runs(self):
         self.window.charge_spin.setValue(1)
         self.window._refresh_preview()
         label = self.window.input_path_label.text()
         self.assertIn("Input file:", label)
-        self.assertIn("aa_opt_freq_sp.inp", label)
+        self.assertIn("aa_opt_freq_sp_cat.inp", label)
         self.assertIn("log:", label)
         self.assertIn("aa_opt_freq_sp_cat.out", label)
         self.assertFalse(os.path.exists(
