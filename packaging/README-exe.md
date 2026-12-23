@@ -32,7 +32,7 @@ A single window for running ORCA 7 jobs on a molecule you already have as an
 
 ## New in 1.7.0: four more analysis views, and one ORCA cannot give
 
-**Job → Output analysis** now holds eight views. The new ones:
+**Job → Output analysis** now holds nine views. The new ones:
 
 - **Mass Spectroscopy.** ORCA prints no mass spectrum, so this one is computed
   here from the molecular formula in the output's own coordinate block:
