@@ -562,6 +562,229 @@ class ChargeTests(unittest.TestCase):
         self.assertIsNone(orca_parser.parse_charge_multiplicity("nothing here"))
 
 
+def output_without_charges(charge, multiplicity, *, finished=False,
+                           cut=False) -> str:
+    """An output that states its charge but holds no Mulliken table.
+
+    finished: it ends with ORCA's banner, so the run completed and simply
+    printed no population analysis. cut: it stops mid-line, which is what the
+    1.8.6 log collision left behind.
+    """
+    text = ("CARTESIAN COORDINATES (ANGSTROEM)\n"
+            "---------------------------------\n"
+            "  O   0.000000   0.000000   0.000000\n"
+            "  H   0.000000   0.000000   0.100000\n"
+            "  H   0.000000   0.000000   0.200000\n"
+            f" Total Charge           Charge          ....    {charge}\n"
+            f" Multiplicity           Mult            ....    {multiplicity}\n")
+    if finished:
+        text += ("\n****ORCA TERMINATED NORMALLY****\n"
+                 "TOTAL RUN TIME: 0 days 0 hours 0 minutes 1 seconds 0 msec\n")
+    elif cut:
+        text = text.rstrip("\n")
+    return text
+
+
+class CandidateDiagnosisTests(unittest.TestCase):
+    """A dropped candidate is named with its reason, and the count says how
+    many files were there in the first place."""
+
+    def setUp(self):
+        from PySide6.QtWidgets import QApplication
+
+        from orca_workbench.app import build_app
+
+        build_app([])
+        QApplication.instance() or QApplication([])
+        self.folder = tempfile.TemporaryDirectory()
+
+    def tearDown(self):
+        self.folder.cleanup()
+
+    def write(self, name, text):
+        path = os.path.join(self.folder.name, name)
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(text)
+        return path
+
+    def dialog(self, extra=None, anion_text=None):
+        from orca_workbench.analysis_view import FukuiDialog
+
+        neutral_path = self.write("aa_sp.out", output_with_state(NEUTRAL, 0, 1))
+        self.write("aa_sp_cat.out", output_with_state(CATION, 1, 2))
+        self.write("aa_sp_an.out",
+                   anion_text if anion_text is not None
+                   else output_with_state(ANION, -1, 2))
+        for name, text in (extra or {}).items():
+            self.write(name, text)
+        return FukuiDialog(output_with_state(NEUTRAL, 0, 1), neutral_path)
+
+    def test_a_second_cation_with_no_table_is_named_and_called_half_written(self):
+        dialog = self.dialog({"aa_sp_cat_2.out": output_without_charges(1, 2, cut=True)})
+        text = dialog.scan_message.text()
+        self.assertIn("1 cation candidate", text)
+        self.assertIn("1 cation candidate of 2 outputs that read charge +1", text)
+        self.assertIn("aa_sp_cat_2.out", text)
+        self.assertIn("no MULLIKEN ATOMIC CHARGES table", text)
+        self.assertIn("half written", text)
+        self.assertIn("stops mid-line", text)
+        # Said once: the note under the buttons carries it, and the status line
+        # stays with what is chosen instead of repeating it.
+        self.assertIn("aa_sp_cat_2.out", text)
+        self.assertNotIn("aa_sp_cat_2.out", dialog.state_label.text())
+        dialog.close()
+
+    def test_a_second_cation_with_another_atom_count_is_named(self):
+        dialog = self.dialog({"aa_sp_cat_2.out": output_with_state(
+            [("O", -0.1), ("H", 0.05)], 1, 2)})
+        text = dialog.scan_message.text()
+        self.assertIn("aa_sp_cat_2.out", text)
+        self.assertIn("holds 2 atoms where this run has 3", text)
+        dialog.close()
+
+    def test_a_finished_file_with_no_analysis_is_not_called_half_written(self):
+        dialog = self.dialog({"aa_sp_cat_2.out": output_without_charges(
+            1, 2, finished=True)})
+        text = dialog.scan_message.text()
+        self.assertIn("the file is complete", text)
+        self.assertNotIn("half written", text)
+        dialog.close()
+
+    def test_the_anion_side_is_named_when_nothing_is_offered(self):
+        dialog = self.dialog(anion_text=output_with_state(
+            [("O", -0.1), ("H", 0.05)], -1, 2))
+        # The sentence is on the status line, right above the two lists.
+        text = dialog.state_label.text()
+        self.assertIn("anion candidate, though 1 output read charge -1", text)
+        self.assertIn("aa_sp_an.out", text)
+        self.assertIn("holds 2 atoms where this run has 3", text)
+        dialog.close()
+
+    def test_a_side_with_no_candidates_at_all_says_zero(self):
+        from orca_workbench.analysis_view import FukuiDialog
+
+        neutral_path = self.write("aa_sp.out", output_with_state(NEUTRAL, 0, 1))
+        self.write("aa_sp_cat.out", output_with_state(CATION, 1, 2))
+        dialog = FukuiDialog(output_with_state(NEUTRAL, 0, 1), neutral_path)
+        text = dialog.state_label.text()
+        self.assertIn("found 1 cation candidate", text)
+        self.assertIn("No anion candidate", text)
+        self.assertIn("no output there reads charge -1", text)
+        dialog.close()
+
+    def test_a_file_chosen_by_hand_says_whether_it_is_half_written(self):
+        from orca_workbench import analysis_view
+
+        path = self.write("by_hand.out", output_without_charges(1, 2, cut=True))
+        dialog = self.dialog()
+        warned = []
+        original = analysis_view.QMessageBox.warning
+        analysis_view.QMessageBox.warning = (
+            lambda parent, title, text: warned.append((title, text)))
+        try:
+            loaded = dialog.load_state("cation", path)
+        finally:
+            analysis_view.QMessageBox.warning = original
+        self.assertFalse(loaded)
+        self.assertIn("half written", dialog.state_label.text())
+        self.assertIn("half written", warned[0][1])
+        dialog.close()
+
+
+class CandidateListTests(unittest.TestCase):
+    """The candidates are on the page, one row per file, and a click chooses.
+
+    A drop-down hid them behind a popup, and a popup that does not appear
+    leaves nothing to click, so the list is always open instead.
+    """
+
+    def setUp(self):
+        from PySide6.QtWidgets import QApplication
+
+        from orca_workbench.app import build_app
+
+        build_app([])
+        QApplication.instance() or QApplication([])
+        self.folder = tempfile.TemporaryDirectory()
+
+    def tearDown(self):
+        self.folder.cleanup()
+
+    def write(self, name, text):
+        path = os.path.join(self.folder.name, name)
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(text)
+        return path
+
+    def dialog(self, cations=None, anions=True):
+        from orca_workbench.analysis_view import FukuiDialog
+
+        neutral_path = self.write("aa_sp.out", output_with_state(NEUTRAL, 0, 1))
+        for name, rows in (cations or [("aa_sp_cat.out", CATION)]):
+            self.write(name, output_with_state(rows, 1, 2))
+        if anions:
+            self.write("aa_sp_an.out", output_with_state(ANION, -1, 2))
+        return FukuiDialog(output_with_state(NEUTRAL, 0, 1), neutral_path)
+
+    def test_one_candidate_is_shown_in_an_open_list_and_takes_a_click(self):
+        dialog = self.dialog(anions=False)
+        box = dialog.cation_box
+        self.assertTrue(box.isVisibleTo(dialog))
+        self.assertEqual(box.count(), 1)
+        self.assertIn("aa_sp_cat.out", box.item(0).text())
+        self.assertEqual(dialog.cation_path, "")
+        # The click is what chooses it: the same signal a mouse click sends.
+        box.itemClicked.emit(box.item(0))
+        self.assertTrue(dialog.cation_path.endswith("aa_sp_cat.out"))
+        self.assertIn("charge +1", dialog.state_label.text())
+        self.assertEqual(box.currentRow(), 0)
+        dialog.close()
+
+    def test_two_candidates_are_both_listed_and_the_click_chooses_that_one(self):
+        dialog = self.dialog(cations=[("a_cat.out", CATION), ("b_cat.out", CATION)])
+        box = dialog.cation_box
+        self.assertTrue(box.isVisibleTo(dialog))
+        self.assertEqual(box.count(), 2)
+        texts = [box.item(row).text() for row in range(box.count())]
+        self.assertTrue(any("a_cat.out" in text for text in texts))
+        self.assertTrue(any("b_cat.out" in text for text in texts))
+        box.itemClicked.emit(box.item(1))
+        self.assertTrue(dialog.cation_path.endswith("b_cat.out"))
+        self.assertEqual(box.currentRow(), 1)
+        # Two cations is not a pair, so nothing was filled in by itself and the
+        # anion side waits in its own list.
+        self.assertEqual(dialog.anion_path, "")
+        self.assertTrue(dialog.anion_box.isVisibleTo(dialog))
+        self.assertEqual(dialog.anion_box.count(), 1)
+        dialog.close()
+
+    def height_for(self, count):
+        from PySide6.QtWidgets import QApplication
+
+        names = [f"{letter}_cat.out" for letter in "abcd"[:count]]
+        dialog = self.dialog(cations=[(name, CATION) for name in names],
+                             anions=False)
+        dialog.show()
+        QApplication.processEvents()
+        height = dialog.cation_box.height()
+        self.assertEqual(dialog.cation_box.count(), count)
+        dialog.close()
+        return height
+
+    def test_the_list_is_one_row_per_file_up_to_three(self):
+        one, two, three, four = (self.height_for(n) for n in (1, 2, 3, 4))
+        self.assertGreater(two, one)
+        self.assertGreater(three, two)
+        # Past three rows the list scrolls instead of growing.
+        self.assertEqual(four, three)
+
+    def test_an_empty_side_shows_no_list(self):
+        dialog = self.dialog(anions=False)
+        self.assertFalse(dialog.anion_box.isVisibleTo(dialog))
+        self.assertEqual(dialog.anion_box.count(), 0)
+        dialog.close()
+
+
 class FukuiFolderTests(unittest.TestCase):
     """The other two states are found beside the neutral run, not guessed."""
 
@@ -621,7 +844,7 @@ class FukuiFolderTests(unittest.TestCase):
         dialog = self.dialog(cation_rows=other)
         self.assertEqual(dialog.cation_path, "")
         self.assertEqual(dialog.anion_path, "")
-        self.assertIn("1 anion candidate", dialog.scan_message.text())
+        self.assertIn("1 anion candidate", dialog.state_label.text())
         self.assertFalse(dialog.anion_box.isHidden())
         self.assertEqual(dialog.anion_box.count(), 1)
         dialog.close()
@@ -637,7 +860,7 @@ class FukuiFolderTests(unittest.TestCase):
         self.assertEqual(dialog.cation_path, "")
         self.assertFalse(dialog.cation_box.isHidden())
         self.assertEqual(dialog.cation_box.count(), 2)
-        self.assertIn("2 cation candidate", dialog.scan_message.text())
+        self.assertIn("2 cation candidate", dialog.state_label.text())
         # Choosing one from the list fills that state.
         dialog.choose_candidate("cation", 0)
         self.assertTrue(dialog.cation_path.endswith("a_cation.out"))
@@ -680,7 +903,7 @@ class FukuiFolderTests(unittest.TestCase):
         dialog = FukuiDialog(output_with_state(NEUTRAL, 0, 1), neutral_path)
         self.assertEqual(dialog.cation_path, "")
         self.assertEqual(dialog.anion_path, "")
-        self.assertIn("chosen by hand", dialog.scan_message.text())
+        self.assertIn("chosen by hand", dialog.state_label.text())
         self.assertFalse(dialog.calculate_button.isEnabled())
         dialog.close()
 

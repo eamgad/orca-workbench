@@ -1,4 +1,4 @@
-# ORCA Workbench 1.8.7
+# ORCA Workbench 1.8.8
 
 One file. Double-click `ORCAWorkbench.exe`. No Python needed.
 
@@ -29,6 +29,39 @@ A single window for running ORCA 7 jobs on a molecule you already have as an
   the input, and after a job the coordinates ORCA reports are sent over.
 - The window is bold throughout, and it opens at a size that fits the screen it
   launches on, remembering the size and place you leave it at.
+
+## New in 1.8.8: the candidates are a list you can click, and the search says what it left out and why
+
+**The cation and anion candidates are on the page.** They used to sit behind a
+drop-down, and a drop-down whose popup does not appear leaves nothing to click.
+Each side is now a short list of its own, one row per file, always open while
+there is something in it: one candidate is one row, three or more scroll inside
+three rows. Clicking a row uses that file, and the row in use is highlighted.
+An empty side shows no list.
+
+**The search says what it left out and why.** A folder holding two charge +1
+outputs used to report only "found 1 cation candidate", and nothing said what
+happened to the other one. The search now
+counts both sides, including a side that found nothing, and names every file it
+did not offer with the reason:
+
+- "1 cation candidate of 2 outputs that read charge +1: aa_sp_cat_2.out has no
+  MULLIKEN ATOMIC CHARGES table, and the file looks half written: it stops
+  mid-line and has no ORCA TERMINATED NORMALLY line, so re-run that job."
+- "No anion candidate, though 1 output read charge -1: aa_sp_an.out holds 19
+  atoms where this run has 20, so it is a different molecule."
+
+Each reason is in plain words: no charge table, a different atom list (with the
+count or the first atom that differs), a different charge, the run already open
+in the window, a file that could not be read. Only the first two files are
+named, then "and N more". The same sentence goes on the window's own status
+line, so it is still readable after the search note is hidden.
+
+A file with no charge table is now also described: whether it looks half
+written, which is what an interrupted write leaves behind and means the job
+should be run again, or whether it ends with ORCA TERMINATED NORMALLY, which
+means that run simply printed no population analysis and another file has to be
+chosen. The search rules themselves are unchanged.
 
 ## New in 1.8.7: the spin-population table reads, one writer per log, and a refusal that says why
 

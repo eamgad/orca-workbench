@@ -357,6 +357,27 @@ def diagnose_output(text: str) -> str:
             f"file ends with: {lines[-1][:200]}")
 
 
+def output_completeness(text: str) -> str:
+    """Whether an output looks finished, in words, for a refusal message.
+
+    A file with no population analysis can be a finished run that printed none
+    or a file that was cut off while it was being written, and those need
+    different answers: one is re-run, the other is re-picked. The banner ORCA
+    prints as its last line is the difference.
+    """
+    if not text.strip():
+        return "the file is empty, so there is nothing in it to read"
+    if "ORCA TERMINATED NORMALLY" in text:
+        return ("the file is complete, since it ends with ORCA TERMINATED "
+                "NORMALLY, so that run printed no population analysis and "
+                "running it again would print none either")
+    if not text.endswith("\n"):
+        return ("the file looks half written: it stops mid-line and has no ORCA "
+                "TERMINATED NORMALLY line, so re-run that job")
+    return ("the file looks half written: it has no ORCA TERMINATED NORMALLY "
+            "line, so the run did not finish, and re-running it is the fix")
+
+
 _RE_TOTAL_CHARGE = re.compile(r"^\s*Total Charge\s+Charge\s+\.\.\.\.\s+(-?\d+)\s*$",
                                re.MULTILINE)
 _RE_MULTIPLICITY = re.compile(r"^\s*Multiplicity\s+Mult\s+\.\.\.\.\s+(\d+)\s*$",

@@ -47,6 +47,15 @@ QComboBox, QLineEdit, QSpinBox {
     border-radius: 5px;
     padding: 4px 6px;
 }
+#candidateList {
+    background: #ffffff;
+    border: 1px solid #c8cfd8;
+    border-radius: 5px;
+    padding: 2px;
+}
+#candidateList::item { padding: 3px 5px; }
+#candidateList::item:hover { background: #f2f5f9; }
+#candidateList::item:selected { background: #cfe3ff; color: #1d2430; }
 QPlainTextEdit {
     background: #fbfcfd;
     border: 1px solid #d7dce3;

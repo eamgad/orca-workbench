@@ -6,9 +6,9 @@ import os
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
-    QAbstractItemView, QComboBox, QDialog, QDoubleSpinBox, QFileDialog,
-    QHBoxLayout, QLabel, QMessageBox, QPushButton, QTableWidget,
-    QTableWidgetItem, QVBoxLayout,
+    QAbstractItemView, QDialog, QDoubleSpinBox, QFileDialog, QHBoxLayout,
+    QLabel, QListWidget, QListWidgetItem, QMessageBox, QPushButton,
+    QTableWidget, QTableWidgetItem, QVBoxLayout,
 )
 
 from . import analysis, geometry, parser as orca_parser, spectra
@@ -509,16 +509,12 @@ class FukuiDialog(QDialog):
         self.cation_button.clicked.connect(lambda: self.choose("cation"))
         self.anion_button = QPushButton("Choose the anion output…")
         self.anion_button.clicked.connect(lambda: self.choose("anion"))
-        self.cation_box = QComboBox()
-        self.cation_box.setPlaceholderText("Choose a cation candidate…")
-        self.cation_box.hide()
-        self.cation_box.activated.connect(
-            lambda index: self.choose_candidate("cation", index))
-        self.anion_box = QComboBox()
-        self.anion_box.setPlaceholderText("Choose an anion candidate…")
-        self.anion_box.hide()
-        self.anion_box.activated.connect(
-            lambda index: self.choose_candidate("anion", index))
+        # A list, not a drop-down: the candidates are on the page, so choosing
+        # one is a click on a visible row. A popup that fails to appear leaves
+        # nothing to click, and a folder search that found two files deserves a
+        # control that shows them rather than one that hides them.
+        self.cation_box = self._candidate_list("cation")
+        self.anion_box = self._candidate_list("anion")
         self.calculate_button = QPushButton("Calculate")
         self.calculate_button.setToolTip(
             "Work the indices out from the three states chosen above."
@@ -526,13 +522,17 @@ class FukuiDialog(QDialog):
         self.calculate_button.setEnabled(False)
         self.calculate_button.clicked.connect(self.calculate)
         picker.addWidget(self.cation_button)
-        picker.addWidget(self.cation_box)
         picker.addWidget(self.anion_button)
-        picker.addWidget(self.anion_box)
         picker.addSpacing(12)
         picker.addWidget(self.calculate_button)
         picker.addStretch(1)
         layout.addLayout(picker)
+        # The candidates get their own row, one list per side, so a file name
+        # with its charge and multiplicity is readable in full.
+        candidates = QHBoxLayout()
+        candidates.addWidget(self.cation_box, 1)
+        candidates.addWidget(self.anion_box, 1)
+        layout.addLayout(candidates)
 
         self.state_label = QLabel(
             "Neutral: the run in this window. Choose the cation (charge +1) and "
@@ -601,15 +601,19 @@ class FukuiDialog(QDialog):
             # Say why, from the file itself, rather than sending him to open it:
             # a run that failed before the population analysis says so in its
             # own last lines.
+            # Whether the file is finished or half written decides the next
+            # move: a half-written file wants the job re-run, a finished one
+            # that printed no analysis wants another file.
+            detail = (orca_parser.diagnose_output(text) + " "
+                      + orca_parser.output_completeness(text).capitalize() + ".")
             QMessageBox.warning(
                 self, "No charges",
                 f"{path} has no MULLIKEN ATOMIC CHARGES table, so it cannot be "
-                f"the {which} state.\n\n"
-                + orca_parser.diagnose_output(text)
+                f"the {which} state.\n\n" + detail
             )
             self.state_label.setText(
                 f"{os.path.basename(path)} has no Mulliken charges, so it is not "
-                f"the {which} state. " + orca_parser.diagnose_output(text)
+                f"the {which} state. " + detail
             )
             return False
         state = orca_parser.parse_charge_multiplicity(text)
@@ -628,12 +632,26 @@ class FukuiDialog(QDialog):
         # pickers defaulted to the file already open it filled with zeros.
         self.table.setRowCount(0)
         self.calculate_button.setEnabled(bool(self.cation_path and self.anion_path))
+        self._mark_chosen(which)
         self.update_state_line()
         return True
 
+    def _mark_chosen(self, which: str) -> None:
+        """Mark the row of the file in use, so the list shows the choice."""
+        box = self.cation_box if which == "cation" else self.anion_box
+        path = self.cation_path if which == "cation" else self.anion_path
+        for row in range(box.count()):
+            if box.item(row).data(Qt.UserRole) == path:
+                box.setCurrentRow(row)
+                return
+        box.setCurrentRow(-1)
+
     def choose_candidate(self, which: str, index: int) -> None:
         box = self.cation_box if which == "cation" else self.anion_box
-        path = box.itemData(index)
+        item = box.item(index)
+        if item is None:
+            return
+        path = item.data(Qt.UserRole)
         if path:
             self.load_state(which, path)
 
@@ -669,7 +687,10 @@ class FukuiDialog(QDialog):
 
         Only outputs whose own charge reads +1 or -1, and whose atoms match the
         neutral run's atom for atom, are offered: a different molecule sitting
-        in the same folder is not a candidate for either state.
+        in the same folder is not a candidate for either state. Every file that
+        reads the right charge and is still not offered is named with its
+        reason, so a folder holding two +1 outputs says which one is missing
+        and why instead of only counting the one it kept.
         """
         folder = (os.path.dirname(os.path.abspath(self.output_path))
                   if self.output_path else "")
@@ -681,8 +702,15 @@ class FukuiDialog(QDialog):
             return
         symbols = [charge.symbol for charge in self.neutral]
         neutral_real = os.path.realpath(self.output_path)
+        neutral_state = orca_parser.parse_charge_multiplicity(self.neutral_text)
         cations: list[dict] = []
         anions: list[dict] = []
+        # Per side: how many files there read that charge, and why the ones not
+        # offered were dropped.
+        seen = {"cation": 0, "anion": 0}
+        dropped: dict[str, list[tuple[str, str]]] = {"cation": [], "anion": []}
+        unread: list[str] = []
+        note = ""
         scanned = 0
         for name in sorted(os.listdir(folder)):
             if not name.lower().endswith(".out"):
@@ -691,67 +719,201 @@ class FukuiDialog(QDialog):
             if not os.path.isfile(path):
                 continue
             if os.path.realpath(path) == neutral_real:
+                if neutral_state is not None and neutral_state[0] in (1, -1):
+                    side = "cation" if neutral_state[0] == 1 else "anion"
+                    seen[side] += 1
+                    dropped[side].append(
+                        (name, "is the run already open in this window")
+                    )
                 continue
             scanned += 1
             if scanned > 200:
+                note = "only the first 200 .out files in the folder were read"
                 break
             try:
                 with open(path, "r", encoding="utf-8", errors="replace") as handle:
                     text = handle.read()
             except OSError:
+                unread.append(name)
                 continue
             state = orca_parser.parse_charge_multiplicity(text)
             if state is None or state[0] not in (1, -1):
                 continue
+            side = "cation" if state[0] == 1 else "anion"
+            seen[side] += 1
             charges = orca_parser.parse_mulliken_charges(text)
-            if not charges or [charge.symbol for charge in charges] != symbols:
+            if not charges:
+                dropped[side].append(
+                    (name, "has no MULLIKEN ATOMIC CHARGES table, and "
+                           + orca_parser.output_completeness(text))
+                )
+                continue
+            found_symbols = [charge.symbol for charge in charges]
+            if found_symbols != symbols:
+                dropped[side].append(
+                    (name, self._why_not_the_same_atoms(found_symbols, symbols))
+                )
                 continue
             entry = {"path": path, "label": name, "state": state, "text": text}
-            (cations if state[0] == 1 else anions).append(entry)
+            (cations if side == "cation" else anions).append(entry)
         self.cation_candidates = cations
         self.anion_candidates = anions
 
-        found = []
-        if cations:
-            found.append(f"{len(cations)} cation candidate(s)")
-        if anions:
-            found.append(f"{len(anions)} anion candidate(s)")
         where = os.path.basename(folder.rstrip(os.sep)) or folder
-
-        if len(cations) == 1 and len(anions) == 1:
+        tally = self._search_sentence(where, seen, dropped, unread, note,
+                                      len(cations), len(anions))
+        both = len(cations) == 1 and len(anions) == 1
+        if both:
             self.load_state("cation", cations[0]["path"])
             self.load_state("anion", anions[0]["path"])
+            extra = self._drops_only(seen, dropped, unread, note,
+                                     {"cation": len(cations),
+                                      "anion": len(anions)})
             self.scan_message.setText(
                 f"Found both other states in {where}: cation "
                 f"{cations[0]['label']} ({self.charge_text('cation')}) and anion "
                 f"{anions[0]['label']} ({self.charge_text('anion')}). Check them "
-                "and press Calculate."
+                "and press Calculate." + (f" Also there: {extra}." if extra else "")
             )
+            # The note under the buttons already carries the drops, so the
+            # status line stays with what is chosen.
             return
-        if cations or anions:
-            self.fill_candidate_box(self.cation_box, cations)
-            self.fill_candidate_box(self.anion_box, anions)
-            self.scan_message.setText(
-                f"Searched {where} for other outputs of this molecule and found "
-                + " and ".join(found)
-                + ". Choose one from each list, or choose a file by hand."
-            )
-            self.update_state_line()
-            return
-        self.scan_message.setText(
-            f"Searched {where} for another output of this molecule: no file there "
-            "reads charge +1 and none reads charge -1 with the same atoms, so the "
-            "cation and the anion have to be chosen by hand."
-        )
+        self.fill_candidate_box(self.cation_box, cations)
+        self.fill_candidate_box(self.anion_box, anions)
+        # One copy of the sentence, on the status line directly above the two
+        # lists, rather than the same words twice on the page.
+        self.scan_message.setText("")
+        self.update_state_line()
+        self.state_label.setText(self.state_label.text() + " " + tally)
 
-    def fill_candidate_box(self, box: QComboBox, candidates: list[dict]) -> None:
+    @staticmethod
+    def _why_not_the_same_atoms(found: list[str], wanted: list[str]) -> str:
+        """Why a file's atom list cannot be lined up with the neutral run's."""
+        if len(found) != len(wanted):
+            atoms = f"{len(found)} atom" + ("" if len(found) == 1 else "s")
+            return (f"holds {atoms} where this run has {len(wanted)}, "
+                    "so it is a different molecule")
+        for position, (got, want) in enumerate(zip(found, wanted)):
+            if got != want:
+                return (f"lists {got} where this run has {want} at atom "
+                        f"{position}, so the atoms are in a different order")
+        return "does not match this run's atoms"
+
+    @staticmethod
+    def _plural(count: int, word: str) -> str:
+        return f"{count} {word}" + ("" if count == 1 else "s")
+
+    @staticmethod
+    def _drop_phrases(items: list[tuple[str, str]]) -> str:
+        phrases = "; ".join(f"{name} {reason}" for name, reason in items[:2])
+        if len(items) > 2:
+            phrases += f", and {len(items) - 2} more"
+        return phrases
+
+    def _side_phrase(self, side, seen, kept, dropped, signs) -> str:
+        """One side of the search: how many read that charge, how many offered."""
+        sign = signs[side]
+        kept_text = self._plural(kept, f"{side} candidate")
+        if kept and not dropped[side]:
+            return kept_text
+        if not seen[side]:
+            return (f"no {side} candidate: no output there reads charge {sign}")
+        if kept:
+            head = (f"{kept_text} of {self._plural(seen[side], 'output')} that "
+                    f"read charge {sign}")
+        else:
+            head = (f"no {side} candidate, though "
+                    f"{self._plural(seen[side], 'output')} read charge {sign}")
+        return head + ": " + self._drop_phrases(dropped[side])
+
+    def _extra_notes(self, unread, note) -> list[str]:
+        notes = []
+        if unread:
+            notes.append(f"{self._plural(len(unread), 'file')} could not be read "
+                         f"({', '.join(unread[:2])})")
+        if note:
+            notes.append(note)
+        return notes
+
+    def _search_sentence(self, where, seen, dropped, unread, note,
+                         cation_count: int, anion_count: int) -> str:
+        """One sentence: what was looked at, what was kept, what was dropped."""
+        counts = {"cation": cation_count, "anion": anion_count}
+        signs = {"cation": "+1", "anion": "-1"}
+        sides = ("cation", "anion")
+        kept_sides = [side for side in sides if counts[side]]
+        # A side with nothing dropped is named in the opening clause; a side
+        # that dropped a file gets its own clause below, so nothing is said
+        # twice.
+        clean = [side for side in kept_sides if not dropped[side]]
+        if clean:
+            head = (f"Searched {where} for other outputs of this molecule and "
+                    "found " + " and ".join(
+                        self._side_phrase(side, seen, counts[side], dropped, signs)
+                        for side in clean))
+        elif not kept_sides:
+            head = (f"Searched {where} for other outputs of this molecule and "
+                    "found none")
+        else:
+            head = f"Searched {where} for other outputs of this molecule"
+        parts = [head]
+        # A side that offered nothing, or offered less than it found, gets its
+        # own clause with the count and the reason for each file left out.
+        for side in sides:
+            if not dropped[side] and counts[side]:
+                continue
+            parts.append(self._side_phrase(side, seen, counts[side], dropped, signs))
+        parts.extend(self._extra_notes(unread, note))
+        if kept_sides:
+            parts.append("Choose one from each list, or choose a file by hand")
+        else:
+            parts.append("so the cation and the anion have to be chosen by hand")
+        parts = [part[0].upper() + part[1:] for part in parts]
+        return ". ".join(parts) + "."
+
+    def _drops_only(self, seen, dropped, unread, note, counts) -> str:
+        """The files left out, with their counts, for when the pair was found."""
+        signs = {"cation": "+1", "anion": "-1"}
+        parts = [self._side_phrase(side, seen, counts[side], dropped, signs)
+                 for side in ("cation", "anion") if dropped[side]]
+        parts.extend(self._extra_notes(unread, note))
+        return "; ".join(parts)
+
+    def _candidate_list(self, which: str) -> QListWidget:
+        """A short list of the candidates found beside the run, always open."""
+        box = QListWidget()
+        box.setObjectName("candidateList")
+        box.setSelectionMode(QAbstractItemView.SingleSelection)
+        box.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        box.setMinimumWidth(320)
+        box.setToolTip(
+            f"Click a row to use that file as the {which}. The list is the "
+            "search result, not a guess."
+        )
+        box.itemClicked.connect(
+            lambda item: self.choose_candidate(which, box.row(item)))
+        box.hide()
+        return box
+
+    def fill_candidate_box(self, box: QListWidget, candidates: list[dict]) -> None:
         box.clear()
         for entry in candidates:
             charge, multiplicity = entry["state"]
-            box.addItem(f"{entry['label']} (charge {charge:+d}, multiplicity "
-                        f"{multiplicity})", entry["path"])
+            item = QListWidgetItem(
+                f"{entry['label']} (charge {charge:+d}, multiplicity {multiplicity})")
+            item.setData(Qt.UserRole, entry["path"])
+            box.addItem(item)
         box.setVisible(bool(candidates))
-        box.setCurrentIndex(-1)
+        box.clearSelection()
+        box.setCurrentRow(-1)
+        if candidates:
+            # One row per file, up to three, so a single candidate is one row
+            # tall and a longer list scrolls instead of pushing the table down.
+            rows = min(len(candidates), 3)
+            row_height = box.sizeHintForRow(0)
+            if row_height <= 0:
+                row_height = box.fontMetrics().height() + 8
+            box.setFixedHeight(rows * row_height + 2 * box.frameWidth() + 4)
 
     # -- the button -----------------------------------------------------
     def _same_file(self, first: str, second: str) -> bool:
