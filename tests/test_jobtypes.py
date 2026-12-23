@@ -301,6 +301,34 @@ class BlockTests(unittest.TestCase):
         self.assertIn("low-level method", str(caught.exception))
 
 
+class FrequencyKeywordTests(unittest.TestCase):
+    """An analytic Hessian with RIJCOSX is refused, because it needs a %freq
+    block this window does not write."""
+
+    def test_rijcosx_with_an_analytic_hessian_is_refused(self):
+        for key in ("opt_freq", "frequency", "esd_s0_opt"):
+            with self.assertRaises(InputError) as caught:
+                input_text(job_type(key), "B3LYP", "def2-SVP",
+                           "RIJCOSX def2/J", 0, 1, WATER, JobOptions())
+            message = str(caught.exception)
+            self.assertIn("analytic Hessian", message)
+            self.assertIn("Hess2ElFlags", message)
+            self.assertIn("NumFreq", message)
+
+    def test_rijcosx_with_a_numerical_hessian_is_allowed(self):
+        text = input_text(job_type("esd_s1_opt"), "B3LYP", "def2-SVP",
+                          "RIJCOSX def2/J", 0, 1, WATER, JobOptions(roots=3))
+        self.assertTrue(text.startswith("! B3LYP def2-SVP Opt NumFreq RIJCOSX def2/J"))
+        text = input_text(job_type("numfreq_raman"), "B3LYP", "def2-SVP",
+                          "RIJCOSX def2/J", 0, 1, WATER, JobOptions())
+        self.assertIn("NumFreq Raman", text)
+
+    def test_other_extra_keywords_pass(self):
+        text = input_text(job_type("opt_freq"), "B3LYP", "def2-SVP",
+                          "TightSCF def2/J", 0, 1, WATER, JobOptions())
+        self.assertTrue(text.startswith("! B3LYP def2-SVP Opt Freq TightSCF def2/J"))
+
+
 class NewJobTypeInputTests(unittest.TestCase):
     """The ten types that were greyed, written out."""
 
@@ -328,6 +356,24 @@ class NewJobTypeInputTests(unittest.TestCase):
         text = self.text_for("esd_s1_opt", JobOptions(roots=3, excited_root=1))
         self.assertIn("NRoots 3", text)
         self.assertIn("IRoot 1", text)
+
+    def test_the_excited_state_hessian_is_numerical(self):
+        # 4.7 allows an analytic Hessian for SCF methods and only for certain
+        # excited-state methods; the excited-state chapter points at a numerical
+        # frequency calculation to verify an excited-state stationary point.
+        for key in ("esd_s1_opt", "esd_t1_opt"):
+            text = self.text_for(key, JobOptions(roots=3))
+            self.assertTrue(text.startswith("! B3LYP def2-SVP Opt NumFreq"), key)
+            self.assertNotIn(" Freq", text.splitlines()[0])
+
+    def test_the_ground_state_hessian_stays_analytic(self):
+        text = self.text_for("esd_s0_opt")
+        self.assertTrue(text.startswith("! B3LYP def2-SVP Opt Freq"))
+
+    def test_the_s1_optimization_alone_asks_for_no_frequency(self):
+        text = self.text_for("tddft_fluorescence", JobOptions(roots=3, excited_root=1))
+        self.assertTrue(text.startswith("! B3LYP def2-SVP Opt"))
+        self.assertNotIn("Freq", text.splitlines()[0])
 
     def test_esd_t1_opt_asks_for_the_triplet(self):
         text = self.text_for("esd_t1_opt", JobOptions(roots=5))

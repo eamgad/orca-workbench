@@ -18,7 +18,7 @@ from orca_workbench import jobtypes, orca_inp  # noqa: E402
 from orca_workbench.geometry import GeometryError  # noqa: E402
 
 INPUT = """# a caffeine run
-! B3LYP def2-SVP Opt Freq RIJCOSX def2/J TightSCF
+! B3LYP def2-SVP Opt Freq def2/J TightSCF
 
 %pal nprocs 8 end
 %maxcore 3000
@@ -39,7 +39,7 @@ class ParserTests(unittest.TestCase):
     def test_the_simple_line_the_blocks_and_the_coordinates(self):
         data = orca_inp.parse_input(INPUT)
         self.assertEqual(data.keywords,
-                         ("B3LYP", "def2-SVP", "Opt", "Freq", "RIJCOSX", "def2/J",
+                         ("B3LYP", "def2-SVP", "Opt", "Freq", "def2/J",
                           "TightSCF"))
         self.assertEqual([name for name, _body in data.blocks], ["pal", "maxcore"])
         self.assertEqual(data.coord.kind, "xyz")
@@ -71,7 +71,7 @@ class MappingTests(unittest.TestCase):
         self.assertEqual(mapping.job_key, "opt_freq")
         self.assertEqual(mapping.method, "B3LYP")
         self.assertEqual(mapping.basis, "def2-SVP")
-        self.assertEqual(mapping.extra, "RIJCOSX def2/J TightSCF")
+        self.assertEqual(mapping.extra, "def2/J TightSCF")
         self.assertEqual(mapping.charge, 0)
         self.assertEqual(mapping.multiplicity, 1)
         self.assertTrue(any("job type: Opt + Freq" in item
@@ -148,7 +148,7 @@ class WindowTests(unittest.TestCase):
         self.assertEqual(self.window.job_box.currentData(), "opt_freq")
         self.assertEqual(self.window.method_box.currentText(), "B3LYP")
         self.assertEqual(self.window.basis_box.currentText(), "def2-SVP")
-        self.assertEqual(self.window.extra_edit.text(), "RIJCOSX def2/J TightSCF")
+        self.assertEqual(self.window.extra_edit.text(), "def2/J TightSCF")
         self.assertEqual(self.window.charge_spin.value(), 0)
         self.assertEqual(self.window.mult_spin.value(), 1)
         self.assertEqual(len(self.window.atoms), 2)
@@ -205,7 +205,7 @@ class WindowTests(unittest.TestCase):
         with open(input_path, encoding="utf-8") as handle:
             text = handle.read()
         self.assertIn("PBE0", text)
-        self.assertIn("RIJCOSX def2/J TightSCF", text)
+        self.assertIn("def2/J TightSCF", text)
         self.assertIn("* xyz 0 1", text)
         self.assertNotIn("%pal", text)
 

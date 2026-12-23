@@ -1,4 +1,4 @@
-# ORCA Workbench 1.8.11
+# ORCA Workbench 1.8.12
 
 One file. Double-click `ORCAWorkbench.exe`. No Python needed.
 
@@ -29,6 +29,26 @@ A single window for running ORCA 7 jobs on a molecule you already have as an
   the input, and after a job the coordinates ORCA reports are sent over.
 - The window is bold throughout, and it opens at a size that fits the screen it
   launches on, remembering the size and place you leave it at.
+
+## New in 1.8.12: an excited state's Hessian is numerical, and RIJCOSX with an analytic one is refused
+
+An ESD: S1 Opt + Hess run written as "Opt Freq" died in ORCA before it reached
+the SCF, with nothing in the output but the basis set information.
+
+- ESD: S1 Opt + Hess and ESD: T1 Opt + Hess now write "Opt NumFreq": the
+  Hessian is numerical, taken from the excited state's analytic gradients. The
+  manual allows an analytic Hessian for SCF methods and only for certain
+  excited-state methods under their own restrictions, and it points at a
+  numerical frequency calculation to verify an excited-state stationary point.
+- ESD: S0 Opt + Hess keeps "Opt Freq": the ground state's analytic Hessian is
+  supported and much cheaper, and that is the one the ESD runs need from it.
+- TDDFT Fluorescence / S1 Opt is unchanged: it is an optimization and asks for
+  no frequency at all; the excited-state Hessian comes from the job above.
+- A job that asks for an analytic Hessian while RIJCOSX is on the extra
+  keywords is now refused, in the same plain style as the other refusals: an
+  analytic Hessian with RIJCOSX needs a "%freq Hess2ElFlags" line in the input,
+  which this window does not write, and NumFreq is the way. Nothing is written
+  for it, so ORCA is not started on an input that cannot work.
 
 ## New in 1.8.11: all three states are found, and every one is named
 

@@ -176,6 +176,21 @@ class WindowTests(unittest.TestCase):
         folder, input_path, _log = self.window.job_paths()
         self.assertFalse(os.path.exists(input_path))
 
+    def test_rijcosx_on_an_analytic_hessian_is_refused_before_anything_is_written(self):
+        self.load_water()
+        for index in range(self.window.job_box.count()):
+            if self.window.job_box.itemData(index) == "opt_freq":
+                self.window.job_box.setCurrentIndex(index)
+        self.window.extra_edit.setText("RIJCOSX def2/J")
+        self.app.processEvents()
+        message = self.window.preview_message.text()
+        self.assertIn("Hess2ElFlags", message)
+        self.assertIn("NumFreq", message)
+        self.assertFalse(self.window.run_action.isEnabled())
+        self.window.run_job()
+        folder, input_path, _log = self.window.job_paths()
+        self.assertFalse(os.path.exists(input_path))
+
     def test_a_file_name_with_an_accent_does_not_make_the_input_non_ascii(self):
         path = self.write("caf\u00e9.xyz", "3\nwater\nO 0 0 0.1173\n"
                                           "H 0 0.7572 -0.4692\nH 0 -0.7572 -0.4692\n")

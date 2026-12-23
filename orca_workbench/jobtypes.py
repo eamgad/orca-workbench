@@ -121,12 +121,17 @@ JOB_TYPES: tuple[JobType, ...] = (
         source="5.6.1 ESD: the ground-state Hessian",
     ),
     JobType(
-        "esd_s1_opt", "ESD: S1 Opt + Hess", ("Opt", "Freq"),
+        # The excited state's Hessian is numerical: 4.7 allows an analytic
+        # Hessian for SCF methods and only for certain excited-state methods
+        # under their own restrictions, while 5.7 promises analytic excited
+        # state gradients, and the excited-state chapter points at a numerical
+        # frequency calculation to verify an excited-state stationary point.
+        "esd_s1_opt", "ESD: S1 Opt + Hess", ("Opt", "NumFreq"),
         needs=("roots", "excited_root"),
         source="5.6.1 ESD: the excited-state Hessian",
     ),
     JobType(
-        "esd_t1_opt", "ESD: T1 Opt + Hess", ("Opt", "Freq"),
+        "esd_t1_opt", "ESD: T1 Opt + Hess", ("Opt", "NumFreq"),
         needs=("roots",),
         source="5.6.3 ESD Phosphorescence: the triplet Hessian",
     ),
@@ -453,12 +458,33 @@ def split_blocks(blocks) -> tuple[list[str], list[str]]:
     return before, after
 
 
+def check_frequency_keywords(job: JobType, extra: str) -> None:
+    """Refuse an analytic Hessian with RIJCOSX, which needs a %freq block.
+
+    ORCA can do an analytic Hessian with RIJCOSX only with "%freq Hess2ElFlags
+    1,2,2,1" in the input (ORCA Input Library, Vibrational Frequencies), and
+    this window writes no %freq block: the extra keywords only reach the ! line.
+    Written without it, the job is set up and then dies.
+    """
+    if "Freq" not in job.keywords:
+        return
+    words = [word.strip(" ,;()").upper() for word in (extra or "").split()]
+    if any(word.startswith("RIJCOSX") for word in words):
+        raise InputError(
+            f"{job.label} asks for an analytic Hessian (Freq), and with RIJCOSX "
+            "that needs a %freq Hess2ElFlags line in the input, which this "
+            "window does not write. Use a job type that writes NumFreq, or take "
+            "RIJCOSX off the extra keywords."
+        )
+
+
 def input_text(job: JobType, method: str, basis: str, extra: str, charge: int,
                multiplicity: int, atoms, options: JobOptions | None = None,
                comment: str = "") -> str:
     """The whole ORCA input file for a job type."""
     if not atoms:
         raise InputError("There is no geometry loaded, so there is nothing to run.")
+    check_frequency_keywords(job, extra)
     before, after = split_blocks(blocks_for(job, options))
     lines = [keyword_line(job, method, basis, extra, options)]
     if before:
