@@ -6,6 +6,7 @@ import sys
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import QApplication
 
+from . import geometry
 from . import window_placement as placement
 from .main_window import MainWindow
 from .settings import APP_NAME, ORG_NAME
@@ -270,6 +271,33 @@ def selftest(argv: list[str] | None = None) -> int:
     mass_m2 = round(100.0 * mass_peaks["M+2"].relative / mass_peaks["M"].relative,
                     1) if "M+2" in mass_peaks else 0.0
 
+    # The Stereochemistry page is new in 1.8.0: RDKit has to perceive the
+    # chirality of a real 3D geometry inside the frozen build, and the two
+    # routes have to agree on L-alanine, so both are exercised here.
+    stereo_result = "not run"
+    try:
+        from rdkit import Chem
+        from rdkit.Chem import AllChem
+
+        from . import stereo as stereo_module
+
+        probe = Chem.AddHs(Chem.MolFromSmiles("N[C@@H](C)C(=O)O"))
+        settings = AllChem.ETKDGv3()
+        settings.randomSeed = 0xC0FFEE
+        if AllChem.EmbedMolecule(probe, settings) == 0:
+            conformer = probe.GetConformer()
+            probe_atoms = []
+            for atom in probe.GetAtoms():
+                point = conformer.GetAtomPosition(atom.GetIdx())
+                probe_atoms.append(
+                    geometry.Atom(atom.GetSymbol(), point.x, point.y, point.z))
+            answer = stereo_module.report(probe_atoms)
+            alpha = answer.alpha_centres
+            if alpha:
+                stereo_result = (alpha[0].ld_cip or "-") + (alpha[0].ld_geometry or "-")
+    except Exception as error:  # noqa: BLE001 - reported, not raised
+        stereo_result = type(error).__name__
+
     orca, orca_places = find_orca()
     avogadro, avogadro_places = find_avogadro()
     parts = [
@@ -294,6 +322,7 @@ def selftest(argv: list[str] | None = None) -> int:
         f"descriptor_groups={descriptor_groups}",
         f"descriptor_formula={formula or descriptor_problem[:24] or 'none'}",
         f"massspec_m2={mass_m2}%",
+        f"stereo={stereo_result}",
     ]
     print("SELFTEST OK | " + " | ".join(parts))
     window.close()

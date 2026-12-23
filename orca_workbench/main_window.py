@@ -56,7 +56,9 @@ from . import orca_inp
 from . import pubchem
 from .jobtypes import JOB_TYPES, NOT_GROUNDED, JobOptions, job_type
 from . import descriptors as descriptors_module
+from . import stereo as stereo_module
 from .descriptors_view import DescriptorsDialog
+from .stereo_view import StereoDialog
 from .jobtypes import input_text as job_input_text
 from .lists import basis_groups, method_groups_with_d4
 from .orca_input import (
@@ -732,7 +734,15 @@ class MainWindow(QMainWindow):
             "where no job has filled them."
         )
         self.export_qspr_action.triggered.connect(self.export_qspr_row)
+        self.show_stereo_action = QAction("&Stereochemistry\u2026", self)
+        self.show_stereo_action.setShortcut(QKeySequence("Ctrl+Shift+D"))
+        self.show_stereo_action.setToolTip(
+            "Every stereocentre with its R or S, and for each amino acid alpha "
+            "carbon the L or D from the CIP label and from the corn rule."
+        )
+        self.show_stereo_action.triggered.connect(self.open_stereo)
         self.descriptors_menu.addAction(self.show_descriptors_action)
+        self.descriptors_menu.addAction(self.show_stereo_action)
         self.descriptors_menu.addAction(self.export_qspr_action)
 
         help_menu = self.menuBar().addMenu("&Help")
@@ -1754,6 +1764,22 @@ class MainWindow(QMainWindow):
             return
         dialog = self._descriptors_dialog()
         dialog.exec()
+
+    def stereo_report(self):
+        """Both answers for the molecule on screen, built fresh each time."""
+        return stereo_module.report(
+            list(self.atoms), self.bonds or None, int(self.charge_spin.value())
+        )
+
+    def open_stereo(self) -> None:
+        if not self.atoms:
+            self.show_problem(
+                "There is no geometry loaded, so there is no stereochemistry to "
+                "read. Open a file, paste coordinates, or insert a molecule first."
+            )
+            return
+        StereoDialog(self.stereo_report, self,
+                     molecule_name=self.source_name or "the loaded geometry").exec()
 
     def export_qspr_row(self) -> None:
         """The Descriptors page's own export, reachable from the menu."""

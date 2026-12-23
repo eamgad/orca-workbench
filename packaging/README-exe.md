@@ -1,4 +1,4 @@
-# ORCA Workbench 1.7.0
+# ORCA Workbench 1.8.0
 
 One file. Double-click `ORCAWorkbench.exe`. No Python needed.
 
@@ -29,6 +29,37 @@ A single window for running ORCA 7 jobs on a molecule you already have as an
   the input, and after a job the coordinates ORCA reports are sent over.
 - The window is bold throughout, and it opens at a size that fits the screen it
   launches on, remembering the size and place you leave it at.
+
+## New in 1.8.0: L or D for every amino acid, decided two ways
+
+**Descriptors → Stereochemistry** lists every stereocentre RDKit finds in the
+loaded molecule with its R or S, and for each alpha carbon of an amino acid the
+L or D that follows from that label. Alongside it, the same page works the
+answer out a second, independent way: the signed scalar triple product of the
+three bonds about the alpha carbon, which is the corn rule written as a number.
+
+- The CIP route maps the label to L or D with the rule every textbook uses:
+  L is (S) for every proteinogenic amino acid except cysteine, where L is (R).
+  Cysteine is recognised by its side chain, a carbon bearing a sulphur.
+- The geometry route takes a = C(alpha)->N, b = C(alpha)->C(carboxyl) and
+  c = C(alpha)->C(beta), and computes a.(b x c). Positive is L, negative is D,
+  and the mirror image flips the sign. The page says so, and the convention was
+  checked against L- and D-alanine and against L-cysteine.
+- A peptide gives one row per residue, because an alpha carbon is found by its
+  bonds (to a nitrogen, to a carbonyl carbon and to one further substituent),
+  not by the molecule's name.
+- When the two routes disagree the row is red and the page says so in words:
+  a disagreement means the bonds were perceived wrongly, the geometry is not a
+  real conformer, or the residue is not one of the standard amino acids.
+  Neither answer is picked for you.
+- Glycine, or any alpha carbon with two identical substituents, is reported as
+  achiral rather than given a label.
+- A geometry with no hydrogens cannot use the corn rule, which sights along the
+  alpha hydrogen, so that row gives the CIP answer and says why the second
+  answer is missing. RDKit cannot work out bond orders without hydrogens
+  either, so such a geometry is read as connectivity alone and the page says so.
+- A molecule with no amino acid at all still lists its stereocentres with R and
+  S, and says there is no alpha carbon to assign L or D to.
 
 ## New in 1.7.0: four more analysis views, and one ORCA cannot give
 
