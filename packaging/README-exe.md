@@ -30,9 +30,17 @@ A single window for running ORCA 7 jobs on a molecule you already have as an
 - The window is bold throughout, and it opens at a size that fits the screen it
   launches on, remembering the size and place you leave it at.
 
-## New in 1.8.7: one writer per log, and a refusal that says why
+## New in 1.8.7: the spin-population table reads, one writer per log, and a refusal that says why
 
-Two fixes that came out of a cation and an anion that would not load.
+Three fixes that came out of a cation and an anion that would not load.
+
+**A doublet reads as a state again.** A cation and an anion are open shell, and
+ORCA heads their table "MULLIKEN ATOMIC CHARGES AND SPIN POPULATIONS" and
+prints a spin population after each charge. The reader wanted exactly one
+number per atom, so it found no table at all and refused both states. It now
+accepts either header and takes the first number on the row, the charge, and
+ignores the spin population. The atoms are still checked against the neutral
+run, so three different molecules are still refused.
 
 **The log is written once.** ORCA writes an output file of its own, named after
 its input, and since 1.8.6 that name is the same as the log this window keeps.

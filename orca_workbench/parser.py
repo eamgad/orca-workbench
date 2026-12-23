@@ -267,8 +267,14 @@ def parse_homo_lumo_gap(text: str) -> Gap | None:
     )
 
 
+# A closed-shell row is "index element : charge". An open-shell run prints
+# "MULLIKEN ATOMIC CHARGES AND SPIN POPULATIONS" and adds a second number on
+# every row, the spin population, after the charge. Only the first number is a
+# charge, so the second is matched and dropped.
 _RE_MULLIKEN_ROW = re.compile(
-    r"^\s*(\d+)\s+([A-Z][a-z]?)\s*:\s*(-?\d+\.\d+)\s*$", re.MULTILINE
+    r"^\s*(\d+)\s+([A-Z][a-z]?)\s*:\s*(-?\d+\.\d+)"
+    r"(?:\s+-?\d+\.\d+)?\s*$",
+    re.MULTILINE,
 )
 _RE_GOAT_ROW = re.compile(
     r"^\s*(\d+)\s+(-?\d+\.\d+)\s+(\d+)\s+(\d+\.\d+)\s+(\d+\.\d+)\s*$",
@@ -288,6 +294,12 @@ def parse_mulliken_charges(text: str) -> list[MullikenCharge] | None:
 
     ORCA prints one such table per converged SCF, so the last one is the one
     that belongs to the final energy. None when the table is not there.
+
+    An open-shell run, which a doublet cation and a doublet anion both are,
+    heads the same table "MULLIKEN ATOMIC CHARGES AND SPIN POPULATIONS" and
+    prints the spin population beside each charge. The header still contains
+    the closed-shell wording, and the charge is the first number on the row, so
+    both tables read the same way and the spin column is ignored here.
     """
     start = text.rfind("MULLIKEN ATOMIC CHARGES")
     if start == -1:

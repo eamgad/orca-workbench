@@ -76,6 +76,43 @@ ORBITAL ENERGIES
 """
 
 
+MULLIKEN_CLOSED = """
+--------------------------------------------
+MULLIKEN ATOMIC CHARGES
+--------------------------------------------
+   0 O :   -0.293606
+   1 H :    0.146803
+   2 H :    0.146803
+Sum of atomic charges:   -0.0000000
+"""
+
+# A doublet, so the table carries a spin population after each charge.
+MULLIKEN_OPEN = """
+--------------------------------------------
+MULLIKEN ATOMIC CHARGES AND SPIN POPULATIONS
+--------------------------------------------
+   0 O :   -0.000000    1.000000
+   1 O :    0.000000    1.000000
+Sum of atomic charges         :   -0.0000000
+Sum of atomic spin populations:    2.0000000
+"""
+
+
+class MullikenChargeTests(unittest.TestCase):
+    def test_closed_shell_rows(self):
+        charges = parser.parse_mulliken_charges(MULLIKEN_CLOSED)
+        self.assertEqual([c.symbol for c in charges], ["O", "H", "H"])
+        self.assertAlmostEqual(charges[0].charge, -0.293606, places=6)
+
+    def test_open_shell_rows_give_the_charge_not_the_spin(self):
+        charges = parser.parse_mulliken_charges(MULLIKEN_OPEN)
+        self.assertEqual([c.symbol for c in charges], ["O", "O"])
+        self.assertAlmostEqual(charges[0].charge, 0.0, places=6)
+
+    def test_absent_table_is_none(self):
+        self.assertIsNone(parser.parse_mulliken_charges("no table here"))
+
+
 class TerminationTests(unittest.TestCase):
     def test_normal_banner_is_found(self):
         self.assertTrue(parser.parse_terminated_normally(TERMINATION_OK))

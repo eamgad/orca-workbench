@@ -62,6 +62,33 @@ def charges_table(rows) -> str:
     return "\n".join(lines)
 
 
+def open_shell_charges_table(rows) -> str:
+    """The open-shell table, as ORCA prints it: charge then spin population.
+
+    Taken from real ORCA output: the header is "MULLIKEN ATOMIC CHARGES AND
+    SPIN POPULATIONS", every row carries two numbers, and the sum lines name
+    charges and spin populations separately.
+    """
+    lines = ["--------------------------------------------",
+             "MULLIKEN ATOMIC CHARGES AND SPIN POPULATIONS",
+             "--------------------------------------------"]
+    for index, (symbol, charge, spin) in enumerate(rows):
+        lines.append(f"  {index:3d} {symbol} : {charge:10.6f}  {spin:10.6f}")
+    lines.append(f"Sum of atomic charges         : {sum(c for _s, c, _p in rows):10.7f}")
+    lines.append(f"Sum of atomic spin populations: {sum(p for _s, _c, p in rows):10.7f}")
+    lines.append("")
+    return "\n".join(lines)
+
+
+def open_shell_output(rows) -> str:
+    """A small open-shell output: coordinates, then the spin-bearing table."""
+    return ("CARTESIAN COORDINATES (ANGSTROEM)\n"
+            "---------------------------------\n" + "\n".join(
+                f"  {symbol}   0.000000   0.000000   {0.1 * index:.6f}"
+                for index, (symbol, _charge, _spin) in enumerate(rows)) + "\n\n"
+            + open_shell_charges_table(rows))
+
+
 def output_with_charges(rows) -> str:
     """A small output holding just enough for the charge readers."""
     return ("CARTESIAN COORDINATES (ANGSTROEM)\n"
@@ -74,6 +101,14 @@ def output_with_charges(rows) -> str:
 NEUTRAL = [("O", -0.293606), ("H", 0.146803), ("H", 0.146803)]
 CATION = [("O", -0.143606), ("H", 0.071803), ("H", 0.071803)]
 ANION = [("O", -0.433606), ("H", 0.216803), ("H", 0.216803)]
+
+# The same water, open shell: a doublet cation and a doublet anion, each row
+# carrying a charge and a spin population. The spins are deliberately nothing
+# like the charges, so a reader that takes the wrong column cannot pass.
+CATION_OPEN = [("O", 0.020000, 0.900000), ("H", 0.490000, 0.050000),
+               ("H", 0.490000, 0.050000)]
+ANION_OPEN = [("O", -0.620000, 0.850000), ("H", -0.190000, 0.075000),
+              ("H", -0.190000, 0.075000)]
 
 
 class MassSpectrumTests(unittest.TestCase):
@@ -265,6 +300,82 @@ class FukuiTests(unittest.TestCase):
         section = analysis.section(analysis.FUKUI, "nothing here")
         self.assertFalse(section.present)
         self.assertIn("MULLIKEN ATOMIC CHARGES", section.missing)
+
+
+class OpenShellChargeTests(unittest.TestCase):
+    """A doublet cation and a doublet anion print the spin-bearing table.
+
+    ORCA heads it "MULLIKEN ATOMIC CHARGES AND SPIN POPULATIONS" and puts the
+    charge first and the spin population second on every row. Reading that
+    table as if it were the closed-shell one is what refused both states.
+    """
+
+    def test_the_charge_column_is_read_and_the_spin_column_ignored(self):
+        charges = orca_parser.parse_mulliken_charges(
+            open_shell_output(CATION_OPEN))
+        self.assertIsNotNone(charges)
+        self.assertEqual([charge.symbol for charge in charges], ["O", "H", "H"])
+        self.assertAlmostEqual(charges[0].charge, 0.020000, places=6)
+        # 0.900000 is the spin population on the oxygen, not its charge.
+        self.assertAlmostEqual(charges[1].charge, 0.490000, places=6)
+
+    def test_the_closed_shell_table_still_reads(self):
+        charges = orca_parser.parse_mulliken_charges(output_with_charges(NEUTRAL))
+        self.assertAlmostEqual(charges[0].charge, -0.293606, places=6)
+
+    def test_both_open_shell_pickers_are_accepted(self):
+        from PySide6.QtWidgets import QApplication
+
+        from orca_workbench.app import build_app
+        from orca_workbench.analysis_view import FukuiDialog
+
+        build_app([])
+        QApplication.instance() or QApplication([])
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        cation_path = os.path.join(folder.name, "water_cat.out")
+        anion_path = os.path.join(folder.name, "water_an.out")
+        for path, rows in ((cation_path, CATION_OPEN), (anion_path, ANION_OPEN)):
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write(open_shell_output(rows))
+        dialog = FukuiDialog(output_with_charges(NEUTRAL), None)
+        self.assertTrue(dialog.load_state("cation", cation_path))
+        self.assertTrue(dialog.load_state("anion", anion_path))
+        self.assertNotIn("no Mulliken charges", dialog.state_label.text())
+        dialog.update_table()
+        # f- = q(N) - q(N-1): -0.293606 - 0.020000 = -0.313606
+        # f+ = q(N+1) - q(N): -0.620000 - (-0.293606) = -0.326394
+        self.assertEqual(dialog.table.rowCount(), 3)
+        self.assertEqual(dialog.table.item(0, 5).text(), "-0.313606")
+        self.assertEqual(dialog.table.item(0, 6).text(), "-0.326394")
+        self.assertEqual(dialog.table.item(0, 7).text(), "-0.320000")
+        dialog.close()
+
+    def test_a_different_molecule_is_still_refused(self):
+        from PySide6.QtWidgets import QApplication
+
+        from orca_workbench.app import build_app
+        from orca_workbench.analysis_view import FukuiDialog
+
+        build_app([])
+        QApplication.instance() or QApplication([])
+        dialog = FukuiDialog(output_with_charges(NEUTRAL), None)
+        dialog.cation_text = open_shell_output(CATION_OPEN[:2])
+        dialog.anion_text = open_shell_output(ANION_OPEN)
+        dialog.update_table()
+        self.assertEqual(dialog.table.rowCount(), 0)
+        self.assertIn("same atoms", dialog.state_label.text())
+        dialog.close()
+
+    def test_the_reduced_orbital_table_is_not_mistaken_for_the_atomic_one(self):
+        text = (open_shell_output(CATION_OPEN)
+                + "-----------------------------------------------------\n"
+                "MULLIKEN REDUCED ORBITAL CHARGES AND SPIN POPULATIONS\n"
+                "-----------------------------------------------------\n"
+                "CHARGE\n  0 O s       :     3.900000  s :     3.900000\n")
+        charges = orca_parser.parse_mulliken_charges(text)
+        self.assertEqual(len(charges), 3)
+        self.assertAlmostEqual(charges[0].charge, 0.020000, places=6)
 
 
 class FukuiButtonTests(unittest.TestCase):
