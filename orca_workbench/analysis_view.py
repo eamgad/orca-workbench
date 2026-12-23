@@ -464,10 +464,14 @@ class AnalysisDialog(QDialog):
 class FukuiDialog(QDialog):
     """Condensed Fukui functions from three runs: neutral, cation and anion.
 
-    This program holds one run at a time, so the other two states come from
-    output files chosen here. The arithmetic is printed on the page, and the
-    atom lists have to match exactly: three runs of different molecules would
-    give numbers that look like Fukui indices and mean nothing.
+    All three states come from output files: the run in the window is one of
+    them, and the folder beside it is searched for the other two and for a
+    charge 0 run to use as the neutral when the run in the window is not one.
+    Every state is named on the line above the table and every one is a list he
+    can click, so nothing is used without being shown. The arithmetic is printed
+    on the page, and the atom lists have to match exactly: three runs of
+    different molecules would give numbers that look like Fukui indices and mean
+    nothing.
     """
 
     def __init__(self, neutral_text: str, output_path: str | None = None,
@@ -475,6 +479,13 @@ class FukuiDialog(QDialog):
         super().__init__(parent)
         self.neutral_text = neutral_text or ""
         self.output_path = output_path
+        # The run in the window is the neutral until another charge 0 output in
+        # the folder is found or chosen; then this names the file in use.
+        self.neutral_label = os.path.basename(output_path) if output_path else ""
+        self.neutral_path = output_path or ""
+        self.neutral_state = orca_parser.parse_charge_multiplicity(self.neutral_text)
+        self.neutral_candidates: list[dict] = []
+        self._scanning = False
         self.cation_text = ""
         self.anion_text = ""
         self.cation_label = ""
@@ -510,6 +521,8 @@ class FukuiDialog(QDialog):
         self.neutral = neutral
 
         picker = QHBoxLayout()
+        self.neutral_button = QPushButton("Choose the neutral output…")
+        self.neutral_button.clicked.connect(lambda: self.choose("neutral"))
         self.cation_button = QPushButton("Choose the cation output…")
         self.cation_button.clicked.connect(lambda: self.choose("cation"))
         self.anion_button = QPushButton("Choose the anion output…")
@@ -518,6 +531,7 @@ class FukuiDialog(QDialog):
         # one is a click on a visible row. A popup that fails to appear leaves
         # nothing to click, and a folder search that found two files deserves a
         # control that shows them rather than one that hides them.
+        self.neutral_box = self._candidate_list("neutral")
         self.cation_box = self._candidate_list("cation")
         self.anion_box = self._candidate_list("anion")
         self.calculate_button = QPushButton("Calculate")
@@ -526,6 +540,7 @@ class FukuiDialog(QDialog):
         )
         self.calculate_button.setEnabled(False)
         self.calculate_button.clicked.connect(self.calculate)
+        picker.addWidget(self.neutral_button)
         picker.addWidget(self.cation_button)
         picker.addWidget(self.anion_button)
         picker.addSpacing(12)
@@ -535,6 +550,7 @@ class FukuiDialog(QDialog):
         # The candidates get their own row, one list per side, so a file name
         # with its charge and multiplicity is readable in full.
         candidates = QHBoxLayout()
+        candidates.addWidget(self.neutral_box, 1)
         candidates.addWidget(self.cation_box, 1)
         candidates.addWidget(self.anion_box, 1)
         layout.addLayout(candidates)
@@ -542,7 +558,7 @@ class FukuiDialog(QDialog):
         self.state_label = QLabel(
             "Neutral: the run in this window. Choose the cation (charge +1) and "
             "the anion (charge -1) outputs, then press Calculate."
-        )
+        )  # replaced by update_state_line once the folder has been searched
         self.state_label.setWordWrap(True)
         self.state_label.setObjectName("summaryNote")
         layout.addWidget(self.state_label)
@@ -622,7 +638,13 @@ class FukuiDialog(QDialog):
             )
             return False
         state = orca_parser.parse_charge_multiplicity(text)
-        if which == "cation":
+        if which == "neutral":
+            self.neutral_text = text
+            self.neutral_label = os.path.basename(path)
+            self.neutral_path = path
+            self.neutral_state = state
+            self.neutral = charges
+        elif which == "cation":
             self.cation_text = text
             self.cation_label = os.path.basename(path)
             self.cation_path = path
@@ -639,6 +661,16 @@ class FukuiDialog(QDialog):
         self.calculate_button.setEnabled(bool(self.cation_path and self.anion_path))
         self._mark_chosen(which)
         self.update_state_line()
+        if which == "neutral" and state is not None and state[0] != 0:
+            self.state_label.setText(
+                self.state_label.text() + " "
+                f"{os.path.basename(path)} states charge {state[0]:+d}, so it is "
+                "not the neutral state and the indices cannot be measured from it."
+            )
+        if which == "neutral":
+            # A different neutral is a different atom list, so the other two
+            # lists are searched again against it.
+            self.find_candidates()
         # Say it at the moment of choosing, not only when Calculate refuses: a
         # file whose atoms do not line up with this run can be loaded, but it
         # cannot give indices.
@@ -653,10 +685,18 @@ class FukuiDialog(QDialog):
             )
         return True
 
+    def _box(self, which: str):
+        return {"neutral": self.neutral_box, "cation": self.cation_box,
+                "anion": self.anion_box}[which]
+
+    def _chosen_path(self, which: str) -> str:
+        return {"neutral": self.neutral_path, "cation": self.cation_path,
+                "anion": self.anion_path}[which]
+
     def _mark_chosen(self, which: str) -> None:
         """Mark the row of the file in use, so the list shows the choice."""
-        box = self.cation_box if which == "cation" else self.anion_box
-        path = self.cation_path if which == "cation" else self.anion_path
+        box = self._box(which)
+        path = self._chosen_path(which)
         for row in range(box.count()):
             if box.item(row).data(Qt.UserRole) == path:
                 box.setCurrentRow(row)
@@ -664,7 +704,7 @@ class FukuiDialog(QDialog):
         box.setCurrentRow(-1)
 
     def choose_candidate(self, which: str, index: int) -> None:
-        box = self.cation_box if which == "cation" else self.anion_box
+        box = self._box(which)
         item = box.item(index)
         if item is None:
             return
@@ -673,19 +713,29 @@ class FukuiDialog(QDialog):
             self.load_state(which, path)
 
     def charge_text(self, which: str) -> str:
-        state = self.cation_state if which == "cation" else self.anion_state
+        state = {"neutral": self.neutral_state, "cation": self.cation_state,
+                 "anion": self.anion_state}[which]
         if state is None:
             return "charge not stated in this file"
         charge, multiplicity = state
         return f"charge {charge:+d}, multiplicity {multiplicity}"
 
     def update_state_line(self) -> None:
+        """Name all three files, so no state is used without being named."""
+        if self.neutral_path and os.path.realpath(self.neutral_path) != os.path.realpath(
+                self.output_path or ""):
+            head = (f"Neutral: {self.neutral_label} "
+                    f"({self.charge_text('neutral')}).")
+        elif self.neutral_label:
+            head = (f"Neutral: the run in this window, {self.neutral_label} "
+                    f"({self.charge_text('neutral')}).")
+        else:
+            head = "Neutral: the run in this window."
         chosen = []
         if self.cation_path:
             chosen.append(f"cation {self.cation_label} ({self.charge_text('cation')})")
         if self.anion_path:
             chosen.append(f"anion {self.anion_label} ({self.charge_text('anion')})")
-        head = "Neutral: the run in this window."
         if not chosen:
             self.state_label.setText(
                 head + " Choose the cation (charge +1) and the anion (charge -1) "
@@ -700,50 +750,64 @@ class FukuiDialog(QDialog):
 
     # -- finding the other two states in the same folder ---------------
     def find_candidates(self) -> None:
-        """Look beside the neutral run for a +1 and a -1 output of this molecule.
+        """Look beside the run for all three states: charge 0, +1 and -1.
 
-        Only outputs whose own charge reads +1 or -1, and whose atoms match the
-        neutral run's atom for atom, are offered: a different molecule sitting
-        in the same folder is not a candidate for either state. Every file that
-        reads the right charge and is still not offered is named with its
-        reason, so a folder holding two +1 outputs says which one is missing
-        and why instead of only counting the one it kept.
+        Every state is offered the same way: an output whose own charge reads 0,
+        +1 or -1 and whose atoms match this molecule, atom for atom. The run in
+        the window is the neutral when it is itself charge 0; otherwise a charge
+        0 output in the folder is used and named. Every file that reads one of
+        those charges and is still not offered is named with its reason.
         """
+        if self._scanning:
+            return
+        self._scanning = True
+        try:
+            self._find_candidates()
+        finally:
+            self._scanning = False
+
+    def _find_candidates(self) -> None:
         folder = (os.path.dirname(os.path.abspath(self.output_path))
                   if self.output_path else "")
         if not folder or not os.path.isdir(folder):
             self.scan_message.setText(
-                "The neutral run has no file path, so there is no folder to "
-                "search. Choose the cation and the anion by hand."
+                "This run has no file path, so there is no folder to search. "
+                "Choose the neutral, the cation and the anion by hand."
             )
             return
         symbols = [charge.symbol for charge in self.neutral]
-        neutral_real = os.path.realpath(self.output_path)
-        neutral_state = orca_parser.parse_charge_multiplicity(self.neutral_text)
-        cations: list[dict] = []
-        anions: list[dict] = []
-        # Per side: how many files there read that charge, and why the ones not
+        window_real = (os.path.realpath(self.output_path)
+                       if self.output_path else "")
+        window_charge = self.neutral_state[0] if self.neutral_state else None
+        window_is_neutral = window_charge == 0
+        lists: dict[str, list[dict]] = {"neutral": [], "cation": [], "anion": []}
+        # Per state: how many files there read that charge, and why the ones not
         # offered were dropped.
-        seen = {"cation": 0, "anion": 0}
-        dropped: dict[str, list[tuple[str, str]]] = {"cation": [], "anion": []}
+        seen = {"neutral": 0, "cation": 0, "anion": 0}
+        dropped: dict[str, list[tuple[str, str]]] = {
+            "neutral": [], "cation": [], "anion": []}
         unread: list[str] = []
         too_big: list[str] = []
-        scanned = 0
         for name in sorted(os.listdir(folder)):
             if not name.lower().endswith(".out"):
                 continue
             path = os.path.join(folder, name)
             if not os.path.isfile(path):
                 continue
-            if os.path.realpath(path) == neutral_real:
-                if neutral_state is not None and neutral_state[0] in (1, -1):
-                    side = "cation" if neutral_state[0] == 1 else "anion"
+            if window_real and os.path.realpath(path) == window_real:
+                # The run in the window is a state of its own: the neutral when
+                # it is charge 0, otherwise the cation or the anion it reads as.
+                # It is offered like any other file, so it can be used without
+                # being chosen twice.
+                if window_charge in (1, -1):
+                    side = "cation" if window_charge == 1 else "anion"
                     seen[side] += 1
-                    dropped[side].append(
-                        (name, "is the run already open in this window")
-                    )
+                    lists[side].append({
+                        "path": path, "label": name,
+                        "state": self.neutral_state,
+                        "text": self.neutral_text,
+                    })
                 continue
-            scanned += 1
             try:
                 size = os.path.getsize(path)
             except OSError:
@@ -760,9 +824,9 @@ class FukuiDialog(QDialog):
                 unread.append(name)
                 continue
             state = orca_parser.parse_charge_multiplicity(text)
-            if state is None or state[0] not in (1, -1):
+            if state is None or state[0] not in (0, 1, -1):
                 continue
-            side = "cation" if state[0] == 1 else "anion"
+            side = {0: "neutral", 1: "cation", -1: "anion"}[state[0]]
             seen[side] += 1
             charges = orca_parser.parse_mulliken_charges(text)
             if not charges:
@@ -777,35 +841,67 @@ class FukuiDialog(QDialog):
                     (name, self._why_not_the_same_atoms(found_symbols, symbols))
                 )
                 continue
-            entry = {"path": path, "label": name, "state": state, "text": text}
-            (cations if side == "cation" else anions).append(entry)
-        self.cation_candidates = cations
-        self.anion_candidates = anions
+            lists[side].append({"path": path, "label": name, "state": state,
+                                "text": text})
 
         where = os.path.basename(folder.rstrip(os.sep)) or folder
+        neutral_note = ""
+        if window_is_neutral:
+            neutral_note = (f"The neutral is the run in this window "
+                            f"({self.neutral_label or 'no file name'})")
+            if len(lists["neutral"]) > 1:
+                neutral_note += (f", and {self._plural(len(lists['neutral']), 'other charge 0 output')} "
+                                 "is listed below")
+            elif len(lists["neutral"]) == 1:
+                neutral_note += (", and one other charge 0 output is listed "
+                                 "below")
+        elif len(lists["neutral"]) == 1:
+            # One charge 0 output for this molecule: use it, and say which.
+            entry = lists["neutral"][0]
+            self.neutral_text = entry["text"]
+            self.neutral_label = entry["label"]
+            self.neutral_path = entry["path"]
+            self.neutral_state = entry["state"]
+            self.neutral = (orca_parser.parse_mulliken_charges(entry["text"])
+                            or self.neutral)
+            neutral_note = (f"The neutral is {entry['label']} "
+                            f"({self.charge_text('neutral')}), found in the "
+                            "folder")
+            lists["neutral"] = []
+            seen["neutral"] = 0
+            dropped["neutral"] = []
+        elif lists["neutral"]:
+            neutral_note = (f"{self._plural(len(lists['neutral']), 'charge 0 output')} "
+                            "are listed below; choose one as the neutral")
+        else:
+            neutral_note = ("No output there reads charge 0, so the neutral "
+                            "stays the run in this window")
+            if window_charge is not None and window_charge != 0:
+                neutral_note += (f", which states charge {window_charge:+d} and "
+                                 "so cannot be measured from")
+
+        self.neutral_candidates = lists["neutral"]
+        self.cation_candidates = lists["cation"]
+        self.anion_candidates = lists["anion"]
+        self._neutral_note = neutral_note
+
         tally = self._search_sentence(where, seen, dropped, unread, too_big,
-                                      len(cations), len(anions))
-        both = len(cations) == 1 and len(anions) == 1
+                                      lists, neutral_note)
+        both = len(lists["cation"]) == 1 and len(lists["anion"]) == 1
         if both:
-            self.load_state("cation", cations[0]["path"])
-            self.load_state("anion", anions[0]["path"])
-            extra = self._drops_only(seen, dropped, unread, too_big,
-                                     {"cation": len(cations),
-                                      "anion": len(anions)})
+            self.load_state("cation", lists["cation"][0]["path"])
+            self.load_state("anion", lists["anion"][0]["path"])
             self.scan_message.setText(
-                f"Found both other states in {where}: cation "
-                f"{cations[0]['label']} ({self.charge_text('cation')}) and anion "
-                f"{anions[0]['label']} ({self.charge_text('anion')}). Check them "
-                "and press Calculate." + (f" Also there: {extra}." if extra else "")
-            )
-            # The note under the buttons already carries the drops, so the
-            # status line stays with what is chosen.
-            return
-        self.fill_candidate_box(self.cation_box, cations)
-        self.fill_candidate_box(self.anion_box, anions)
-        # The note under the buttons, where it stays: the status line changes
-        # as files are chosen, and the search result must survive that.
-        self.scan_message.setText(tally)
+                f"Found the three states in {where}: {neutral_note}. Cation "
+                f"{lists['cation'][0]['label']} ({self.charge_text('cation')}) "
+                f"and anion {lists['anion'][0]['label']} "
+                f"({self.charge_text('anion')}). Check them and press Calculate."
+                + self._extra_sentence(seen, dropped, unread, too_big, lists))
+        else:
+            self.scan_message.setText(tally)
+        self.fill_candidate_box(self.neutral_box, lists["neutral"])
+        self.fill_candidate_box(self.cation_box, lists["cation"])
+        self.fill_candidate_box(self.anion_box, lists["anion"])
         self.scan_message.show()
         self.update_state_line()
 
@@ -840,7 +936,7 @@ class FukuiDialog(QDialog):
         if kept and not dropped[side]:
             return kept_text
         if not seen[side]:
-            return (f"no {side} candidate: no output there reads charge {sign}")
+            return f"no {side} candidate: no output there reads charge {sign}"
         if kept:
             head = (f"{kept_text} of {self._plural(seen[side], 'output')} that "
                     f"read charge {sign}")
@@ -859,30 +955,25 @@ class FukuiDialog(QDialog):
                          f"read ({', '.join(too_big[:2])})")
         return notes
 
-    def _search_sentence(self, where, seen, dropped, unread, too_big,
-                         cation_count: int, anion_count: int) -> str:
+    def _search_sentence(self, where, seen, dropped, unread, too_big, lists,
+                         neutral_note) -> str:
         """One sentence: what was looked at, what was kept, what was dropped."""
-        counts = {"cation": cation_count, "anion": anion_count}
         signs = {"cation": "+1", "anion": "-1"}
+        counts = {"cation": len(lists["cation"]), "anion": len(lists["anion"])}
         sides = ("cation", "anion")
         kept_sides = [side for side in sides if counts[side]]
-        # A side with nothing dropped is named in the opening clause; a side
-        # that dropped a file gets its own clause below, so nothing is said
-        # twice.
         clean = [side for side in kept_sides if not dropped[side]]
         if clean:
-            head = (f"Searched {where} for other outputs of this molecule and "
+            head = (f"Searched {where} for the other states of this molecule and "
                     "found " + " and ".join(
                         self._side_phrase(side, seen, counts[side], dropped, signs)
                         for side in clean))
-        elif not kept_sides:
-            head = (f"Searched {where} for other outputs of this molecule and "
-                    "found none")
+        elif kept_sides:
+            head = f"Searched {where} for the other states of this molecule"
         else:
-            head = f"Searched {where} for other outputs of this molecule"
-        parts = [head]
-        # A side that offered nothing, or offered less than it found, gets its
-        # own clause with the count and the reason for each file left out.
+            head = (f"Searched {where} for the other states of this molecule and "
+                    "found none")
+        parts = [f"{head}. {neutral_note}"]
         for side in sides:
             if not dropped[side] and counts[side]:
                 continue
@@ -891,17 +982,24 @@ class FukuiDialog(QDialog):
         if kept_sides:
             parts.append("Choose one from each list, or choose a file by hand")
         else:
-            parts.append("so the cation and the anion have to be chosen by hand")
+            parts.append("so the states have to be chosen by hand")
         parts = [part[0].upper() + part[1:] for part in parts]
         return ". ".join(parts) + "."
 
-    def _drops_only(self, seen, dropped, unread, too_big, counts) -> str:
-        """The files left out, with their counts, for when the pair was found."""
+    def _extra_sentence(self, seen, dropped, unread, too_big, lists) -> str:
+        """The files left out, for when all three states were found."""
         signs = {"cation": "+1", "anion": "-1"}
-        parts = [self._side_phrase(side, seen, counts[side], dropped, signs)
-                 for side in ("cation", "anion") if dropped[side]]
+        counts = {"cation": len(lists["cation"]), "anion": len(lists["anion"])}
+        parts = []
+        for side in ("cation", "anion"):
+            if dropped[side]:
+                parts.append(self._side_phrase(side, seen, counts[side], dropped,
+                                               signs))
+        if dropped["neutral"]:
+            parts.append("Charge 0 outputs left out: "
+                         + self._drop_phrases(dropped["neutral"]))
         parts.extend(self._extra_notes(unread, too_big))
-        return "; ".join(parts)
+        return (" Also there: " + "; ".join(parts) + ".") if parts else ""
 
     def _candidate_list(self, which: str) -> QListWidget:
         """A short list of the candidates found beside the run, always open."""
@@ -909,7 +1007,7 @@ class FukuiDialog(QDialog):
         box.setObjectName("candidateList")
         box.setSelectionMode(QAbstractItemView.SingleSelection)
         box.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        box.setMinimumWidth(320)
+        box.setMinimumWidth(220)
         box.setToolTip(
             f"Click a row to use that file as the {which}. The list is the "
             "search result, not a guess."
@@ -923,8 +1021,11 @@ class FukuiDialog(QDialog):
         box.clear()
         for entry in candidates:
             charge, multiplicity = entry["state"]
-            item = QListWidgetItem(
-                f"{entry['label']} (charge {charge:+d}, multiplicity {multiplicity})")
+            # Short on the row so three lists fit side by side; the full words
+            # are in the tooltip and on the line naming the states in use.
+            item = QListWidgetItem(f"{entry['label']} ({charge:+d}, mult {multiplicity})")
+            item.setToolTip(f"{entry['label']} - charge {charge:+d}, "
+                            f"multiplicity {multiplicity}")
             item.setData(Qt.UserRole, entry["path"])
             box.addItem(item)
         box.setVisible(bool(candidates))
@@ -970,28 +1071,30 @@ class FukuiDialog(QDialog):
         if not self.cation_path or not self.anion_path:
             return ("Choose both the cation and the anion output first, then "
                     "press Calculate.")
+        neutral_state = orca_parser.parse_charge_multiplicity(self.neutral_text)
+        if neutral_state is not None and neutral_state[0] != 0:
+            name = self.neutral_label or "the run in the window"
+            return (f"The neutral file ({name}) states charge "
+                    f"{neutral_state[0]:+d} and multiplicity {neutral_state[1]}, "
+                    "so it is not the neutral state, and Fukui indices are "
+                    "measured from the neutral. Choose the charge 0 output as "
+                    "the neutral and press Calculate again.")
         if self._same_file(self.cation_path, self.anion_path):
             return (f"The cation and the anion are the same file "
                     f"({self.anion_label}). One run cannot be both states, and "
                     "every f- and f+ would come out as zero. Choose two "
                     "different outputs.")
-        if self.output_path and self._same_file(self.cation_path, self.output_path):
-            return (f"The cation output is the file already open in the window "
+        neutral_path = self.neutral_path or self.output_path
+        if neutral_path and self._same_file(self.cation_path, neutral_path):
+            return (f"The cation output is the neutral file "
                     f"({self.cation_label}), so the cation would be the neutral "
                     "run and every f- and f+ would come out as zero. Choose the "
                     "output of a run at charge +1.")
-        if self.output_path and self._same_file(self.anion_path, self.output_path):
-            return (f"The anion output is the file already open in the window "
+        if neutral_path and self._same_file(self.anion_path, neutral_path):
+            return (f"The anion output is the neutral file "
                     f"({self.anion_label}), so the anion would be the neutral "
                     "run and every f- and f+ would come out as zero. Choose the "
                     "output of a run at charge -1.")
-        neutral_state = orca_parser.parse_charge_multiplicity(self.neutral_text)
-        if neutral_state is not None and neutral_state[0] != 0:
-            return (f"The run in this window states charge {neutral_state[0]:+d} "
-                    f"and multiplicity {neutral_state[1]}, so it is not the "
-                    "neutral state, and Fukui indices are measured from the "
-                    "neutral. Open the charge 0 run in the window and work the "
-                    "indices out there.")
         if self.cation_state is not None and self.cation_state[0] != 1:
             return (f"The cation file reads charge {self.cation_state[0]:+d}, so "
                     "it is not the cation state. Choose the output of a run at "
@@ -1116,10 +1219,14 @@ class FukuiDialog(QDialog):
             self.state_label.setText(text)
             QMessageBox.warning(self, "Not worked out", text)
             return
+        neutral_name = self.neutral_label or "the run in the window"
+        if self.neutral_path and os.path.realpath(self.neutral_path) == os.path.realpath(
+                self.output_path or ""):
+            neutral_name = f"the run in this window, {neutral_name}"
         self.state_label.setText(
             f"Calculated from three states, {self._plural(len(rows), 'atom')} "
-            f"in each. Neutral: the run in this window. Cation: "
-            f"{self.cation_label} ({self.charge_text('cation')}). Anion: "
+            f"in each. Neutral: {neutral_name} ({self.charge_text('neutral')}). "
+            f"Cation: {self.cation_label} ({self.charge_text('cation')}). Anion: "
             f"{self.anion_label} ({self.charge_text('anion')})."
         )
         self.table.setRowCount(0)

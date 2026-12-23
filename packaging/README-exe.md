@@ -1,4 +1,4 @@
-# ORCA Workbench 1.8.10
+# ORCA Workbench 1.8.11
 
 One file. Double-click `ORCAWorkbench.exe`. No Python needed.
 
@@ -29,6 +29,26 @@ A single window for running ORCA 7 jobs on a molecule you already have as an
   the input, and after a job the coordinates ORCA reports are sent over.
 - The window is bold throughout, and it opens at a size that fits the screen it
   launches on, remembering the size and place you leave it at.
+
+## New in 1.8.11: all three states are found, and every one is named
+
+The indices are measured from the neutral, and until now the neutral was
+whatever run happened to be open in the window, so an anion opened last made
+every calculation refuse. The folder search now looks for all three states: a
+charge 0 output with this molecule's atoms, a charge +1 one and a charge -1 one,
+offered the same way.
+
+- The run in the window stays the neutral when it is itself charge 0.
+- When it is not, a single charge 0 output in the folder is used as the neutral
+  and named: "The neutral is aa_sp.out (charge +0, multiplicity 1), found in the
+  folder."
+- When several charge 0 outputs are there, they are listed and one is chosen by
+  clicking it; nothing is picked for him.
+- When none is there, the line says so and the run in the window stays the
+  neutral, with the refusal naming the charge that run states.
+- Every state is a list of its own, so the neutral, the cation and the anion are
+  all visible and all correctable, and the line above the table names the three
+  files with their charge and multiplicity, before and after Calculate.
 
 ## New in 1.8.10: the neutral has to be the neutral, and a refusal names what it compared
 

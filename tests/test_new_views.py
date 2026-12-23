@@ -477,6 +477,96 @@ class FukuiFailureTests(unittest.TestCase):
         dialog.close()
 
 
+class NeutralSearchTests(unittest.TestCase):
+    """The neutral is found in the folder too, and every state is named."""
+
+    def setUp(self):
+        from PySide6.QtWidgets import QApplication
+
+        from orca_workbench.app import build_app
+
+        build_app([])
+        QApplication.instance() or QApplication([])
+        self.folder = tempfile.TemporaryDirectory()
+        self.addCleanup(self.folder.cleanup)
+
+    def copy(self, source, name):
+        path = os.path.join(self.folder.name, name)
+        with open(source, "rb") as handle, open(path, "wb") as target:
+            target.write(handle.read())
+        return path
+
+    def read(self, path):
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            return handle.read()
+
+    def dialog(self, window_file):
+        from orca_workbench.analysis_view import FukuiDialog
+
+        self.copy(REAL_NEUTRAL, "aa_sp.out")
+        self.copy(REAL_CATION, "aa_sp_cat.out")
+        self.copy(REAL_ANION, "aa_sp_an.out")
+        path = os.path.join(self.folder.name, window_file)
+        return FukuiDialog(self.read(path), path)
+
+    def test_the_charge_zero_output_is_found_when_the_window_holds_the_anion(self):
+        dialog = self.dialog("aa_sp_an.out")
+        self.assertEqual(dialog.neutral_label, "aa_sp.out")
+        self.assertTrue(dialog.neutral_path.endswith("aa_sp.out"))
+        text = dialog.state_label.text()
+        self.assertIn("aa_sp.out", text)
+        self.assertIn("aa_sp_cat.out", text)
+        self.assertIn("aa_sp_an.out", text)
+        self.assertIn("Found the three states", dialog.scan_message.text())
+        self.assertEqual(dialog.refusal(), "")
+        dialog.calculate()
+        self.assertEqual(dialog.table.rowCount(), 20)
+        self.assertEqual(dialog.table.item(0, 5).text(), "-0.119431")
+        dialog.close()
+
+    def test_the_window_run_stays_the_neutral_when_it_is_charge_zero(self):
+        dialog = self.dialog("aa_sp.out")
+        self.assertEqual(dialog.neutral_label, "aa_sp.out")
+        self.assertIn("the run in this window", dialog.state_label.text())
+        self.assertIn("The neutral is the run in this window",
+                      dialog.scan_message.text())
+        dialog.close()
+
+    def test_no_charge_zero_output_says_so_and_keeps_the_window_run(self):
+        from orca_workbench.analysis_view import FukuiDialog
+
+        self.copy(REAL_CATION, "aa_sp_cat.out")
+        self.copy(REAL_ANION, "aa_sp_an.out")
+        path = os.path.join(self.folder.name, "aa_sp_an.out")
+        dialog = FukuiDialog(self.read(path), path)
+        self.assertEqual(dialog.neutral_label, "aa_sp_an.out")
+        self.assertIn("No output there reads charge 0",
+                      dialog.scan_message.text())
+        reason = dialog.refusal()
+        self.assertIn("charge -1", reason)
+        self.assertIn("not the neutral state", reason)
+        dialog.close()
+
+    def test_two_charge_zero_outputs_are_listed_and_a_click_chooses_one(self):
+        from orca_workbench.analysis_view import FukuiDialog
+
+        self.copy(REAL_NEUTRAL, "aa_sp.out")
+        self.copy(REAL_NEUTRAL, "aa_sp_rerun.out")
+        self.copy(REAL_CATION, "aa_sp_cat.out")
+        self.copy(REAL_ANION, "aa_sp_an.out")
+        path = os.path.join(self.folder.name, "aa_sp_an.out")
+        dialog = FukuiDialog(self.read(path), path)
+        self.assertEqual(dialog.neutral_label, "aa_sp_an.out")
+        self.assertEqual(dialog.neutral_box.count(), 2)
+        self.assertTrue(dialog.neutral_box.isVisibleTo(dialog))
+        self.assertIn("charge 0 outputs are listed", dialog.scan_message.text())
+        dialog.neutral_box.itemClicked.emit(dialog.neutral_box.item(1))
+        self.assertTrue(dialog.neutral_path.endswith("aa_sp_rerun.out"))
+        self.assertIn("aa_sp_rerun.out", dialog.state_label.text())
+        self.assertEqual(dialog.refusal(), "")
+        dialog.close()
+
+
 class NeutralStateTests(unittest.TestCase):
     """The run in the window has to be the neutral, and the refusal says which
     two runs matched when it is not."""
@@ -518,7 +608,7 @@ class NeutralStateTests(unittest.TestCase):
         reason = dialog.refusal()
         self.assertIn("charge +1", reason)
         self.assertIn("not the neutral state", reason)
-        self.assertIn("charge 0 run", reason)
+        self.assertIn("charge 0 output", reason)
         dialog.close()
 
     def test_two_runs_with_one_table_are_refused_with_the_pair_named(self):
@@ -669,7 +759,7 @@ class FukuiButtonTests(unittest.TestCase):
         dialog.anion_path = anion_path
         dialog.calculate()
         self.assertEqual(dialog.table.rowCount(), 0)
-        self.assertIn("already open in the window", dialog.state_label.text())
+        self.assertIn("is the neutral file", dialog.state_label.text())
         dialog.close()
 
     def test_two_files_with_the_same_charges_are_refused(self):
@@ -1017,7 +1107,7 @@ class FukuiFolderTests(unittest.TestCase):
         self.assertIn("charge -1", dialog.state_label.text())
         self.assertIn("multiplicity 2", dialog.state_label.text())
         self.assertTrue(dialog.calculate_button.isEnabled())
-        self.assertIn("Found both other states", dialog.scan_message.text())
+        self.assertIn("Found the three states", dialog.scan_message.text())
         dialog.calculate()
         self.assertEqual(dialog.table.rowCount(), 3)
         dialog.close()
