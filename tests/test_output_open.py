@@ -1,0 +1,161 @@
+"""File > Open output and the recent runs list.
+
+An output opened this way has to behave exactly like a finished run: the
+summary fills, the Job > analysis items come alive, and the window says which
+file it is describing. The recent list reopens the same path, survives a
+restart, and an entry whose file has gone is shown as missing and does nothing.
+"""
+from __future__ import annotations
+
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+for path in (ROOT, HERE):
+    if path not in sys.path:
+        sys.path.insert(0, path)
+
+from PySide6.QtCore import QSettings  # noqa: E402
+
+from orca_workbench.app import build_app  # noqa: E402
+from orca_workbench.main_window import MainWindow  # noqa: E402
+from orca_workbench.settings import Settings  # noqa: E402
+
+WATER_OUT = os.path.join(HERE, "fixtures", "water_optfreq.out")
+WATER_XYZ = os.path.join(HERE, "data", "water.xyz")
+
+
+class OutputOpenTests(unittest.TestCase):
+    app = None
+
+    @classmethod
+    def setUpClass(cls):
+        cls.app = build_app([])
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.folder = self._tmp.name
+        self.settings_path = os.path.join(self.folder, "settings.ini")
+        self.window = self.new_window()
+        self.problems: list[str] = []
+        self.window.show_problem = self.problems.append
+
+    def tearDown(self):
+        self.window.close()
+        self.app.processEvents()
+        self._tmp.cleanup()
+
+    def new_window(self):
+        settings = Settings(QSettings(self.settings_path, QSettings.IniFormat))
+        window = MainWindow(settings)
+        window.show()
+        self.app.processEvents()
+        return window
+
+    def copy_output(self, name: str = "water.out") -> str:
+        target = os.path.join(self.folder, name)
+        shutil.copy(WATER_OUT, target)
+        return target
+
+    # -- opening -------------------------------------------------------
+    def test_an_output_is_read_and_the_window_names_it(self):
+        path = self.copy_output()
+        self.assertTrue(self.window.load_output_file(path))
+        self.assertIsNotNone(self.window._last_result)
+        self.assertEqual(self.window._output_path, path)
+        self.assertIn("water.out", self.window.output_label.text())
+        # The analysis items are live, exactly as they are after a run.
+        for action in self.window.analysis_actions.values():
+            self.assertTrue(action.isEnabled())
+
+    def test_the_geometry_of_the_output_fills_an_empty_table(self):
+        self.assertEqual(len(self.window.atoms), 0)
+        self.assertTrue(self.window.load_output_file(self.copy_output()))
+        self.assertEqual(len(self.window.atoms), 3)
+        self.assertEqual([atom.symbol for atom in self.window.atoms],
+                         ["O", "H", "H"])
+
+    def test_a_geometry_file_is_refused_with_the_other_route_named(self):
+        self.assertFalse(self.window.load_output_file(WATER_XYZ))
+        self.assertIn("geometry file", self.problems[-1])
+        self.assertIn("File > Open", self.problems[-1])
+        self.assertIsNone(self.window._last_result)
+
+    def test_a_file_that_is_not_an_orca_output_is_refused(self):
+        path = os.path.join(self.folder, "notes.out")
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write("shopping list\nmilk\n")
+        self.assertFalse(self.window.load_output_file(path))
+        self.assertIn("does not look like an ORCA output", self.problems[-1])
+
+    def test_an_output_through_open_is_sent_to_open_output(self):
+        path = self.copy_output()
+        self.assertFalse(self.window.load_geometry_file(path))
+        self.assertIn("Use File > Open output", self.problems[-1])
+
+    def test_every_analysis_view_works_from_the_opened_output(self):
+        from orca_workbench import analysis
+
+        self.assertTrue(self.window.load_output_file(self.copy_output()))
+        text = self.window._last_result.output_text
+        for key in analysis.MENU_ORDER:
+            section = analysis.section(key, text)
+            # Either the view has its table, or it says which section is
+            # missing; never an empty window with nothing said.
+            self.assertTrue(section.present or section.missing, key)
+        self.assertTrue(analysis.section(analysis.MASS_SPEC, text).present)
+
+    # -- the recent list -----------------------------------------------
+    def test_a_loaded_output_joins_the_list(self):
+        path = self.copy_output()
+        self.assertTrue(self.window.load_output_file(path))
+        texts = [action.text() for action in self.window.recent_menu.actions()]
+        self.assertIn("water.out", texts)
+
+    def test_the_newest_output_is_first(self):
+        first = self.copy_output("first.out")
+        second = self.copy_output("second.out")
+        self.window.load_output_file(first)
+        self.window.load_output_file(second)
+        texts = [action.text() for action in self.window.recent_menu.actions()]
+        self.assertEqual(texts[0], "second.out")
+        self.assertEqual(texts[1], "first.out")
+
+    def test_the_list_survives_a_restart(self):
+        path = self.copy_output()
+        self.window.load_output_file(path)
+        self.window.close()
+        self.window = self.new_window()
+        self.window.show_problem = self.problems.append
+        texts = [action.text() for action in self.window.recent_menu.actions()]
+        self.assertIn("water.out", texts)
+
+    def test_a_missing_entry_is_marked_and_does_nothing(self):
+        path = self.copy_output("gone.out")
+        self.window.load_output_file(path)
+        os.remove(path)
+        self.window._update_recent_menu()
+        actions = {action.text(): action
+                   for action in self.window.recent_menu.actions()}
+        self.assertIn("gone.out (missing)", actions)
+        self.assertFalse(actions["gone.out (missing)"].isEnabled())
+        # Clicking a live entry whose file has gone since the menu was built
+        # says so instead of raising.
+        self.window._open_recent(path)
+        self.assertIn("no longer there", self.problems[-1])
+
+    def test_clear_empties_the_list(self):
+        self.window.load_output_file(self.copy_output())
+        self.window._clear_recent()
+        texts = [action.text() for action in self.window.recent_menu.actions()]
+        self.assertEqual(texts, ["No outputs opened yet"])
+
+
+if __name__ == "__main__":
+    unittest.main()

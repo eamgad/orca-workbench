@@ -17,6 +17,7 @@ from PySide6.QtGui import QAction, QDesktopServices, QFont, QKeySequence
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
+    QMenu,
     QSizePolicy,
     QCheckBox,
     QComboBox,
@@ -259,6 +260,9 @@ class MainWindow(QMainWindow):
         self.opened_path = ""
         self.runner = OrcaRunner(self)
         self._last_result: RunResult | None = None
+        # The output the analysis views are describing: the file it came from,
+        # when it was opened rather than run here.
+        self._output_path = ""
         self.avogadro = AvogadroPane()
         self.avogadro_bridge = AvogadroBridge(self.settings, self)
 
@@ -373,6 +377,13 @@ class MainWindow(QMainWindow):
         self.atom_count_label = QLabel("0 atoms")
         self.atom_count_label.setObjectName("hint")
         layout.addWidget(self.atom_count_label)
+        # Which output Job > Output analysis is describing. A run fills it, and
+        # so does File > Open output, so the views never describe a file the
+        # window does not name.
+        self.output_label = QLabel("Output: none yet")
+        self.output_label.setObjectName("hint")
+        self.output_label.setWordWrap(True)
+        layout.addWidget(self.output_label)
         return group
 
     def _build_job_group(self) -> QWidget:
@@ -663,6 +674,16 @@ class MainWindow(QMainWindow):
         open_action.triggered.connect(self.open_geometry_dialog)
         paste_action = QAction("&Paste geometry…", self)
         paste_action.triggered.connect(self.paste_geometry_dialog)
+        open_output_action = QAction("Open &output…", self)
+        open_output_action.setToolTip(
+            "Read a finished ORCA .out: the summary and every Job > Output "
+            "analysis view work from it exactly as they do after a run."
+        )
+        open_output_action.triggered.connect(self.open_output_dialog)
+        self.recent_menu = QMenu("Recent &runs", self)
+        self.recent_menu.setToolTip(
+            "The ORCA outputs opened or run most recently, newest first."
+        )
         open_input_action = QAction("Open ORCA &input…", self)
         open_input_action.setToolTip(
             "Read an existing .inp: the form fills where the mapping is clear, and "
@@ -674,9 +695,10 @@ class MainWindow(QMainWindow):
         quit_action = QAction("&Quit", self)
         quit_action.setShortcut(QKeySequence.Quit)
         quit_action.triggered.connect(self.close)
-        for action in (open_action, paste_action, open_input_action,
-                       save_action):
+        for action in (open_action, open_output_action, paste_action,
+                       open_input_action, save_action):
             file_menu.addAction(action)
+        file_menu.addMenu(self.recent_menu)
         file_menu.addSeparator()
         file_menu.addAction(quit_action)
 
@@ -704,6 +726,7 @@ class MainWindow(QMainWindow):
             self.analysis_menu.addAction(action)
             self.analysis_actions[key] = action
         self._update_analysis_actions()
+        self._update_recent_menu()
 
         settings_menu = self.menuBar().addMenu("&Settings")
         exe_action = QAction("&Programs (ORCA, Avogadro)…", self)
@@ -987,6 +1010,7 @@ class MainWindow(QMainWindow):
         self.opened_path = ""
         self._update_opened_controls()
         self._last_result = None
+        self._output_path = ""
         self._update_analysis_actions()
         self.log_view.clear()
         self.input_preview.clear()
@@ -1016,6 +1040,12 @@ class MainWindow(QMainWindow):
     def load_geometry_file(self, path: str) -> bool:
         """Read .xyz, .mol, .sdf or .pdb, choosing the extension's reader."""
         extension = os.path.splitext(path)[1].lower()
+        if extension in (".out", ".log"):
+            self.show_problem(
+                f"{os.path.basename(path)} is an ORCA output, not a geometry. "
+                "Use File > Open output… to read it."
+            )
+            return False
         if extension in (".mol", ".sdf", ".sd"):
             return self.load_mol_file(path)
         if extension in (".pdb", ".ent"):
@@ -1069,6 +1099,133 @@ class MainWindow(QMainWindow):
                 "so every bond is single here. ORCA works the orders out itself."
             )
         return True
+
+    # ------------------------------------------------------------------
+    # a finished ORCA output, opened
+    # ------------------------------------------------------------------
+    # What an ORCA output carries and a geometry file does not. A file with
+    # none of these is refused rather than shown as an empty run.
+    OUTPUT_MARKERS = (
+        "O   R   C   A",
+        "ORCA TERMINATED NORMALLY",
+        "CARTESIAN COORDINATES (ANGSTROEM)",
+        "ORCA INPUT",
+    )
+
+    def open_output_dialog(self) -> None:
+        start = self.folder or self.settings.last_directory() or os.getcwd()
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Open an ORCA output",
+            start,
+            "ORCA output (*.out *.log);;All files (*)",
+        )
+        if path:
+            self.load_output_file(path)
+
+    def load_output_file(self, path: str) -> bool:
+        """Read a finished .out and make the window describe it, as a run does."""
+        extension = os.path.splitext(path)[1].lower()
+        if extension in (".xyz", ".mol", ".sdf", ".sd", ".pdb", ".ent"):
+            self.show_problem(
+                f"{os.path.basename(path)} is a geometry file, not an ORCA "
+                "output. Use File > Open… to load it."
+            )
+            return False
+        try:
+            with open(path, "r", encoding="utf-8", errors="replace") as handle:
+                text = handle.read()
+        except OSError as error:
+            self.show_problem(f"{path} could not be read: {error}")
+            return False
+        if not any(marker in text for marker in self.OUTPUT_MARKERS):
+            self.show_problem(
+                f"{os.path.basename(path)} does not look like an ORCA output: "
+                "there is no ORCA banner, input echo or CARTESIAN COORDINATES "
+                "block in it. If it is a geometry, use File > Open… instead."
+            )
+            return False
+
+        self._last_result = RunResult(
+            executable="", input_path="", exit_code=None,
+            exit_status="opened from a file", stopped_by_user=False,
+            elapsed_seconds=0.0, output_text=text, log_path=path,
+        )
+        self._output_path = path
+        self.folder = os.path.dirname(os.path.abspath(path)) or self.folder
+        self.settings.set_last_directory(self.folder)
+
+        summary = orca_parser.summarize(text)
+        self.summary.show_summary(summary, f"Read from {os.path.basename(path)}.")
+        self.log_view.clear()
+        self.log_view.appendPlainText(
+            f"--- read {path}\n--- this is the output the window is describing; "
+            "Job > Output analysis works from it."
+        )
+        self.log_view.appendPlainText(text)
+        self.state_label.setText("Output opened")
+        self._fill_atoms_from_output(text, os.path.basename(path))
+        self._update_analysis_actions()
+        self._remember_output(path)
+        return True
+
+    def _fill_atoms_from_output(self, text: str, name: str) -> None:
+        """Put the run's own geometry in the table, when the table is empty."""
+        if self.atoms:
+            return
+        atoms = orca_parser.parse_cartesian_coordinates(text)
+        if not atoms:
+            return
+        self.set_atoms(list(atoms), name)
+        self.log_view.appendPlainText(
+            f"--- the geometry this output used is in the atom table "
+            f"({len(atoms)} atoms)."
+        )
+
+    # -- the recent runs list ------------------------------------------
+    def _remember_output(self, path: str) -> None:
+        target = os.path.abspath(path)
+        recent = [item for item in self.settings.recent_outputs()
+                  if os.path.abspath(item) != target]
+        recent.insert(0, target)
+        self.settings.set_recent_outputs(recent[:8])
+        self._update_recent_menu()
+
+    def _update_recent_menu(self) -> None:
+        self.recent_menu.clear()
+        recent = self.settings.recent_outputs()
+        if not recent:
+            empty = self.recent_menu.addAction("No outputs opened yet")
+            empty.setEnabled(False)
+            return
+        for path in recent:
+            exists = os.path.exists(path)
+            name = os.path.basename(path) or path
+            action = self.recent_menu.addAction(
+                name if exists else f"{name} (missing)")
+            action.setToolTip(path if exists else f"{path} is no longer there")
+            if exists:
+                action.triggered.connect(
+                    lambda checked=False, target=path: self._open_recent(target))
+            else:
+                # A file that has gone does nothing when clicked, rather than
+                # failing with an error about a path he may have deleted.
+                action.setEnabled(False)
+        self.recent_menu.addSeparator()
+        clear = self.recent_menu.addAction("Clear the list")
+        clear.triggered.connect(self._clear_recent)
+
+    def _open_recent(self, path: str) -> None:
+        if not os.path.exists(path):
+            self.show_problem(
+                f"{path} is no longer there, so it cannot be opened.")
+            self._update_recent_menu()
+            return
+        self.load_output_file(path)
+
+    def _clear_recent(self) -> None:
+        self.settings.set_recent_outputs([])
+        self._update_recent_menu()
 
     def ask_keep_waters(self, model: PdbModel) -> bool:
         """Whether to keep the water atoms; keeping them is the default."""
@@ -1698,6 +1855,10 @@ class MainWindow(QMainWindow):
 
     def _on_finished(self, result: RunResult) -> None:
         self._last_result = result
+        self._output_path = result.log_path or ""
+        if result.log_path and os.path.exists(result.log_path):
+            self._remember_output(result.log_path)
+        self._update_analysis_actions()
         self.run_action.setEnabled(True)
         self.stop_action.setEnabled(False)
         self.state_label.setText("Finished")
@@ -1751,6 +1912,13 @@ class MainWindow(QMainWindow):
         """The analysis views need a finished run; say so when there is none."""
         text = getattr(self, "_last_result", None)
         loaded = bool(text is not None and (text.output_text or "").strip())
+        if loaded:
+            name = (os.path.basename(self._output_path) if self._output_path
+                    else "the run in this window")
+            self.output_label.setText(f"Output: {name}")
+        else:
+            self.output_label.setText(
+                "Output: none yet. Run a job, or use File > Open output…")
         self.analysis_hint.setVisible(not loaded)
         for action in self.analysis_actions.values():
             action.setEnabled(loaded)

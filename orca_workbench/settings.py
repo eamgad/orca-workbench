@@ -18,6 +18,7 @@ APP_NAME = "orca-workbench"
 
 KEY_ORCA_PATH = "orca/executable"
 KEY_LAST_DIR = "files/last_directory"
+KEY_RECENT_OUTPUTS = "files/recent_outputs"
 KEY_METHOD = "job/method"
 KEY_BASIS = "job/basis"
 KEY_EXTRA = "job/extra_keywords"
@@ -231,6 +232,16 @@ class Settings:
 
     def set_last_directory(self, path: str) -> None:
         self._settings.setValue(KEY_LAST_DIR, path)
+
+    def recent_outputs(self) -> list[str]:
+        """The ORCA outputs opened most recently, newest first."""
+        value = self._settings.value(KEY_RECENT_OUTPUTS, [])
+        if isinstance(value, str):
+            return [value] if value else []
+        return [str(path) for path in (value or []) if str(path)]
+
+    def set_recent_outputs(self, paths) -> None:
+        self._settings.setValue(KEY_RECENT_OUTPUTS, [str(path) for path in paths])
 
     def value(self, key: str, default):
         return self._settings.value(key, default)

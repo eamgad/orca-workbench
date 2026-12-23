@@ -1,4 +1,4 @@
-# ORCA Workbench 1.8.3
+# ORCA Workbench 1.8.4
 
 One file. Double-click `ORCAWorkbench.exe`. No Python needed.
 
@@ -29,6 +29,26 @@ A single window for running ORCA 7 jobs on a molecule you already have as an
   the input, and after a job the coordinates ORCA reports are sent over.
 - The window is bold throughout, and it opens at a size that fits the screen it
   launches on, remembering the size and place you leave it at.
+
+## New in 1.8.4: open a finished output, and get back to it
+
+**File → Open output…** reads a finished ORCA .out, and the window then behaves
+exactly as it does after a run: the summary fills, the geometry the output used
+goes into the atom table when the table is empty, the raw output goes in the log
+pane, and every Job → Output analysis view works from it. A line under the atom
+table names the output being described, so the views never describe a file the
+window does not name.
+
+**File → Recent runs** lists the outputs opened or run most recently, newest
+first. Each entry reopens that .out the same way. The list is remembered between
+sessions, and an entry whose file has since been deleted shows as "(missing)"
+and does nothing when clicked rather than failing.
+
+The two routes are kept apart on purpose: a geometry file chosen through Open
+output is refused and told to use File → Open…, and an .out chosen through
+File → Open… is refused and told to use File → Open output…. A file with no ORCA
+banner, input echo or CARTESIAN COORDINATES block is refused rather than shown
+as an empty run.
 
 ## New in 1.8.3: Fukui asks before it computes
 
