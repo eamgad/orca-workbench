@@ -105,6 +105,13 @@ ANION = [("O", -0.433606), ("H", 0.216803), ("H", 0.216803)]
 # The same water, open shell: a doublet cation and a doublet anion, each row
 # carrying a charge and a spin population. The spins are deliberately nothing
 # like the charges, so a reader that takes the wrong column cannot pass.
+REAL_NEUTRAL = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                            "data", "aa_sp_neutral.out")
+REAL_CATION = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                           "data", "aa_sp_cat.out")
+REAL_ANION = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                          "data", "aa_sp_an.out")
+
 CATION_OPEN = [("O", 0.020000, 0.900000), ("H", 0.490000, 0.050000),
                ("H", 0.490000, 0.050000)]
 ANION_OPEN = [("O", -0.620000, 0.850000), ("H", -0.190000, 0.075000),
@@ -376,6 +383,46 @@ class OpenShellChargeTests(unittest.TestCase):
         charges = orca_parser.parse_mulliken_charges(text)
         self.assertEqual(len(charges), 3)
         self.assertAlmostEqual(charges[0].charge, 0.020000, places=6)
+
+
+class RealOpenShellFukuiTests(unittest.TestCase):
+    """His own three runs, through the window: the neutral, a doublet cation
+    and a doublet anion, the last two printing the spin-population table."""
+
+    def test_the_three_real_files_load_and_compute(self):
+        from PySide6.QtWidgets import QApplication
+
+        from orca_workbench.app import build_app
+        from orca_workbench.analysis_view import FukuiDialog
+
+        build_app([])
+        QApplication.instance() or QApplication([])
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        neutral_path = os.path.join(folder.name, "aa_sp.out")
+        cation_path = os.path.join(folder.name, "aa_sp_cat.out")
+        anion_path = os.path.join(folder.name, "aa_sp_an.out")
+        for source, path in ((REAL_NEUTRAL, neutral_path),
+                             (REAL_CATION, cation_path),
+                             (REAL_ANION, anion_path)):
+            with open(source, "rb") as handle, open(path, "wb") as copy:
+                copy.write(handle.read())
+        with open(neutral_path, encoding="utf-8", errors="replace") as handle:
+            neutral_text = handle.read()
+        dialog = FukuiDialog(neutral_text, neutral_path)
+        self.assertTrue(dialog.load_state("cation", cation_path))
+        self.assertTrue(dialog.load_state("anion", anion_path))
+        self.assertNotIn("no Mulliken charges", dialog.state_label.text())
+        dialog.update_table()
+        self.assertEqual(dialog.table.rowCount(), 20)
+        # f- = q(N) - q(N-1) on the nitrogen:
+        # -0.482176 - (-0.362745) = -0.119431
+        # f+ = q(N+1) - q(N): -0.407352 - (-0.482176) = 0.074824
+        self.assertEqual(dialog.table.item(0, 1).text(), "N")
+        self.assertEqual(dialog.table.item(0, 5).text(), "-0.119431")
+        self.assertEqual(dialog.table.item(0, 6).text(), "0.074824")
+        self.assertEqual(dialog.table.item(0, 7).text(), "-0.022304")
+        dialog.close()
 
 
 class FukuiButtonTests(unittest.TestCase):

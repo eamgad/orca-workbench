@@ -98,6 +98,16 @@ Sum of atomic spin populations:    2.0000000
 """
 
 
+CATION_OUT = os.path.join(HERE, "data", "aa_sp_cat.out")
+ANION_OUT = os.path.join(HERE, "data", "aa_sp_an.out")
+NEUTRAL_OUT = os.path.join(HERE, "data", "aa_sp_neutral.out")
+
+
+def read(path):
+    with open(path, encoding="utf-8", errors="replace") as handle:
+        return handle.read()
+
+
 class MullikenChargeTests(unittest.TestCase):
     def test_closed_shell_rows(self):
         charges = parser.parse_mulliken_charges(MULLIKEN_CLOSED)
@@ -111,6 +121,26 @@ class MullikenChargeTests(unittest.TestCase):
 
     def test_absent_table_is_none(self):
         self.assertIsNone(parser.parse_mulliken_charges("no table here"))
+
+    def test_his_real_open_shell_outputs_give_their_charges(self):
+        """The three runs he sent: closed-shell neutral, doublet cation and anion."""
+        neutral = parser.parse_mulliken_charges(read(NEUTRAL_OUT))
+        cation = parser.parse_mulliken_charges(read(CATION_OUT))
+        anion = parser.parse_mulliken_charges(read(ANION_OUT))
+        for charges in (neutral, cation, anion):
+            self.assertEqual(len(charges), 20)
+        self.assertEqual([c.symbol for c in neutral], [c.symbol for c in cation])
+        self.assertEqual([c.symbol for c in neutral], [c.symbol for c in anion])
+        # The row is "  0 N :   -0.362745    0.179636": the charge is the
+        # first number and 0.179636 is the spin population.
+        self.assertAlmostEqual(cation[0].charge, -0.362745, places=6)
+        self.assertAlmostEqual(anion[0].charge, -0.407352, places=6)
+        # Each state's charges sum to its own total charge.
+        self.assertAlmostEqual(sum(c.charge for c in neutral), 0.0, places=4)
+        self.assertAlmostEqual(sum(c.charge for c in cation), 1.0, places=4)
+        self.assertAlmostEqual(sum(c.charge for c in anion), -1.0, places=4)
+        self.assertEqual(parser.parse_charge_multiplicity(read(CATION_OUT)), (1, 2))
+        self.assertEqual(parser.parse_charge_multiplicity(read(ANION_OUT)), (-1, 2))
 
 
 class TerminationTests(unittest.TestCase):
