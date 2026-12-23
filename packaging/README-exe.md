@@ -1,4 +1,4 @@
-# ORCA Workbench 1.8.8
+# ORCA Workbench 1.8.9
 
 One file. Double-click `ORCAWorkbench.exe`. No Python needed.
 
@@ -29,6 +29,28 @@ A single window for running ORCA 7 jobs on a molecule you already have as an
   the input, and after a job the coordinates ORCA reports are sent over.
 - The window is bold throughout, and it opens at a size that fits the screen it
   launches on, remembering the size and place you leave it at.
+
+## New in 1.8.9: a calculation that cannot finish says so, and never shows half a table
+
+The Fukui table is either the whole answer or nothing. Before this, a failure
+while working the indices out stopped part-way and left the columns that had
+already been filled on screen, which reads as a result that is missing its
+numbers rather than as a failure. A windowed program shows no console, so the
+error itself was invisible.
+
+- The eight columns are worked out first and put on the table only when all of
+  them are ready. If anything goes wrong, the table is cleared and the window
+  says so: what failed, in what way, and how many atoms were read from each of
+  the three files.
+- If one of the three files holds no Mulliken table, the table is cleared and
+  the line names what each file gave, instead of leaving an earlier pair's
+  table in place.
+- Choosing a cation or an anion whose atoms do not line up with the run in the
+  window says so at once: "holds 2 atoms where this run has 3, so the indices
+  cannot be worked out from it". It can still be loaded, but the reason it will
+  not compute is on screen from the moment it is chosen.
+- A finished calculation states how many atoms it used: "Calculated from three
+  states, 20 atoms in each."
 
 ## New in 1.8.8: the candidates are a list you can click, and the search says what it left out and why
 

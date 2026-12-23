@@ -385,6 +385,98 @@ class OpenShellChargeTests(unittest.TestCase):
         self.assertAlmostEqual(charges[0].charge, 0.020000, places=6)
 
 
+class FukuiFailureTests(unittest.TestCase):
+    """A calculation that cannot finish says so, and never leaves a table that
+    could be read as a result."""
+
+    def setUp(self):
+        from PySide6.QtWidgets import QApplication
+
+        from orca_workbench.app import build_app
+
+        build_app([])
+        QApplication.instance() or QApplication([])
+        self.warnings = []
+
+    def capture_warnings(self):
+        from orca_workbench import analysis_view
+
+        original = analysis_view.QMessageBox.warning
+        analysis_view.QMessageBox.warning = (
+            lambda parent, title, text: self.warnings.append((title, text)))
+        self.addCleanup(setattr, analysis_view.QMessageBox, "warning", original)
+
+    def dialog(self):
+        from orca_workbench.analysis_view import FukuiDialog
+
+        dialog = FukuiDialog(output_with_charges(NEUTRAL), None)
+        dialog.cation_text = output_with_charges(CATION)
+        dialog.anion_text = output_with_charges(ANION)
+        dialog.cation_label = "cation.out"
+        dialog.anion_label = "anion.out"
+        dialog.cation_path = os.path.join(tempfile.gettempdir(), "cation.out")
+        dialog.anion_path = os.path.join(tempfile.gettempdir(), "anion.out")
+        return dialog
+
+    def test_a_failure_while_working_out_the_rows_is_reported(self):
+        dialog = self.dialog()
+        self.capture_warnings()
+
+        def boom(neutral, cation, anion):
+            raise ValueError("a charge was not a number")
+
+        dialog._fukui_rows = boom
+        dialog.calculate()
+        self.assertEqual(dialog.table.rowCount(), 0)
+        text = dialog.state_label.text()
+        self.assertIn("could not be worked out", text)
+        self.assertIn("ValueError", text)
+        self.assertIn("a charge was not a number", text)
+        self.assertIn("half-filled table", text)
+        # The screen says it, and so does the message box.
+        self.assertEqual(len(self.warnings), 1)
+        self.assertIn("could not be worked out", self.warnings[0][1])
+        dialog.close()
+
+    def test_a_file_with_no_table_clears_an_earlier_result_and_names_the_counts(self):
+        dialog = self.dialog()
+        dialog.update_table()
+        self.assertEqual(dialog.table.rowCount(), 3)
+        # The anion is swapped for a file with no Mulliken table at all.
+        dialog.anion_text = "nothing but coordinates here\n"
+        dialog.update_table()
+        self.assertEqual(dialog.table.rowCount(), 0)
+        text = dialog.state_label.text()
+        self.assertIn("Nothing is shown", text)
+        self.assertIn("3 atoms", text)
+        self.assertIn("no Mulliken table", text)
+        dialog.close()
+
+    def test_choosing_a_file_with_other_atoms_says_so_at_once(self):
+        from orca_workbench.analysis_view import FukuiDialog
+
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        other = os.path.join(folder.name, "other.out")
+        with open(other, "w", encoding="utf-8") as handle:
+            handle.write(output_with_charges([("O", -0.1), ("H", 0.05)]))
+        dialog = self.dialog()
+        self.assertTrue(dialog.load_state("anion", other))
+        text = dialog.state_label.text()
+        self.assertIn("other.out holds 2 atoms where this run has 3", text)
+        dialog.calculate()
+        self.assertEqual(dialog.table.rowCount(), 0)
+        self.assertIn("same atoms", dialog.state_label.text())
+        dialog.close()
+
+    def test_the_result_line_says_how_many_atoms_each_file_gave(self):
+        dialog = self.dialog()
+        dialog.update_table()
+        self.assertIn("3 atoms in each", dialog.state_label.text())
+        self.assertEqual(dialog.table.rowCount(), 3)
+        dialog.close()
+
+
 class RealOpenShellFukuiTests(unittest.TestCase):
     """His own three runs, through the window: the neutral, a doublet cation
     and a doublet anion, the last two printing the spin-population table."""

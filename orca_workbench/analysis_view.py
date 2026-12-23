@@ -634,6 +634,18 @@ class FukuiDialog(QDialog):
         self.calculate_button.setEnabled(bool(self.cation_path and self.anion_path))
         self._mark_chosen(which)
         self.update_state_line()
+        # Say it at the moment of choosing, not only when Calculate refuses: a
+        # file whose atoms do not line up with this run can be loaded, but it
+        # cannot give indices.
+        chosen = orca_parser.parse_mulliken_charges(text) or []
+        wanted = [charge.symbol for charge in self.neutral]
+        if wanted and [charge.symbol for charge in chosen] != wanted:
+            self.state_label.setText(
+                self.state_label.text() + " "
+                + f"{os.path.basename(path)} holds "
+                f"{self._plural(len(chosen), 'atom')} where this run has "
+                f"{len(wanted)}, so the indices cannot be worked out from it."
+            )
         return True
 
     def _mark_chosen(self, which: str) -> None:
@@ -993,11 +1005,45 @@ class FukuiDialog(QDialog):
                 orca_parser.parse_mulliken_charges(self.cation_text) or [],
                 orca_parser.parse_mulliken_charges(self.anion_text) or [])
 
+    def _file_note(self, text: str) -> str:
+        """How many atoms were read from one file, in words."""
+        charges = orca_parser.parse_mulliken_charges(text)
+        if not charges:
+            return "no Mulliken table"
+        return self._plural(len(charges), "atom")
+
+    def _fukui_rows(self, neutral, cation, anion):
+        """The eight columns of the table, worked out in one go.
+
+        Built before anything goes on screen, so a failure here leaves no
+        half-filled table to be read as a result.
+        """
+        rows = []
+        for index, (q0, q_minus, q_plus) in enumerate(
+                zip(neutral, cation, anion)):
+            f_minus = q0.charge - q_minus.charge
+            f_plus = q_plus.charge - q0.charge
+            rows.append((str(index), q0.symbol, f"{q0.charge:.6f}",
+                         f"{q_minus.charge:.6f}", f"{q_plus.charge:.6f}",
+                         f"{f_minus:.6f}", f"{f_plus:.6f}",
+                         f"{(f_minus + f_plus) / 2.0:.6f}"))
+        return rows
+
     def update_table(self) -> None:
         if self.table is None:
             return
         neutral, cation, anion = self.states()
-        if not cation or not anion:
+        if not neutral or not cation or not anion:
+            # Clear rather than return: a table left over from an earlier pair
+            # would be read as the answer for this one.
+            self.table.setRowCount(0)
+            self.state_label.setText(
+                "Nothing is shown, because the indices need a readable Mulliken "
+                "table in all three files: the neutral run has "
+                f"{self._file_note(self.neutral_text)}, the cation "
+                f"{self._file_note(self.cation_text)} and the anion "
+                f"{self._file_note(self.anion_text)}."
+            )
             return
         symbols = [charge.symbol for charge in neutral]
         if ([charge.symbol for charge in cation] != symbols
@@ -1010,20 +1056,27 @@ class FukuiDialog(QDialog):
             )
             self.table.setRowCount(0)
             return
+        try:
+            rows = self._fukui_rows(neutral, cation, anion)
+        except Exception as error:
+            # A windowed exe shows no console, so an exception here would
+            # otherwise look like a table that simply did not fill.
+            self.table.setRowCount(0)
+            text = (f"The three files were read, but the indices could not be "
+                    f"worked out: {type(error).__name__}: {error}. Nothing is "
+                    "shown, because a half-filled table would be read as a "
+                    f"result. Neutral: {self._file_note(self.neutral_text)}, "
+                    f"cation: {self._file_note(self.cation_text)}, anion: "
+                    f"{self._file_note(self.anion_text)}.")
+            self.state_label.setText(text)
+            QMessageBox.warning(self, "Not worked out", text)
+            return
         self.state_label.setText(
-            f"Calculated from three states. Neutral: the run in this window. "
-            f"Cation: {self.cation_label} ({self.charge_text('cation')}). "
-            f"Anion: {self.anion_label} ({self.charge_text('anion')})."
+            f"Calculated from three states, {self._plural(len(rows), 'atom')} "
+            f"in each. Neutral: the run in this window. Cation: "
+            f"{self.cation_label} ({self.charge_text('cation')}). Anion: "
+            f"{self.anion_label} ({self.charge_text('anion')})."
         )
-        rows = []
-        for index, (q0, q_minus, q_plus) in enumerate(
-                zip(neutral, cation, anion)):
-            f_minus = q0.charge - q_minus.charge
-            f_plus = q_plus.charge - q0.charge
-            rows.append((str(index), q0.symbol, f"{q0.charge:.6f}",
-                         f"{q_minus.charge:.6f}", f"{q_plus.charge:.6f}",
-                         f"{f_minus:.6f}", f"{f_plus:.6f}",
-                         f"{(f_minus + f_plus) / 2.0:.6f}"))
         self.table.setRowCount(0)
         for row in rows:
             position = self.table.rowCount()
