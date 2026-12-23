@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from . import massspec
 from . import orbitals as orbital_tools
 from . import parser as orca_parser
 from . import spectra
@@ -17,6 +18,12 @@ IR_RAMAN = "ir_raman"
 THERMODYNAMIC = "thermodynamic"
 TD_DFT = "td_dft"
 NMR = "nmr"
+MASS_SPEC = "mass_spec"
+CONFORMERS = "conformers"
+FUKUI = "fukui"
+VIBRONIC = "vibronic"
+
+DEFAULT_POPULATION_TEMPERATURE = 298.15
 
 
 @dataclass(frozen=True)
@@ -36,6 +43,10 @@ class AnalysisSection:
     # What the "Draw HOMO and LUMO" button needs: the two orbitals the table
     # marks, with the index and energy that identify them in the cube file.
     orbital_payload: object = None
+    # What a view reads from a file beside the output, when the numbers are not
+    # in the log itself.
+    file_kind: str = ""
+    file_name: str = ""
 
     @property
     def present(self) -> bool:
@@ -249,16 +260,221 @@ def nmr(text: str) -> AnalysisSection:
     )
 
 
+def mass_spectroscopy(text: str) -> AnalysisSection:
+    """The isotope pattern of the molecule in the output, computed here.
+
+    ORCA prints no mass spectrum, so there is no table to read: the atoms in
+    the output's own coordinate block give the formula, and the pattern is
+    worked out from the natural isotope abundances.
+    """
+    atoms = orca_parser.parse_cartesian_coordinates(text)
+    if not atoms:
+        return AnalysisSection(
+            MASS_SPEC, "Mass Spectroscopy",
+            missing=(
+                "This output has no CARTESIAN COORDINATES block, so there is no "
+                "formula to build a mass spectrum from. Run a Single Point or an "
+                "Optimization: any job that prints the geometry will do."
+            ),
+        )
+    pattern = massspec.pattern_for_symbols([atom.symbol for atom in atoms])
+    if not pattern.peaks:
+        return AnalysisSection(MASS_SPEC, "Mass Spectroscopy",
+                               missing=pattern.note or "No pattern could be built.")
+
+    rows = tuple(
+        (peak.label, f"{peak.mass:.6f}", f"{peak.abundance * 100:.4f}",
+         f"{peak.relative:.2f}")
+        for peak in pattern.peaks
+        if peak.abundance > 1e-9
+    )
+    peaks = tuple(
+        spectra.Peak(peak.mass, peak.relative, peak.label)
+        for peak in pattern.peaks if peak.abundance > 1e-9
+    )
+    spectrum = spectra.Spectrum(
+        title="Mass spectrum (computed)",
+        x_label="m/z",
+        y_label="Abundance (% of base peak)",
+        peaks=peaks,
+        x_range=(pattern.monoisotopic - 1.0, pattern.monoisotopic + 5.0),
+        caption=(
+            f"Isotope pattern of {pattern.formula}, computed here from the "
+            "formula and the natural isotope abundances. ORCA prints no mass "
+            "spectrum, so this is not read from the output."
+        ),
+        notes=(pattern.note,),
+    )
+    note = (
+        f"Formula {pattern.formula}, monoisotopic mass {pattern.monoisotopic:.4f}, "
+        f"average mass {pattern.average:.4f}. The abundances are the natural ones "
+        "and the pattern is computed here: ORCA prints no mass spectrum."
+    )
+    return AnalysisSection(
+        MASS_SPEC, "Mass Spectroscopy", headers=("Peak", "Exact mass (m/z)",
+                                                 "Abundance (%)", "Of base peak (%)"),
+        rows=rows, note=note, spectrum_kind="mass",
+        spectrum_payload=spectrum,
+    )
+
+
+def boltzmann_populations(energies_kcal, degeneracies=None,
+                          temperature: float = DEFAULT_POPULATION_TEMPERATURE):
+    """Boltzmann shares, in per cent, from relative energies in kcal/mol.
+
+    n_i / n = g_i exp(-E_i / RT) / sum_j g_j exp(-E_j / RT), with R in
+    kcal/(mol K). The energies are ORCA's own relative energies, so this is the
+    same ensemble read at a temperature you choose.
+    """
+    gas_constant = 1.98720425864083e-3   # kcal/(mol K), CODATA
+    degeneracies = list(degeneracies or [1] * len(energies_kcal))
+    weights = []
+    for energy, degeneracy in zip(energies_kcal, degeneracies):
+        exponent = -float(energy) / (gas_constant * max(float(temperature), 1e-9))
+        weights.append(max(float(degeneracy), 0) * 2.718281828459045 ** max(exponent, -700.0))
+    total = sum(weights)
+    if total <= 0:
+        return [0.0] * len(energies_kcal)
+    return [100.0 * weight / total for weight in weights]
+
+
+def conformers(text: str, temperature: float = DEFAULT_POPULATION_TEMPERATURE
+               ) -> AnalysisSection:
+    """The GOAT ensemble: energies, degeneracies and two sets of populations."""
+    ensemble = orca_parser.parse_goat_ensemble(text)
+    if ensemble is None:
+        return AnalysisSection(
+            CONFORMERS, "Conformer Analysis",
+            missing=(
+                "This output has no GOAT final ensemble table, so there are no "
+                "conformers to show. Run a job with GOAT on the keywords line: "
+                "the GOAT job type writes that table, and so does any job with "
+                "GOAT added to it."
+            ),
+        )
+    energies = [conformer.relative_kcal for conformer in ensemble.conformers]
+    degeneracies = [conformer.degeneracy for conformer in ensemble.conformers]
+    ours = boltzmann_populations(energies, degeneracies, temperature)
+    rows = tuple(
+        (str(conformer.index), f"{conformer.relative_kcal:.3f}",
+         str(conformer.degeneracy), f"{conformer.percent:.2f}",
+         f"{conformer.cumulative:.2f}", f"{share:.2f}")
+        for conformer, share in zip(ensemble.conformers, ours)
+    )
+    peaks = tuple(
+        spectra.Peak(conformer.index + 1, share, str(conformer.index))
+        for conformer, share in zip(ensemble.conformers, ours) if share > 0.0
+    )
+    spectrum = spectra.Spectrum(
+        title="Conformer populations",
+        x_label="Conformer",
+        y_label="Population (%)",
+        peaks=peaks,
+        x_range=(0.0, float(len(energies)) + 1.0),
+        caption=(
+            f"Boltzmann populations of the {len(energies)} conformers GOAT found, "
+            f"computed here at {temperature:g} K from ORCA's relative energies."
+        ),
+    )
+    note = (
+        f"{len(energies)} conformers. ORCA's own shares are at its ensemble "
+        f"temperature ({ensemble.temperature:g} K) and are printed in the output; "
+        f"the last column is the Boltzmann share computed here at {temperature:g} K "
+        "from the same relative energies and degeneracies."
+    )
+    if ensemble.lowest_energy_eh is not None:
+        note += f" Lowest energy conformer: {ensemble.lowest_energy_eh:.6f} Eh."
+    if ensemble.sconf is not None:
+        note += (f" ORCA's conformational entropy {ensemble.sconf:g} cal/(mol K), "
+                 f"conformational Gibbs energy {ensemble.gconf:g} kcal/mol."
+                 if ensemble.gconf is not None else
+                 f" ORCA's conformational entropy {ensemble.sconf:g} cal/(mol K).")
+    if ensemble.ensemble_file:
+        note += (" The geometries are in " + ensemble.ensemble_file +
+                 " beside the output, one per conformer in this order.")
+    return AnalysisSection(
+        CONFORMERS, "Conformer Analysis",
+        headers=("Conformer", "Energy (kcal/mol)", "Degeneracy", "ORCA % total",
+                 "ORCA % cumulative", f"Boltzmann % at {temperature:g} K"),
+        rows=rows, note=note, spectrum_kind="conformers",
+        spectrum_payload=spectrum,
+    )
+
+
+def fukui(text: str) -> AnalysisSection:
+    """The current run's Mulliken charges, ready for the two other states.
+
+    Condensed Fukui functions need three states, and this program holds one run
+    at a time, so the view asks for the other two files. What the section
+    carries is the charges of the run in the window, and the arithmetic is
+    stated so nothing about it has to be taken on trust.
+    """
+    charges = orca_parser.parse_mulliken_charges(text)
+    if not charges:
+        return AnalysisSection(
+            FUKUI, "Fukui Indices",
+            missing=(
+                "This output has no MULLIKEN ATOMIC CHARGES table, so there are "
+                "no charges to work from. Run a Single Point, or any job that "
+                "converges an SCF: every one of them prints that table."
+            ),
+        )
+    rows = tuple((str(charge.index), charge.symbol, f"{charge.charge:.6f}")
+                 for charge in charges)
+    note = (
+        "f- = q(N) - q(N-1), f+ = q(N+1) - q(N), f0 = (f+ + f-)/2, from the "
+        "Mulliken charges of the neutral, the cation and the anion. The charges "
+        "below are from this run; choose the two other output files in the view. "
+        "The atom lists must match: three runs of different molecules would give "
+        "numbers that mean nothing."
+    )
+    return AnalysisSection(
+        FUKUI, "Fukui Indices",
+        headers=("Atom", "Element", "Mulliken charge (this run)"),
+        rows=rows, note=note, file_kind="fukui",
+    )
+
+
+def vibronic(text: str) -> AnalysisSection:
+    """Where the vibronic spectrum is: ORCA writes it to a file, not the output."""
+    section = AnalysisSection(
+        VIBRONIC, "ESD Vibronic",
+        missing=(
+            "This output has no ESD spectrum. Run an ESD job (ESD Absorption, "
+            "ESD Fluorescence or ESD Phosphorescence): ORCA writes the vibronic "
+            "spectrum to BASENAME.spectrum beside the output rather than "
+            "printing the curve."
+        ),
+    )
+    match = orca_parser.parse_esd_spectrum_reference(text)
+    if match is None:
+        return section
+    return AnalysisSection(
+        VIBRONIC, "ESD Vibronic",
+        headers=("What ORCA wrote", "File", "Where it is"),
+        rows=((f"{match[0]} spectrum", match[1], "beside the output"),),
+        note=(f"ORCA wrote the {match[0]} spectrum to {match[1]}, beside the "
+              "output. The curve is in that file, not in the log: the view plots "
+              "the file, with the line shape and width ORCA itself used."),
+        file_kind="esd_spectrum", file_name=match[1],
+    )
+
+
 SECTIONS = {
     MO_ENERGY: mo_energy,
     IR_RAMAN: ir_raman,
     THERMODYNAMIC: thermodynamic,
     TD_DFT: td_dft,
     NMR: nmr,
+    MASS_SPEC: mass_spectroscopy,
+    CONFORMERS: conformers,
+    FUKUI: fukui,
+    VIBRONIC: vibronic,
 }
 
 # The order they appear in the menu.
-MENU_ORDER = (MO_ENERGY, IR_RAMAN, THERMODYNAMIC, TD_DFT, NMR)
+MENU_ORDER = (MO_ENERGY, IR_RAMAN, THERMODYNAMIC, TD_DFT, NMR, MASS_SPEC,
+              CONFORMERS, FUKUI, VIBRONIC)
 
 MENU_LABELS = {
     MO_ENERGY: "MO Energy",
@@ -266,6 +482,10 @@ MENU_LABELS = {
     THERMODYNAMIC: "Thermodynamic",
     TD_DFT: "TD DFT",
     NMR: "1H / 13C NMR / J",
+    MASS_SPEC: "Mass Spectroscopy",
+    CONFORMERS: "Conformer Analysis",
+    FUKUI: "Fukui Indices",
+    VIBRONIC: "ESD Vibronic",
 }
 
 

@@ -50,6 +50,7 @@ jobs:
           if ($out -notmatch "rdkit=\d") { throw "RDKit is not in the exe" }
           if ($out -notmatch "descriptors=[1-9]\d*") { throw "the descriptors did not compute" }
           if ($out -notmatch "descriptor_formula=H2O") { throw "the descriptors are wrong" }
+          if ($out -notmatch "massspec_m2=3[0-5](\.\d)?%") { throw "the isotope pattern is wrong" }
           if ($out -notmatch "orbital_plot=[1-9]\d*px") { throw "the orbital isosurface did not draw" }
           Write-Output "the window came up under the real Windows platform plugin"
 

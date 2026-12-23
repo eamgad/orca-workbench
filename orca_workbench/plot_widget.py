@@ -35,6 +35,9 @@ class SpectrumPlot(QWidget):
         # Set by the window when it has computed the curve itself (an
         # absorption or transmittance trace cannot be a sum of peak heights).
         self.curve: tuple[list[float], list[float]] | None = None
+        # True when that curve is ORCA's own, already broadened: the caption
+        # then must not claim a line shape this window applied.
+        self.curve_fixed = False
         # Set when the y axis must not start at zero: a transmittance trace
         # lives between 100 and a few per cent, and a 0-100 axis would flatten it.
         self.y_range: tuple[float, float] | None = None
@@ -94,7 +97,13 @@ class SpectrumPlot(QWidget):
 
         title_font = QFont(self.font())
         title_font.setWeight(QFont.Weight.Bold)
-        title_font.setPointSizeF(self.font().pointSizeF() + 1.5)
+        # The window sets its font by pixel size, so pointSizeF() is -1 there and
+        # adding to it would ask Qt for a half-point font: the title came out as
+        # a sliver. Size it in whatever unit the font actually has.
+        if self.font().pointSizeF() > 0:
+            title_font.setPointSizeF(self.font().pointSizeF() + 1.5)
+        else:
+            title_font.setPixelSize(max(self.font().pixelSize() + 2, 2))
         painter.setFont(title_font)
         painter.setPen(INK)
         painter.drawText(
@@ -181,7 +190,11 @@ class SpectrumPlot(QWidget):
         caption_rect = QRect(margin_left, rect.bottom() + 46, rect.width(), 46)
         painter.setPen(NOTE)
         caption = spectrum.caption
-        if not self.draw_sticks:
+        if self.curve_fixed:
+            # The caption already says the curve is ORCA's own; adding a
+            # broadening sentence here would claim one that was never applied.
+            pass
+        elif not self.draw_sticks:
             unit = "ppm" if "ppm" in spectrum.x_label else "cm**-1"
             caption += (
                 f" Broadened with a {self.function} of FWHM {self.fwhm:g} {unit}."

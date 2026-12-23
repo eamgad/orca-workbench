@@ -260,6 +260,16 @@ def selftest(argv: list[str] | None = None) -> int:
     except Exception:  # noqa: BLE001 - reported, not raised
         rdkit_version = "not found"
 
+    # The isotope pattern is new in 1.7.0 and is computed from RDKit's periodic
+    # table, so a frozen build that lost that data would fail here: the M+2 peak
+    # of a monochloro compound has to come out near a third of M.
+    from . import massspec
+
+    chlorobenzene = massspec.pattern({"C": 6, "H": 5, "Cl": 1})
+    mass_peaks = {peak.label: peak for peak in chlorobenzene.peaks}
+    mass_m2 = round(100.0 * mass_peaks["M+2"].relative / mass_peaks["M"].relative,
+                    1) if "M+2" in mass_peaks else 0.0
+
     orca, orca_places = find_orca()
     avogadro, avogadro_places = find_avogadro()
     parts = [
@@ -283,6 +293,7 @@ def selftest(argv: list[str] | None = None) -> int:
         f"descriptors={descriptor_rows}",
         f"descriptor_groups={descriptor_groups}",
         f"descriptor_formula={formula or descriptor_problem[:24] or 'none'}",
+        f"massspec_m2={mass_m2}%",
     ]
     print("SELFTEST OK | " + " | ".join(parts))
     window.close()

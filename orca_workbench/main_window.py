@@ -1775,7 +1775,12 @@ class MainWindow(QMainWindow):
             orca_paths=self.orca_search_paths(),
             bridge=self.avogadro_bridge,
             output_text=text or "",
+            load_geometry=self._load_geometry_from_view,
         ).exec()
+
+    def _load_geometry_from_view(self, atoms, label: str) -> None:
+        """A geometry handed over by an analysis view, such as one conformer."""
+        self.set_atoms(list(atoms), label)
 
     def _on_failed_to_start(self, message: str) -> None:
         self.run_action.setEnabled(True)

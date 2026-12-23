@@ -25,7 +25,9 @@ class SpectrumWindow(QDialog):
     """
 
     def __init__(self, spectrum: Spectrum | None, parent=None, *, elements=(),
-                 references=None, builder=None, shieldings=None) -> None:
+                 references=None, builder=None, shieldings=None,
+                 sticks_only: bool = False, fixed_curve=None,
+                 fixed_caption: str = "") -> None:
         super().__init__(parent)
         if spectrum is None:
             # Nothing can be drawn yet: an element with no reference has no
@@ -51,6 +53,12 @@ class SpectrumWindow(QDialog):
                 spectra.IR_TRANSMITTANCE,
             )
         self.is_ir = bool(self.quantities)
+        # A plot that is not a broadened spectrum at all: an isotope pattern or
+        # a set of populations is sticks, and a curve ORCA itself broadened has
+        # no line shape of ours to apply.
+        self.sticks_only = sticks_only
+        self.fixed_curve = fixed_curve
+        self.fixed_caption = fixed_caption
         self.elements = list(elements)
         self.references = dict(references or {})
         self.builder = builder
@@ -208,6 +216,10 @@ class SpectrumWindow(QDialog):
             layout.addWidget(how_to)
 
         self.plot = SpectrumPlot(self.spectrum)
+        if self.fixed_curve is not None:
+            self.plot.curve = self.fixed_curve
+            self.plot.curve_fixed = True
+            self.plot.recompute()
         layout.addWidget(self.plot, 1)
 
         buttons = QHBoxLayout()
@@ -229,6 +241,40 @@ class SpectrumWindow(QDialog):
         if self.element_box is not None:
             self.element_box.currentTextChanged.connect(self.choose_element)
             self.reference_spin.textChanged.connect(self.change_reference)
+        if self.sticks_only:
+            self.mode_box.setCurrentText("Sticks")
+            self.mode_box.setEnabled(False)
+            self.mode_box.setToolTip(
+                "Drawn as sticks: these are discrete peaks, not a spectrum with a "
+                "line shape to choose."
+            )
+            # Hidden rather than greyed: a line shape and a width have no
+            # meaning for an isotope pattern, and an empty control invites a
+            # click that would do nothing.
+            self.function_box.setEnabled(False)
+            self.function_box.hide()
+            self.fwhm_spin.setEnabled(False)
+            self.fwhm_spin.hide()
+            self.fwhm_label.hide()
+            for widget in self.findChildren(QLabel):
+                if widget.text() == "Line shape":
+                    widget.hide()
+        if self.fixed_curve is not None:
+            self.function_box.setEnabled(False)
+            self.fwhm_spin.setEnabled(False)
+            self.mode_box.setEnabled(False)
+            if self.fixed_caption:
+                self.setWindowTitle(self.spectrum.title)
+            # Greyed controls with no words beside them invite a click that
+            # does nothing, so the reason sits under them in plain text.
+            fixed_note = QLabel(
+                "The curve is ORCA's own spectrum file, already broadened with "
+                "the line shape and width from the input (LINES, LINEW), so the "
+                "line-shape, FWHM and Draw controls are off."
+            )
+            fixed_note.setWordWrap(True)
+            fixed_note.setObjectName("summaryNote")
+            layout.insertWidget(1, fixed_note)
         self.apply_settings()
         if self.builder is not None:
             self.rebuild()
@@ -238,6 +284,13 @@ class SpectrumWindow(QDialog):
         sticks = self.mode_box.currentText() == "Sticks"
         if self.is_ir:
             self.apply_ir()
+            return
+        if self.fixed_curve is not None:
+            # The curve is what ORCA wrote; re-broadening it would be a second
+            # width applied to one already applied.
+            self.plot.curve = self.fixed_curve
+            self.plot.set_settings(self.function_box.currentText(),
+                                   self.fwhm_spin.value(), self.sticks_only)
             return
         self.plot.set_settings(self.function_box.currentText(), self.fwhm_spin.value(),
                                sticks)

@@ -1,13 +1,16 @@
 """The window that shows one Output analysis view."""
 from __future__ import annotations
 
+import os
+
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
-    QAbstractItemView, QDialog, QHBoxLayout, QLabel, QMessageBox, QPushButton,
-    QTableWidget, QTableWidgetItem, QVBoxLayout,
+    QAbstractItemView, QDialog, QFileDialog, QHBoxLayout, QLabel, QMessageBox,
+    QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout,
 )
 
-from . import analysis, parser as orca_parser, spectra
+from . import analysis, geometry, parser as orca_parser, spectra
 from .analysis import AnalysisSection
 from .orbital_window import OrbitalWindow
 from .spectrum_window import SpectrumWindow
@@ -71,8 +74,12 @@ class AnalysisDialog(QDialog):
 
     def __init__(self, section: AnalysisSection, parent=None, *,
                  output_path: str | None = None, orca_paths=(),
-                 bridge=None, output_text: str = "") -> None:
+                 bridge=None, output_text: str = "",
+                 load_geometry=None) -> None:
         super().__init__(parent)
+        # A callable the conformer view uses to put one conformer's atoms into
+        # the window, since GOAT writes the geometries to a file beside the log.
+        self.load_geometry = load_geometry
         self.section = section
         self.output_path = output_path
         self.orca_paths = list(orca_paths or [])
@@ -120,6 +127,50 @@ class AnalysisDialog(QDialog):
             self.spectrum_message.setObjectName("analysisMissing")
             self.spectrum_message.hide()
             layout.addWidget(self.spectrum_message)
+        if section.key == analysis.CONFORMERS and self.load_geometry is not None:
+            row = QHBoxLayout()
+            self.conformer_button = QPushButton("Load the selected conformer…")
+            self.conformer_button.setToolTip(
+                "Read that conformer's geometry from the ensemble file GOAT wrote "
+                "beside the output, and put it in the atom table."
+            )
+            self.conformer_button.clicked.connect(self.load_conformer)
+            row.addWidget(self.conformer_button)
+            row.addStretch(1)
+            layout.addLayout(row)
+            self.conformer_message = QLabel("")
+            self.conformer_message.setWordWrap(True)
+            self.conformer_message.setObjectName("analysisMissing")
+            self.conformer_message.hide()
+            layout.addWidget(self.conformer_message)
+
+        if section.file_kind == "esd_spectrum":
+            row = QHBoxLayout()
+            self.spectrum_file_button = QPushButton("Plot ORCA's spectrum file…")
+            self.spectrum_file_button.setToolTip(
+                "Read the spectrum ORCA wrote beside the output and plot it."
+            )
+            self.spectrum_file_button.clicked.connect(self.plot_spectrum_file)
+            row.addWidget(self.spectrum_file_button)
+            row.addStretch(1)
+            layout.addLayout(row)
+            self.spectrum_file_message = QLabel("")
+            self.spectrum_file_message.setWordWrap(True)
+            self.spectrum_file_message.setObjectName("analysisMissing")
+            self.spectrum_file_message.hide()
+            layout.addWidget(self.spectrum_file_message)
+        if section.file_kind == "fukui":
+            row = QHBoxLayout()
+            self.fukui_button = QPushButton("Work out the Fukui indices…")
+            self.fukui_button.setToolTip(
+                "Choose the cation's and the anion's output files; the charges "
+                "from this run are the neutral state."
+            )
+            self.fukui_button.clicked.connect(self.open_fukui)
+            row.addWidget(self.fukui_button)
+            row.addStretch(1)
+            layout.addLayout(row)
+
         if section.key == analysis.MO_ENERGY and section.orbital_payload:
             orbital_row = QHBoxLayout()
             self.orbital_button = QPushButton("Draw HOMO and LUMO")
@@ -175,6 +226,16 @@ class AnalysisDialog(QDialog):
                 return None
             return SpectrumWindow(spectrum, self)
 
+        if section.spectrum_kind in ("mass", "conformers"):
+            spectrum = section.spectrum_payload
+            if spectrum is None or not spectrum.peaks:
+                self.spectrum_message.setText(
+                    "There is nothing to draw in this view."
+                )
+                self.spectrum_message.show()
+                return None
+            return SpectrumWindow(spectrum, self, sticks_only=True)
+
         if section.spectrum_kind == "nmr":
             shieldings, references = section.spectrum_payload
             elements = sorted({row.element for row in shieldings})
@@ -218,8 +279,298 @@ class AnalysisDialog(QDialog):
             window.draw()
             window.exec()
 
+    def spectrum_file_path(self) -> str:
+        """Where ORCA wrote the spectrum, beside the output it belongs to."""
+        name = self.section.file_name
+        if os.path.isabs(name):
+            return name
+        folder = os.path.dirname(self.output_path) if self.output_path else ""
+        return os.path.join(folder, name) if folder else name
+
+    def make_spectrum_file_window(self):
+        """The plot of ORCA's own spectrum file, or None with the reason shown."""
+        path = self.spectrum_file_path()
+        data = orca_parser.read_esd_spectrum(path)
+        if data is None:
+            self.spectrum_file_message.setText(
+                f"The spectrum file could not be read: {path}. ORCA writes it "
+                "beside the output when the ESD run finishes, so check that the "
+                "file is still there."
+            )
+            self.spectrum_file_message.show()
+            return None
+        xs = data.columns[0]
+        ys = data.columns[1] if len(data.columns) > 1 else [0.0] * len(xs)
+        label = data.labels[1] if len(data.labels) > 1 else "intensity"
+        unit = data.unit or "the unit ORCA wrote"
+        spectrum = spectra.Spectrum(
+            title="ESD vibronic spectrum",
+            x_label=f"Energy ({unit})",
+            y_label=label,
+            peaks=(),
+            x_range=(min(xs), max(xs)) if xs else (0.0, 1.0),
+            caption=(
+                f"ORCA's own spectrum file, {os.path.basename(path)}, plotted as it "
+                "stands: the line shape and its width are the ones ORCA used "
+                "(LINES and LINEW in the input), so no broadening is applied here."
+                + (f" The file has {len(data.columns)} columns; the first is the "
+                   "abscissa and the second is plotted."
+                   if len(data.columns) > 2 else "")
+            ),
+        )
+        return SpectrumWindow(spectrum, self, fixed_curve=(list(xs), list(ys)),
+                              fixed_caption=spectrum.caption)
+
+    def plot_spectrum_file(self) -> None:
+        window = self.make_spectrum_file_window()
+        if window is not None:
+            self.spectrum_window = window
+            window.exec()
+
+    def ensemble_path(self) -> str:
+        ensemble = orca_parser.parse_goat_ensemble(self.output_text)
+        name = ensemble.ensemble_file if ensemble is not None else ""
+        if not name:
+            return ""
+        if os.path.isabs(name):
+            return name
+        folder = os.path.dirname(self.output_path) if self.output_path else ""
+        return os.path.join(folder, name) if folder else name
+
+    def selected_row(self) -> int:
+        if not self.tables:
+            return 0
+        rows = self.tables[0].selectionModel().selectedRows()
+        return rows[0].row() if rows else 0
+
+    def load_conformer(self) -> None:
+        """Put the selected conformer's geometry into the window."""
+        path = self.ensemble_path()
+        if not path:
+            self.conformer_message.setText(
+                "ORCA did not name an ensemble file in this output, so there is "
+                "nothing to load."
+            )
+            self.conformer_message.show()
+            return
+        try:
+            with open(path, "r", encoding="utf-8", errors="replace") as handle:
+                text = handle.read()
+        except OSError as error:
+            self.conformer_message.setText(
+                f"The ensemble file could not be read: {path} ({error})."
+            )
+            self.conformer_message.show()
+            return
+        records = [block for block in text.split("\n\n") if block.strip()]
+        index = self.selected_row()
+        if not 0 <= index < len(records):
+            self.conformer_message.setText(
+                f"The ensemble file holds {len(records)} conformers, so conformer "
+                f"{index} is not in it."
+            )
+            self.conformer_message.show()
+            return
+        try:
+            atoms = geometry.parse_geometry(records[index])
+        except geometry.GeometryError as error:
+            self.conformer_message.setText(
+                f"That conformer could not be read as a geometry: {error}"
+            )
+            self.conformer_message.show()
+            return
+        self.load_geometry(atoms, f"conformer {index} of {os.path.basename(path)}")
+        self.conformer_message.setText(
+            f"Conformer {index} is in the atom table now, from "
+            f"{os.path.basename(path)}."
+        )
+        self.conformer_message.show()
+
+    def open_fukui(self) -> None:
+        dialog = FukuiDialog(self.output_text, self.output_path, self)
+        dialog.exec()
+
     def draw_spectrum(self) -> None:
         window = self.make_spectrum_window()
         if window is not None:
             self.spectrum_window = window
             window.exec()
+
+
+class FukuiDialog(QDialog):
+    """Condensed Fukui functions from three runs: neutral, cation and anion.
+
+    This program holds one run at a time, so the other two states come from
+    output files chosen here. The arithmetic is printed on the page, and the
+    atom lists have to match exactly: three runs of different molecules would
+    give numbers that look like Fukui indices and mean nothing.
+    """
+
+    def __init__(self, neutral_text: str, output_path: str | None = None,
+                 parent=None) -> None:
+        super().__init__(parent)
+        self.neutral_text = neutral_text or ""
+        self.output_path = output_path
+        self.cation_text = ""
+        self.anion_text = ""
+        self.cation_label = ""
+        self.anion_label = ""
+        self.setWindowTitle("Fukui Indices")
+        self.resize(860, 640)
+
+        layout = QVBoxLayout(self)
+        heading = QLabel("Fukui Indices")
+        heading.setObjectName("analysisHeading")
+        layout.addWidget(heading)
+
+        neutral = orca_parser.parse_mulliken_charges(self.neutral_text)
+        if not neutral:
+            message = QLabel(
+                "This run has no MULLIKEN ATOMIC CHARGES table, so the neutral "
+                "state has no charges and the indices cannot be worked out."
+            )
+            message.setWordWrap(True)
+            message.setObjectName("analysisMissing")
+            layout.addWidget(message)
+            self.table = None
+            self._add_close(layout)
+            return
+        self.neutral = neutral
+
+        picker = QHBoxLayout()
+        self.cation_button = QPushButton("Choose the cation output…")
+        self.cation_button.clicked.connect(lambda: self.choose("cation"))
+        self.anion_button = QPushButton("Choose the anion output…")
+        self.anion_button.clicked.connect(lambda: self.choose("anion"))
+        picker.addWidget(self.cation_button)
+        picker.addWidget(self.anion_button)
+        picker.addStretch(1)
+        layout.addLayout(picker)
+
+        self.state_label = QLabel(
+            "Neutral: the run in this window. Choose the cation (charge +1) and "
+            "the anion (charge -1) outputs to work the indices out."
+        )
+        self.state_label.setWordWrap(True)
+        self.state_label.setObjectName("summaryNote")
+        layout.addWidget(self.state_label)
+
+        self.table = QTableWidget(0, 7)
+        self.table.setHorizontalHeaderLabels(
+            ["Atom", "Element", "q(N)", "q(N-1)", "q(N+1)", "f-", "f+"]
+        )
+        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.table.setAlternatingRowColors(True)
+        self.table.verticalHeader().setVisible(False)
+        layout.addWidget(self.table, 1)
+
+        self.note = QLabel(
+            "f- = q(N) - q(N-1) (electrophilic attack), f+ = q(N+1) - q(N) "
+            "(nucleophilic attack), f0 = (f+ + f-)/2, all from Mulliken charges. "
+            "The largest value of each column is marked in bold."
+        )
+        self.note.setWordWrap(True)
+        self.note.setObjectName("summaryNote")
+        layout.addWidget(self.note)
+        self._add_close(layout)
+
+    def _add_close(self, layout) -> None:
+        buttons = QHBoxLayout()
+        close_button = QPushButton("Close")
+        close_button.clicked.connect(self.accept)
+        buttons.addStretch(1)
+        buttons.addWidget(close_button)
+        layout.addLayout(buttons)
+
+    def choose(self, which: str) -> None:
+        start = os.path.dirname(self.output_path) if self.output_path else ""
+        path, _ = QFileDialog.getOpenFileName(
+            self, f"Choose the {which} output", start,
+            "ORCA output (*.out *.log);;All files (*)"
+        )
+        if not path:
+            return
+        try:
+            with open(path, "r", encoding="utf-8", errors="replace") as handle:
+                text = handle.read()
+        except OSError as error:
+            QMessageBox.warning(self, "Not read",
+                                f"{path} could not be read: {error}")
+            return
+        charges = orca_parser.parse_mulliken_charges(text)
+        if not charges:
+            QMessageBox.warning(
+                self, "No charges",
+                f"{path} has no MULLIKEN ATOMIC CHARGES table, so it cannot be "
+                f"the {which} state."
+            )
+            return
+        if which == "cation":
+            self.cation_text = text
+            self.cation_label = os.path.basename(path)
+        else:
+            self.anion_text = text
+            self.anion_label = os.path.basename(path)
+        self.update_table()
+
+    def states(self):
+        return (orca_parser.parse_mulliken_charges(self.neutral_text) or [],
+                orca_parser.parse_mulliken_charges(self.cation_text) or [],
+                orca_parser.parse_mulliken_charges(self.anion_text) or [])
+
+    def update_table(self) -> None:
+        if self.table is None:
+            return
+        neutral, cation, anion = self.states()
+        if not cation or not anion:
+            return
+        symbols = [charge.symbol for charge in neutral]
+        if ([charge.symbol for charge in cation] != symbols
+                or [charge.symbol for charge in anion] != symbols):
+            self.state_label.setText(
+                "The three files do not hold the same atoms in the same order: "
+                f"the neutral run has {len(neutral)} atoms, the cation "
+                f"{len(cation)} and the anion {len(anion)}. Fukui indices need "
+                "three runs of one molecule, so nothing is shown."
+            )
+            self.table.setRowCount(0)
+            return
+        self.state_label.setText(
+            f"Neutral: the run in this window. Cation: {self.cation_label}. "
+            f"Anion: {self.anion_label}."
+        )
+        rows = []
+        for index, (q0, q_minus, q_plus) in enumerate(
+                zip(neutral, cation, anion)):
+            f_minus = q0.charge - q_minus.charge
+            f_plus = q_plus.charge - q0.charge
+            rows.append((str(index), q0.symbol, f"{q0.charge:.6f}",
+                         f"{q_minus.charge:.6f}", f"{q_plus.charge:.6f}",
+                         f"{f_minus:.6f}", f"{f_plus:.6f}"))
+        self.table.setRowCount(0)
+        for row in rows:
+            position = self.table.rowCount()
+            self.table.insertRow(position)
+            for column, text in enumerate(row):
+                item = QTableWidgetItem(text)
+                self.table.setItem(position, column, item)
+        self.table.resizeColumnsToContents()
+        for column in (5, 6):
+            values = []
+            for position, row in enumerate(rows):
+                try:
+                    values.append((float(row[column]), position))
+                except ValueError:
+                    continue
+            if not values:
+                continue
+            best = max(value for value, _position in values)
+            marked_positions = {position for value, position in values
+                                if value == best}
+            for position in range(self.table.rowCount()):
+                item = self.table.item(position, column)
+                if position in marked_positions and item is not None:
+                    # The whole window is bold, so the largest value is marked
+                    # with a background rather than with a weight nobody could
+                    # tell apart.
+                    item.setBackground(QColor("#fff2b8"))

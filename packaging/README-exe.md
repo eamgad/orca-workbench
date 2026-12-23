@@ -1,4 +1,4 @@
-# ORCA Workbench 1.6.1
+# ORCA Workbench 1.7.0
 
 One file. Double-click `ORCAWorkbench.exe`. No Python needed.
 
@@ -29,6 +29,41 @@ A single window for running ORCA 7 jobs on a molecule you already have as an
   the input, and after a job the coordinates ORCA reports are sent over.
 - The window is bold throughout, and it opens at a size that fits the screen it
   launches on, remembering the size and place you leave it at.
+
+## New in 1.7.0: four more analysis views, and one ORCA cannot give
+
+**Job → Output analysis** now holds eight views. The new ones:
+
+- **Mass Spectroscopy.** ORCA prints no mass spectrum, so this one is computed
+  here from the molecular formula in the output's own coordinate block:
+  monoisotopic mass, average mass, and the M, M+1, M+2 envelope with real
+  natural abundances, drawn as a stick spectrum. A chlorine gives M+2 at about
+  a third of M and a bromine gives two peaks of nearly equal height, which is
+  what the pattern should do.
+- **Conformer Analysis.** From a GOAT run: the conformers it found, their
+  relative energies, degeneracies and ORCA's own shares, plus the Boltzmann
+  populations computed here at a temperature you set (298.15 K to start).
+  **Load the selected conformer** reads that conformer's geometry out of the
+  ensemble file GOAT wrote beside the output and puts it in the atom table.
+- **Fukui Indices.** f- = q(N) - q(N-1), f+ = q(N+1) - q(N), f0 = (f+ + f-)/2,
+  from the Mulliken charges of three runs. The run in the window is the neutral
+  state; choose the cation's and the anion's output files and the table fills.
+  The largest value in each column is marked, and three files that do not hold
+  the same atoms in the same order are refused rather than combined.
+- **ESD Vibronic.** ORCA writes a vibronic spectrum to `BASENAME.spectrum`
+  beside the output rather than printing the curve, so this view plots that
+  file as it stands, with the line shape and width ORCA itself used, and saves
+  it as PNG or CSV.
+
+**Optical rotation is not here**, and the reason is worth stating: ORCA 7 does
+not compute it. Its manual has no optical-rotation keyword or section, in the
+electrical properties chapter or anywhere else, and the ESD module prints no
+such tensor. What ORCA does print for chirality is CD and MCD transition
+strengths. So rather than a view that would show an empty table, this release
+says so.
+
+Every view says which output section it needed and which job produces it, and a
+number ORCA did not print is shown as not reported rather than guessed.
 
 ## New in 1.6.1: geometrical, electrostatic and surface descriptors
 

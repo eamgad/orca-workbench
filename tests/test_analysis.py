@@ -114,11 +114,12 @@ class SectionTests(unittest.TestCase):
             self.assertIn("Run ", section.missing, key)
 
     def test_menu_order_and_labels(self):
-        self.assertEqual(len(analysis.MENU_ORDER), 5)
+        self.assertEqual(len(analysis.MENU_ORDER), 9)
         self.assertEqual(
             [analysis.MENU_LABELS[key] for key in analysis.MENU_ORDER],
             ["MO Energy", "IR / Raman Modes", "Thermodynamic", "TD DFT",
-             "1H / 13C NMR / J"],
+             "1H / 13C NMR / J", "Mass Spectroscopy", "Conformer Analysis",
+             "Fukui Indices", "ESD Vibronic"],
         )
 
 

@@ -1,0 +1,357 @@
+"""The new analysis views: mass spectrum, conformers, Fukui, ESD vibronic.
+
+Run from the project folder:  python -m unittest discover -s tests -t .
+
+The ORCA outputs here are synthetic, built from the formats the ORCA 7 manual
+prints: the GOAT final ensemble table (manual 4.11.3), the Mulliken charges
+table (the layout the water fixture carries) and the "spectrum was saved in"
+line the ESD chapter shows. The water output in tests/fixtures is a real one and
+is used wherever it is enough.
+"""
+from __future__ import annotations
+
+import os
+import sys
+import tempfile
+import unittest
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+for path in (ROOT, HERE):
+    if path not in sys.path:
+        sys.path.insert(0, path)
+
+from orca_workbench import analysis, massspec  # noqa: E402
+from orca_workbench import parser as orca_parser  # noqa: E402
+
+with open(os.path.join(HERE, "fixtures", "water_optfreq.out"), encoding="utf-8",
+          errors="replace") as handle:
+    WATER_OUT = handle.read()
+
+# The GOAT final ensemble table as the ORCA 7 manual prints it (4.11.3), with
+# that example's numbers, cut to six conformers and its summary lines.
+GOAT_OUT = """
+                # Final ensemble info #
+                Conformer     Energy     Degen.   % total   % cumul.
+                              (kcal/mol)
+                ------------------------------------------------------
+                        0     0.000          1      37.96      37.96
+                        1     0.503          1      16.25      54.20
+                        2     0.914          1       8.11      62.32
+                        3     1.159          1       5.37      67.68
+                        4     1.297          2       8.50      76.03
+                        5     1.320          1       4.09      76.03
+
+Conformers below 3 kcal/mol: 5
+Lowest energy conformer    : -34.346656 Eh
+Sconf at 298.15 K          :  4.54 cal/(molK)
+Gconf at 298.15 K          : -0.56 kcal/mol
+Writing final ensemble to HIS.finalensemble.xyz
+"""
+
+
+def charges_table(rows) -> str:
+    """A MULLIKEN ATOMIC CHARGES table in ORCA's own layout."""
+    lines = ["MULLIKEN ATOMIC CHARGES", "------------------------"]
+    for index, (symbol, charge) in enumerate(rows):
+        lines.append(f"  {index:3d} {symbol} : {charge:10.6f}")
+    lines.append(f"Sum of atomic charges: {sum(c for _s, c in rows):10.7f}")
+    lines.append("")
+    return "\n".join(lines)
+
+
+def output_with_charges(rows) -> str:
+    """A small output holding just enough for the charge readers."""
+    return ("CARTESIAN COORDINATES (ANGSTROEM)\n"
+            "---------------------------------\n" + "\n".join(
+                f"  {symbol}   0.000000   0.000000   {0.1 * index:.6f}"
+                for index, (symbol, _charge) in enumerate(rows)) + "\n\n"
+            + charges_table(rows))
+
+
+NEUTRAL = [("O", -0.293606), ("H", 0.146803), ("H", 0.146803)]
+CATION = [("O", -0.143606), ("H", 0.071803), ("H", 0.071803)]
+ANION = [("O", -0.433606), ("H", 0.216803), ("H", 0.216803)]
+
+
+class MassSpectrumTests(unittest.TestCase):
+    """The isotope pattern, which ORCA does not print and this program builds."""
+
+    def test_water_from_the_real_output(self):
+        section = analysis.section(analysis.MASS_SPEC, WATER_OUT)
+        self.assertTrue(section.present)
+        rows = {row[0]: row for row in section.rows}
+        self.assertIn("M", rows)
+        self.assertEqual(rows["M"][1], "18.010565")
+        self.assertAlmostEqual(float(rows["M"][2]), 99.73, places=1)
+        # Water's M+2 is 18O, about 0.2 per cent.
+        self.assertAlmostEqual(float(rows["M+2"][2]), 0.205, places=2)
+
+    def test_a_chlorine_pattern_has_an_m_plus_2_of_about_a_third(self):
+        # The classic giveaway: 37Cl is 24.22 per cent of chlorine, so the M+2
+        # peak of a monochloro compound is about a third of M.
+        pattern = massspec.pattern({"C": 6, "H": 5, "Cl": 1})
+        peaks = {peak.label: peak for peak in pattern.peaks}
+        self.assertAlmostEqual(peaks["M+2"].relative / peaks["M"].relative,
+                               0.33, delta=0.02)
+        self.assertAlmostEqual(peaks["M"].abundance * 100, 71.0, delta=0.5)
+
+    def test_a_bromine_pattern_has_two_peaks_of_about_equal_height(self):
+        pattern = massspec.pattern({"C": 2, "H": 5, "Br": 1})
+        peaks = {peak.label: peak for peak in pattern.peaks}
+        self.assertAlmostEqual(peaks["M+2"].relative / peaks["M"].relative,
+                               0.97, delta=0.05)
+
+    def test_the_masses_are_exact_not_integers(self):
+        pattern = massspec.pattern({"C": 2, "H": 6, "O": 1})
+        self.assertAlmostEqual(pattern.monoisotopic, 46.041865, places=5)
+        self.assertAlmostEqual(pattern.average, 46.069, places=3)
+        peaks = {peak.label: peak for peak in pattern.peaks}
+        # M+1 is one neutron heavier, 1.00335 u, not 1.000.
+        self.assertAlmostEqual(peaks["M+1"].mass - peaks["M"].mass, 1.003355,
+                               places=5)
+
+    def test_an_unknown_element_is_refused_not_guessed(self):
+        pattern = massspec.pattern({"C": 1, "Xx": 1})
+        self.assertEqual(pattern.peaks, [])
+        self.assertIn("No isotope data", pattern.note)
+
+    def test_the_view_says_it_is_computed(self):
+        section = analysis.section(analysis.MASS_SPEC, WATER_OUT)
+        self.assertIn("ORCA prints no mass spectrum", section.note)
+        self.assertIn("computed here", section.spectrum_payload.caption)
+
+    def test_no_coordinates_means_no_view(self):
+        section = analysis.section(analysis.MASS_SPEC, "nothing here")
+        self.assertFalse(section.present)
+        self.assertIn("CARTESIAN COORDINATES", section.missing)
+
+
+class ConformerTests(unittest.TestCase):
+    """The GOAT ensemble table, and the two sets of populations."""
+
+    def test_the_ensemble_is_read(self):
+        ensemble = orca_parser.parse_goat_ensemble(GOAT_OUT)
+        self.assertIsNotNone(ensemble)
+        self.assertEqual(len(ensemble.conformers), 6)
+        self.assertAlmostEqual(ensemble.conformers[1].relative_kcal, 0.503)
+        self.assertEqual(ensemble.conformers[4].degeneracy, 2)
+        self.assertAlmostEqual(ensemble.temperature, 298.15)
+        self.assertAlmostEqual(ensemble.sconf, 4.54)
+        self.assertAlmostEqual(ensemble.gconf, -0.56)
+        self.assertEqual(ensemble.ensemble_file, "HIS.finalensemble.xyz")
+
+    def test_the_populations_sum_to_one_hundred(self):
+        shares = analysis.boltzmann_populations([0.0, 0.503, 0.914, 1.159, 1.297],
+                                                [1, 1, 1, 1, 2])
+        self.assertAlmostEqual(sum(shares), 100.0, places=6)
+        # A degenerate conformer weighs twice as much as one at the same energy.
+        self.assertAlmostEqual(shares[4], 2.0 * shares[0] * 2.718281828 ** (
+            -(1.297 - 0.0) / (1.98720425864083e-3 * 298.15)), places=4)
+
+    def test_a_hotter_ensemble_is_flatter(self):
+        cold = analysis.boltzmann_populations([0.0, 1.0], [1, 1], 100.0)
+        warm = analysis.boltzmann_populations([0.0, 1.0], [1, 1], 1000.0)
+        self.assertGreater(cold[0], warm[0])
+        self.assertAlmostEqual(sum(warm), 100.0, places=6)
+
+    def test_the_section_shows_orcas_share_and_ours(self):
+        section = analysis.section(analysis.CONFORMERS, GOAT_OUT)
+        self.assertTrue(section.present)
+        self.assertEqual(len(section.rows), 6)
+        self.assertEqual(section.rows[0][3], "37.96")     # ORCA's own
+        self.assertAlmostEqual(float(section.rows[0][5]) +
+                               float(section.rows[1][5]) +
+                               float(section.rows[2][5]) +
+                               float(section.rows[3][5]) +
+                               float(section.rows[4][5]) +
+                               float(section.rows[5][5]), 100.0, places=1)
+        self.assertIn("Boltzmann", section.note)
+        self.assertIn("finalensemble.xyz", section.note)
+
+    def test_the_temperature_is_in_the_header(self):
+        section = analysis.conformers(GOAT_OUT, temperature=350.0)
+        self.assertIn("350 K", section.headers[-1])
+
+    def test_no_goat_table_says_which_job_makes_one(self):
+        section = analysis.section(analysis.CONFORMERS, WATER_OUT)
+        self.assertFalse(section.present)
+        self.assertIn("GOAT", section.missing)
+
+
+class FukuiTests(unittest.TestCase):
+    """The arithmetic, by hand, and the refusal when the atoms do not match."""
+
+    def test_the_charges_are_read_from_the_last_table(self):
+        charges = orca_parser.parse_mulliken_charges(WATER_OUT)
+        self.assertEqual(len(charges), 3)
+        self.assertEqual(charges[0].symbol, "O")
+        self.assertAlmostEqual(charges[0].charge, -0.293606, places=6)
+
+    def test_the_indices_follow_the_definition(self):
+        from PySide6.QtWidgets import QApplication
+
+        from orca_workbench.app import build_app
+        from orca_workbench.analysis_view import FukuiDialog
+
+        build_app([])
+        QApplication.instance() or QApplication([])
+        dialog = FukuiDialog(output_with_charges(NEUTRAL), None)
+        dialog.cation_text = output_with_charges(CATION)
+        dialog.anion_text = output_with_charges(ANION)
+        dialog.cation_label = "cation.out"
+        dialog.anion_label = "anion.out"
+        dialog.update_table()
+        # f- = q(N) - q(N-1): -0.293606 - (-0.143606) = -0.150000
+        # f+ = q(N+1) - q(N): -0.433606 - (-0.293606) = -0.140000
+        self.assertEqual(dialog.table.item(0, 5).text(), "-0.150000")
+        self.assertEqual(dialog.table.item(0, 6).text(), "-0.140000")
+        # The largest f- is a hydrogen (0.075000, against -0.150000 on the
+        # oxygen), so the hydrogens' cells are the marked ones. The window's
+        # font is bold throughout, so the mark is a background colour.
+        marked = dialog.table.item(1, 5).background().color().name()
+        plain = dialog.table.item(0, 5).background().color().name()
+        self.assertNotEqual(marked, plain)
+        # Both hydrogens are tied at the top, so both are marked.
+        self.assertEqual(dialog.table.item(2, 5).background().color().name(), marked)
+        dialog.close()
+
+    def test_three_different_molecules_are_refused(self):
+        from PySide6.QtWidgets import QApplication
+
+        from orca_workbench.app import build_app
+        from orca_workbench.analysis_view import FukuiDialog
+
+        build_app([])
+        QApplication.instance() or QApplication([])
+        dialog = FukuiDialog(output_with_charges(NEUTRAL), None)
+        dialog.cation_text = output_with_charges([("O", -0.1), ("H", 0.1)])
+        dialog.anion_text = output_with_charges(ANION)
+        dialog.update_table()
+        self.assertEqual(dialog.table.rowCount(), 0)
+        self.assertIn("same atoms", dialog.state_label.text())
+        dialog.close()
+
+    def test_without_charges_the_view_says_so(self):
+        section = analysis.section(analysis.FUKUI, "nothing here")
+        self.assertFalse(section.present)
+        self.assertIn("MULLIKEN ATOMIC CHARGES", section.missing)
+
+
+class VibronicTests(unittest.TestCase):
+    """ORCA writes the vibronic spectrum to a file; the view reads that file."""
+
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+        self.path = os.path.join(self.folder.name, "water.spectrum")
+        with open(self.path, "w", encoding="utf-8") as handle:
+            handle.write("# energy (cm-1)  total  FC  HT\n")
+            for step in range(21):
+                energy = 30000 + step * 500
+                total = 1.0 / (1.0 + abs(energy - 35000) / 500.0)
+                handle.write(f"{energy:10.1f} {total:10.6f} {0.8 * total:10.6f} "
+                             f"{0.2 * total:10.6f}\n")
+
+    def tearDown(self):
+        self.folder.cleanup()
+
+    def test_the_file_is_read_as_columns(self):
+        data = orca_parser.read_esd_spectrum(self.path)
+        self.assertIsNotNone(data)
+        self.assertEqual(len(data.columns), 4)
+        self.assertEqual(len(data.columns[0]), 21)
+        self.assertAlmostEqual(data.columns[0][0], 30000.0)
+        self.assertIn("cm", data.unit)
+
+    def test_the_output_names_the_file(self):
+        text = ("The fluorescence spectrum was saved in\t\twater.spectrum\n")
+        reference = orca_parser.parse_esd_spectrum_reference(text)
+        self.assertEqual(reference, ("fluorescence", "water.spectrum"))
+
+    def test_the_view_plots_that_file(self):
+        from PySide6.QtWidgets import QApplication
+
+        from orca_workbench.analysis_view import AnalysisDialog
+        from orca_workbench.app import build_app
+
+        build_app([])
+        QApplication.instance() or QApplication([])
+        text = ("The fluorescence spectrum was saved in\t\twater.spectrum\n")
+        section = analysis.section(analysis.VIBRONIC, text)
+        self.assertEqual(section.file_kind, "esd_spectrum")
+        dialog = AnalysisDialog(section, output_path=os.path.join(
+            self.folder.name, "water.out"), output_text=text)
+        window = dialog.make_spectrum_file_window()
+        self.assertIsNotNone(window)
+        self.assertEqual(len(window.plot.xs), 21)
+        self.assertFalse(window.fwhm_spin.isEnabled())
+        self.assertEqual(window.plot.draw_sticks, False)
+        window.close()
+        dialog.close()
+
+    def test_a_missing_file_says_so(self):
+        from PySide6.QtWidgets import QApplication
+
+        from orca_workbench.analysis_view import AnalysisDialog
+        from orca_workbench.app import build_app
+
+        build_app([])
+        QApplication.instance() or QApplication([])
+        text = "The absorption spectrum was saved in\t\tgone.spectrum\n"
+        section = analysis.section(analysis.VIBRONIC, text)
+        dialog = AnalysisDialog(section, output_path=os.path.join(
+            self.folder.name, "gone.out"), output_text=text)
+        self.assertIsNone(dialog.make_spectrum_file_window())
+        self.assertIn("could not be read", dialog.spectrum_file_message.text())
+        dialog.close()
+
+    def test_without_an_esd_run_the_view_says_which_job(self):
+        section = analysis.section(analysis.VIBRONIC, WATER_OUT)
+        self.assertFalse(section.present)
+        self.assertIn("ESD", section.missing)
+
+
+class MassPlotTests(unittest.TestCase):
+    """The mass spectrum and the populations are sticks, not broadened curves."""
+
+    def test_the_mass_spectrum_plot_is_sticks_without_a_width(self):
+        from PySide6.QtWidgets import QApplication
+
+        from orca_workbench.analysis_view import AnalysisDialog
+        from orca_workbench.app import build_app
+
+        build_app([])
+        QApplication.instance() or QApplication([])
+        section = analysis.section(analysis.MASS_SPEC, WATER_OUT)
+        dialog = AnalysisDialog(section, output_text=WATER_OUT)
+        window = dialog.make_spectrum_window()
+        self.assertIsNotNone(window)
+        self.assertTrue(window.plot.draw_sticks)
+        self.assertFalse(window.fwhm_spin.isEnabled())
+        self.assertFalse(window.function_box.isEnabled())
+        self.assertEqual(window.spectrum.title, "Mass spectrum (computed)")
+        window.close()
+        dialog.close()
+
+    def test_the_conformer_plot_is_sticks(self):
+        from PySide6.QtWidgets import QApplication
+
+        from orca_workbench.analysis_view import AnalysisDialog
+        from orca_workbench.app import build_app
+
+        build_app([])
+        QApplication.instance() or QApplication([])
+        section = analysis.section(analysis.CONFORMERS, GOAT_OUT)
+        dialog = AnalysisDialog(section, output_text=GOAT_OUT)
+        window = dialog.make_spectrum_window()
+        self.assertIsNotNone(window)
+        self.assertTrue(window.plot.draw_sticks)
+        self.assertIn("Conformer", window.spectrum.x_label)
+        window.close()
+        dialog.close()
+
+
+if __name__ == "__main__":
+    unittest.main()

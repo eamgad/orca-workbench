@@ -267,6 +267,212 @@ def parse_homo_lumo_gap(text: str) -> Gap | None:
     )
 
 
+_RE_MULLIKEN_ROW = re.compile(
+    r"^\s*(\d+)\s+([A-Z][a-z]?)\s*:\s*(-?\d+\.\d+)\s*$", re.MULTILINE
+)
+_RE_GOAT_ROW = re.compile(
+    r"^\s*(\d+)\s+(-?\d+\.\d+)\s+(\d+)\s+(\d+\.\d+)\s+(\d+\.\d+)\s*$",
+    re.MULTILINE,
+)
+
+
+@dataclass(frozen=True)
+class MullikenCharge:
+    index: int
+    symbol: str
+    charge: float
+
+
+def parse_mulliken_charges(text: str) -> list[MullikenCharge] | None:
+    """The last MULLIKEN ATOMIC CHARGES table: index, element, charge.
+
+    ORCA prints one such table per converged SCF, so the last one is the one
+    that belongs to the final energy. None when the table is not there.
+    """
+    start = text.rfind("MULLIKEN ATOMIC CHARGES")
+    if start == -1:
+        return None
+    block = text[start:start + 20000]
+    rows: list[MullikenCharge] = []
+    for line in block.splitlines()[1:]:
+        if rows and "Sum of atomic charges" in line:
+            break
+        match = _RE_MULLIKEN_ROW.match(line)
+        if match is not None:
+            rows.append(MullikenCharge(int(match.group(1)), match.group(2),
+                                       float(match.group(3))))
+        elif rows and line.strip() and not line.startswith("-"):
+            break
+    return rows or None
+
+
+@dataclass(frozen=True)
+class Conformer:
+    index: int
+    relative_kcal: float
+    degeneracy: int
+    percent: float          # ORCA's own share of the ensemble, per cent
+    cumulative: float
+
+
+@dataclass
+class Ensemble:
+    conformers: list[Conformer] = field(default_factory=list)
+    lowest_energy_eh: float | None = None
+    temperature: float | None = None
+    sconf: float | None = None        # cal/(mol K)
+    gconf: float | None = None        # kcal/mol
+    below_3: int | None = None
+    ensemble_file: str = ""
+    note: str = ""
+
+
+def parse_goat_ensemble(text: str) -> Ensemble | None:
+    """The GOAT final ensemble table, as ORCA 7 prints it.
+
+    The table gives the relative energy of each conformer in kcal/mol, its
+    degeneracy and ORCA's own share of the ensemble at ORCA's own temperature.
+    None when the run printed no such table, which is what a job without GOAT
+    looks like.
+    """
+    start = text.rfind("# Final ensemble info #")
+    if start == -1:
+        return None
+    block = text[start:]
+    ensemble = Ensemble()
+    in_table = False
+    for line in block.splitlines():
+        match = _RE_GOAT_ROW.match(line)
+        if match is not None:
+            in_table = True
+            ensemble.conformers.append(Conformer(
+                int(match.group(1)), float(match.group(2)), int(match.group(3)),
+                float(match.group(4)), float(match.group(5)),
+            ))
+            continue
+        if in_table and line.strip() and not line.strip().startswith("-"):
+            # The table ends at the first line after it that is not a row.
+            if "Conformer" in line or "Energy" in line:
+                continue
+        stripped = line.strip()
+        if stripped.startswith("Conformers below"):
+            try:
+                ensemble.below_3 = int(stripped.rsplit(":", 1)[1].strip())
+            except (IndexError, ValueError):
+                pass
+        elif stripped.startswith("Lowest energy conformer"):
+            ensemble.lowest_energy_eh = _last_float(stripped)
+        elif stripped.startswith("Sconf at"):
+            ensemble.sconf = _last_float(stripped)
+            ensemble.temperature = _temperature_of(stripped)
+        elif stripped.startswith("Gconf at"):
+            ensemble.gconf = _last_float(stripped)
+        elif stripped.startswith("Writing final ensemble to"):
+            ensemble.ensemble_file = stripped.split(" to ", 1)[-1].strip()
+    if not ensemble.conformers:
+        return None
+    return ensemble
+
+
+def _last_float(text: str) -> float | None:
+    matches = re.findall(r"-?\d+\.\d+", text)
+    if not matches:
+        return None
+    try:
+        return float(matches[-1])
+    except ValueError:
+        return None
+
+
+def _temperature_of(text: str) -> float | None:
+    match = re.search(r"at\s+(\d+(?:\.\d+)?)\s*K", text)
+    return float(match.group(1)) if match else None
+
+
+def parse_esd_spectrum_reference(text: str) -> tuple[str, str] | None:
+    """The kind of ESD spectrum ORCA wrote and the file it wrote it to.
+
+    ORCA prints a line such as "The fluorescence spectrum was saved in
+    water.spectrum"; the curve itself is in that file.
+    """
+    matches = _RE_ESD_SPECTRUM.findall(text)
+    if not matches:
+        return None
+    kind, path = matches[-1]
+    return kind.lower(), path
+
+
+@dataclass
+class EsdSpectrum:
+    """One of ORCA's own spectrum files, read as columns."""
+
+    path: str
+    header: tuple[str, ...] = ()
+    unit: str = ""
+    columns: list[list[float]] = field(default_factory=list)
+    labels: tuple[str, ...] = ()
+    note: str = ""
+
+
+def read_esd_spectrum(path: str) -> EsdSpectrum | None:
+    """Read a BASENAME.spectrum file: a table of numbers, first column the x axis.
+
+    ORCA writes the vibronic spectrum to that file rather than into the output,
+    and the manual fixes only that it is a table with the total, FC and HT parts
+    told apart, not how many columns that makes. So the columns are read as they
+    come: the first is the abscissa, every other one is a trace. None when the
+    file holds no numbers.
+    """
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as handle:
+            lines = handle.read().splitlines()
+    except OSError:
+        return None
+    header: list[str] = []
+    rows: list[list[float]] = []
+    for line in lines:
+        stripped = line.strip()
+        if not stripped:
+            continue
+        if stripped.startswith("#") or stripped[0].isalpha():
+            header.append(stripped.lstrip("# ").strip())
+            continue
+        parts = stripped.replace(",", " ").split()
+        try:
+            values = [float(part) for part in parts]
+        except ValueError:
+            continue
+        if not rows:
+            rows = [[] for _ in values]
+        if len(values) != len(rows):
+            continue
+        for index, value in enumerate(values):
+            rows[index].append(value)
+    if not rows or not rows[0]:
+        return None
+    # A header whose words line up one-for-one with the columns names them;
+    # anything else (no header, or words that do not match) leaves the plain
+    # column numbers, which are what the caption refers to.
+    labels = tuple(f"column {index + 1}" for index in range(len(rows)))
+    for text in header:
+        words = text.split()
+        if len(words) == len(rows):
+            labels = tuple(words)
+            break
+    unit = ""
+    for text in header:
+        lowered = text.lower()
+        if "nm" in lowered and "cm" not in lowered:
+            unit = "nm"
+        elif "cm" in lowered:
+            unit = "cm**-1"
+        elif "ev" in lowered:
+            unit = "eV"
+    return EsdSpectrum(path=path, header=tuple(header), unit=unit,
+                       columns=rows, labels=labels,
+                       note="Read from ORCA's own spectrum file.")
+
+
 def parse_cartesian_coordinates(text: str) -> list[Atom] | None:
     """The last CARTESIAN COORDINATES (ANGSTROEM) block ORCA printed.
 
