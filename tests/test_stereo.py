@@ -55,6 +55,11 @@ D_ALANINE = "N[C@H](C)C(=O)O"
 L_CYSTEINE = "N[C@@H](CS)C(=O)O"
 GLYCINE = "NCC(=O)O"
 L_ALA_L_ALA = "C[C@H](N)C(=O)N[C@@H](C)C(=O)O"
+L_SELENOCYSTEINE = "N[C@@H](C[SeH])C(=O)O"
+D_SELENOCYSTEINE = "N[C@H](C[SeH])C(=O)O"
+# 2-aminobutyric acid: a real alpha-amino acid that is not one of the residues
+# in the table, so it must get a CIP label and no L or D.
+TWO_AMINOBUTYRIC = "CC[C@@H](N)C(=O)O"
 # (R)-2-butanol: a stereocentre that is not an amino acid.
 CHIRAL_ALCOHOL = "CC[C@@H](C)O"
 BENZENE = "c1ccccc1"
@@ -96,6 +101,69 @@ class AlanineTests(unittest.TestCase):
         centre = stereo.report(atoms_from(L_ALANINE)).centres[0]
         self.assertGreater(abs(centre.triple), 1.0)
         self.assertLess(abs(centre.triple), 20.0)
+
+
+class SelenocysteineTests(unittest.TestCase):
+    """L-selenocysteine is (2R) like cysteine, and must not go red."""
+
+    def test_l_selenocysteine_is_r_by_cip_and_still_l(self):
+        report = stereo.report(atoms_from(L_SELENOCYSTEINE))
+        centre = report.centres[0]
+        self.assertTrue(centre.alpha)
+        self.assertEqual(centre.residue_name, "SEC")
+        self.assertEqual(centre.cip, "R")
+        self.assertEqual(centre.ld_cip, "L")
+        self.assertEqual(centre.ld_geometry, "L")
+        self.assertFalse(centre.disagreement)
+        self.assertEqual(report.disagreements, ())
+
+    def test_d_selenocysteine_is_d(self):
+        centre = stereo.report(atoms_from(D_SELENOCYSTEINE)).centres[0]
+        self.assertEqual(centre.cip, "S")
+        self.assertEqual(centre.ld_cip, "D")
+        self.assertEqual(centre.ld_geometry, "D")
+
+    def test_the_table_holds_the_three_that_are_not_s(self):
+        self.assertEqual(stereo._L_CIP["CYS"], "R")
+        self.assertEqual(stereo._L_CIP["SEC"], "R")
+        self.assertEqual(stereo._L_CIP["PYL"], "S")
+        self.assertEqual(len(stereo._L_CIP), 22)
+
+
+class UnknownResidueTests(unittest.TestCase):
+    """A residue not in the table gets the CIP label and no L or D."""
+
+    def test_two_aminobutyric_acid_is_not_given_a_letter(self):
+        report = stereo.report(atoms_from(TWO_AMINOBUTYRIC))
+        centre = report.centres[0]
+        self.assertTrue(centre.alpha)
+        self.assertEqual(centre.residue_name, "")
+        self.assertIn(centre.cip, ("R", "S"))
+        self.assertEqual(centre.ld_cip, "")
+        self.assertIn("not in the table", centre.note)
+        # The measured route is independent of the table, so it still answers.
+        self.assertIn(centre.ld_geometry, ("L", "D"))
+        self.assertEqual(report.disagreements, ())
+
+    def test_an_unknown_residue_name_in_a_file_is_not_trusted(self):
+        from orca_workbench.pdb import AtomLabel
+
+        atoms = atoms_from(TWO_AMINOBUTYRIC)
+        labels = tuple(AtomLabel(name="CA", residue="ABA", number="1", chain="A")
+                       for _atom in atoms)
+        report = stereo.report(atoms, atom_labels=labels)
+        self.assertEqual(report.centres[0].ld_cip, "")
+        self.assertIn("not in the table", report.centres[0].note)
+
+    def test_a_file_name_is_used_when_the_side_chain_is_known(self):
+        from orca_workbench.pdb import AtomLabel
+
+        atoms = atoms_from(L_ALANINE)
+        labels = tuple(AtomLabel(name="CA", residue="ALA", number="1", chain="A")
+                       for _atom in atoms)
+        centre = stereo.report(atoms, atom_labels=labels).centres[0]
+        self.assertEqual(centre.residue_name, "ALA")
+        self.assertEqual(centre.ld_cip, "L")
 
 
 class CysteineTests(unittest.TestCase):

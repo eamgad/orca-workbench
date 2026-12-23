@@ -1,4 +1,4 @@
-# ORCA Workbench 1.8.1
+# ORCA Workbench 1.8.2
 
 One file. Double-click `ORCAWorkbench.exe`. No Python needed.
 
@@ -29,6 +29,36 @@ A single window for running ORCA 7 jobs on a molecule you already have as an
   the input, and after a job the coordinates ORCA reports are sent over.
 - The window is bold throughout, and it opens at a size that fits the screen it
   launches on, remembering the size and place you leave it at.
+
+## New in 1.8.2: the L or D mapping is a table, not a guess
+
+The Stereochemistry page used to say "L is (S) except cysteine". That is right
+for the twenty proteinogenic amino acids and wrong for selenocysteine, which is
+(2R) like cysteine: the old rule would have called L-selenocysteine D and shown
+a red disagreement with the geometry.
+
+So the mapping is now a table of residues whose L configuration has been
+checked, each with the CIP label the L form carries: the twenty proteinogenic
+amino acids, selenocysteine (R, ChEBI:16633) and pyrrolysine (S, ChEBI:21860).
+Cysteine (R) is ChEBI:17561. Every entry is written out rather than inherited
+from a rule, so a residue added later has to be checked.
+
+- The residue is identified from the molecule's own side chain: the side chain
+  is cut off at the alpha-beta bond and compared with a reference for each
+  residue. The file's residue name is used only when the side chain cannot be
+  identified, and only when that name is in the table.
+- Proline's side chain closes onto the backbone nitrogen, so it cannot be cut
+  free; it is recognised by the five-membered ring through that nitrogen. The
+  six-membered ring is pipecolic acid, which is not in the table.
+- A residue that is in neither the table nor the file gets its CIP label and no
+  L or D, with a line saying the mapping is not defined for it. The CIP label
+  and the L or D stay in separate columns, so no letter appears that the
+  program cannot justify.
+- The measured route, the triple product, is independent of the table and still
+  answers for any residue; the two are only compared when both have an answer.
+- A carbon that looks like an alpha carbon but sits inside another residue's
+  side chain (pyrrolysine's ring carbon is one) is shown as a plain stereocentre
+  with its CIP label and no L or D.
 
 ## New in 1.8.1: PDB files
 

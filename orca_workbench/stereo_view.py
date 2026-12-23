@@ -106,7 +106,7 @@ class StereoDialog(QDialog):
     def _residue_text(self, centre: stereo.Centre) -> str:
         if centre.atom_name and centre.residue:
             return f"{centre.atom_name} of {centre.residue}"
-        return centre.residue or centre.atom_name
+        return centre.residue or centre.atom_name or centre.residue_name
 
     def _where(self, centre: stereo.Centre) -> str:
         """How to name this atom in a sentence: by residue when the file did."""
@@ -126,6 +126,9 @@ class StereoDialog(QDialog):
             elif centre.ld_cip:
                 parts.append(f"{self._where(centre)}: {centre.ld_cip} from the CIP "
                              "label, no geometry answer")
+            elif centre.cip:
+                parts.append(f"{self._where(centre)}: CIP {centre.cip} only, no L "
+                             "or D (the residue is not in the table)")
             else:
                 parts.append(f"{self._where(centre)}: no L or D")
         parts[0] = parts[0][:1].upper() + parts[0][1:]
