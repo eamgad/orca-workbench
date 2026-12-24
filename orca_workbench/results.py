@@ -132,6 +132,61 @@ def logp_rows(octanol_text: str, water_text: str, method: str = "",
     return rows, block, "The arithmetic, from the two runs"
 
 
+def logp_report_text(g_octanol: float, g_water: float, octanol_out: str,
+                     water_out: str, octanol_in: str, water_in: str,
+                     method: str = "", basis: str = "", molecule: str = "",
+                     atoms: int = 0, written: str = "", version: str = "") -> str:
+    """The plain-text logP result that goes beside the two .out files.
+
+    It holds everything the number rests on, so it can be read without the
+    window and pasted into a paper: both energies with the run each came from,
+    the transfer free energy, the level of theory and solvent model, the
+    temperature and the constant, the date, and the two inputs.
+    """
+    result = logp_from_gibbs(g_octanol, g_water)
+    level = " ".join(part for part in (method.strip(), basis.strip()) if part)
+    lines = [
+        "Octanol/water partition coefficient (logP)",
+        "==========================================",
+        "",
+        "A computed estimate from SMD solvation, not a measured partition",
+        "coefficient.",
+        "",
+        f"Molecule      {molecule or 'unknown'}"
+        + (f" ({atoms} atoms)" if atoms else ""),
+        f"Level         {level} Opt NumFreq D4",
+        "Solvent model SMD (CPCM), 1-octanol and water",
+        f"Temperature   {LOGP_TEMPERATURE_K:.2f} K",
+        f"2.303 RT      {LOGP_2_303_RT} kcal/mol",
+        f"kcal per Eh   {LOGP_KCAL_PER_EH}",
+        "",
+        "Gibbs energies, as ORCA printed them",
+        f"  1-octanol   {g_octanol:18.8f} Eh   ({octanol_out})",
+        f"  water       {g_water:18.8f} Eh   ({water_out})",
+        "",
+        "Transfer free energy, water -> 1-octanol",
+        "  dG = G(1-octanol) - G(water)",
+        f"     = {g_octanol:.8f} - ({g_water:.8f})",
+        f"     = {result.delta_eh:+.8f} Eh",
+        f"     = {result.delta_eh:+.8f} x {LOGP_KCAL_PER_EH} "
+        f"= {result.delta_kcal:+.4f} kcal/mol",
+        "",
+        "logP = -dG / (2.303 RT)",
+        f"     = -({result.delta_kcal:+.4f}) / {LOGP_2_303_RT} "
+        f"= {result.logp:+.2f}",
+        "",
+        "Inputs",
+        f"  {octanol_in}",
+        f"  {water_in}",
+        "",
+    ]
+    if written:
+        lines.append(
+            f"Written {written}" + (f" by ORCA Workbench {version}." if version else ".")
+        )
+    return "\n".join(lines) + "\n"
+
+
 def job_rows(key: str, text: str) -> tuple[list[tuple[str, str | None]], str, str]:
     """The rows this job type reports, and the text block that goes with them.
 

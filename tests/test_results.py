@@ -243,6 +243,45 @@ class LogpTests(unittest.TestCase):
         self.assertIn("298.15", block)
 
 
+class LogpReportTests(unittest.TestCase):
+    """The plain-text result that goes beside the two .out files."""
+
+    def text(self, **kwargs):
+        return results.logp_report_text(
+            -400.10000000, -400.09800000,
+            "mol_logp_1-octanol.out", "mol_logp_water.out",
+            "mol_logp_1-octanol.inp", "mol_logp_water.inp",
+            method="B3LYP", basis="def2-SVP", molecule="mol.xyz", atoms=13,
+            written="2026-12-24 16:20", version="1.8.19", **kwargs
+        )
+
+    def test_it_carries_everything_the_number_rests_on(self):
+        text = self.text()
+        for wanted in (
+            "computed estimate from SMD solvation, not a measured",
+            "mol.xyz (13 atoms)",
+            "B3LYP def2-SVP Opt NumFreq D4",
+            "SMD (CPCM), 1-octanol and water",
+            "298.15 K",
+            "1.3643 kcal/mol",
+            "627.5095",
+            "-400.10000000 Eh",
+            "-400.09800000 Eh",
+            "mol_logp_1-octanol.out",
+            "mol_logp_water.out",
+            "-0.00200000 Eh",
+            "-1.2550 kcal/mol",
+            "+0.92",
+            "mol_logp_1-octanol.inp",
+            "mol_logp_water.inp",
+            "Written 2026-12-24 16:20 by ORCA Workbench 1.8.19.",
+        ):
+            self.assertIn(wanted, text)
+
+    def test_it_is_plain_ascii_so_it_pastes_anywhere(self):
+        self.assertTrue(self.text().isascii())
+
+
 class TddftTests(unittest.TestCase):
     def test_manual_absorption_table(self):
         states = orca_parser.parse_tddft_states(TDDFT_EXAMPLE)

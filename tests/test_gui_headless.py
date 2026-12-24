@@ -146,6 +146,47 @@ class LogpJobTests(WindowTestCase):
         self.assertIn('smdSolvent "1-octanol"', oct_text)
         self.assertIn('smdSolvent "water"', water_text)
 
+    def test_the_result_is_written_beside_the_two_outputs(self):
+        self.assertTrue(self.start_logp())
+        reports = [n for n in os.listdir(self.folder) if n.endswith(".txt")]
+        self.assertEqual(len(reports), 1, reports)
+        self.assertEqual(reports[0], "water_logp.txt")
+        with open(os.path.join(self.folder, reports[0]), encoding="utf-8") as handle:
+            text = handle.read()
+        self.assertIn("computed estimate from SMD solvation, not a measured", text)
+        self.assertIn("Gibbs energies, as ORCA printed them", text)
+        self.assertIn("-76.31589492 Eh", text)
+        self.assertIn("-76.31830629 Eh", text)
+        self.assertIn("water_logp_1-octanol.out", text)
+        self.assertIn("water_logp_water.out", text)
+        self.assertIn("+0.00241137 Eh", text)
+        self.assertIn("+1.5132 kcal/mol", text)
+        self.assertIn("-1.11", text)
+        self.assertIn("B3LYP def2-SVP Opt NumFreq D4", text)
+        self.assertIn("SMD (CPCM)", text)
+        self.assertIn("298.15 K", text)
+        self.assertIn("1.3643", text)
+        self.assertIn("water_logp_1-octanol.inp", text)
+        self.assertIn("water_logp_water.inp", text)
+        self.assertIn("Written ", text)
+        self.assertIn("ORCA Workbench", text)
+        # The summary says where it went.
+        rows = dict(self.window.summary.job_rows())
+        self.assertEqual(rows["Saved to"], os.path.join(self.folder, "water_logp.txt"))
+
+    def test_a_second_run_of_the_same_job_does_not_replace_the_first_result(self):
+        self.assertTrue(self.start_logp())
+        first = os.path.join(self.folder, "water_logp.txt")
+        with open(first, encoding="utf-8") as handle:
+            first_text = handle.read()
+        self.window.job_box.setCurrentIndex(self.window.job_box.findData("logp"))
+        self.window._update_job_fields()
+        self.assertTrue(self.run_and_wait())
+        reports = sorted(n for n in os.listdir(self.folder) if n.endswith(".txt"))
+        self.assertEqual(reports, ["water_logp.txt", "water_logp_2.txt"], reports)
+        with open(first, encoding="utf-8") as handle:
+            self.assertEqual(handle.read(), first_text)
+
     def test_a_failed_first_run_stops_the_pair_and_says_why(self):
         self.load_water()
         self.settings.set_orca_path(make_stub_executable())
@@ -162,6 +203,10 @@ class LogpJobTests(WindowTestCase):
         written = [name for name in os.listdir(self.folder) if name.endswith(".inp")]
         # Only the first of the two was written: half a pair is not a number.
         self.assertEqual(len(written), 1, written)
+        # And no result file: a chain that stopped early leaves nothing behind.
+        self.assertEqual(
+            [name for name in os.listdir(self.folder) if name.endswith(".txt")], []
+        )
 
     def test_the_second_input_does_not_follow_the_form(self):
         """The form is changed while the first run is going; the water input

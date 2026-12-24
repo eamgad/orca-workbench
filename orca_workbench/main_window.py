@@ -96,6 +96,7 @@ from . import analysis
 from . import window_placement
 from .analysis_view import AnalysisDialog
 from .results import job_rows as job_results
+from .results import logp_report_text as logp_report
 from .results import logp_rows as logp_results
 from .summary import SummaryPanel
 from .structure_view import StructurePane
@@ -1910,6 +1911,15 @@ class MainWindow(QMainWindow):
         stamp = time.strftime("%Y%m%d-%H%M%S")
         return (f"{base}_{stamp}.inp", f"{base}_{stamp}.out", True)
 
+    def free_text_name(self, folder: str, base: str) -> str:
+        """The first free .txt name for a result, numbered rather than replaced."""
+        for index in (None, *range(2, 1000)):
+            tail = "" if index is None else f"_{index}"
+            name = f"{base}{tail}.txt"
+            if not os.path.exists(os.path.join(folder, name)):
+                return name
+        return f"{base}_{time.strftime('%Y%m%d-%H%M%S')}.txt"
+
     def job_paths(self) -> tuple[str, str, str]:
         folder = self.folder or self.settings.last_directory() or os.getcwd()
         stem = safe_stem(os.path.splitext(self.source_name)[0]) if self.source_name else "job"
@@ -2302,6 +2312,9 @@ class MainWindow(QMainWindow):
             "folder": folder,
             "method": job.method.strip(),
             "basis": job.basis.strip(),
+            "report_base": f"{stem}_logp{self.charge_suffix()}",
+            "molecule": self.source_name or "no file",
+            "atoms": len(self.atoms),
         }
         self.settings.set_value(KEY_METHOD, job.method.strip())
         self.settings.set_value(KEY_BASIS, job.basis.strip())
@@ -2435,11 +2448,18 @@ class MainWindow(QMainWindow):
             self.job_finished.emit()
             return
 
+        octanol_run = state["runs"][state["order"][0]]
+        water_run = state["runs"][state["order"][1]]
         rows, block, label = logp_results(
-            state["runs"][state["order"][0]]["text"],
-            state["runs"][state["order"][1]]["text"],
+            octanol_run["text"], water_run["text"],
             state["method"], state["basis"],
         )
+        # The number goes beside the two outputs as well as into the panel, so
+        # it can be read later without the window. Written only here, after both
+        # runs and the pairing check: a chain that stopped early leaves no file.
+        saved = self._write_logp_report(state, octanol_run, water_run)
+        if saved:
+            rows.append(("Saved to", saved))
         self._logp = None
         self.summary.show_summary(summary, end_line)
         self.summary.show_job_results(rows, block, label)
@@ -2447,6 +2467,36 @@ class MainWindow(QMainWindow):
         self.log_view.appendPlainText("")
         self.log_view.appendPlainText(f"--- {end_line}")
         self.job_finished.emit()
+
+    def _write_logp_report(self, state: dict, octanol_run: dict,
+                           water_run: dict) -> str:
+        """The plain-text result beside the two .out files, or "" on failure."""
+        thermochemistry = [
+            orca_parser.parse_thermochemistry(octanol_run["text"]).gibbs,
+            orca_parser.parse_thermochemistry(water_run["text"]).gibbs,
+        ]
+        if any(value is None for value in thermochemistry):
+            return ""
+        name = self.free_text_name(state["folder"], state["report_base"])
+        path = os.path.join(state["folder"], name)
+        text = logp_report(
+            thermochemistry[0], thermochemistry[1],
+            os.path.basename(octanol_run["log"]), os.path.basename(water_run["log"]),
+            os.path.basename(octanol_run["input"]), os.path.basename(water_run["input"]),
+            method=state["method"], basis=state["basis"],
+            molecule=state["molecule"], atoms=state["atoms"],
+            written=time.strftime("%Y-%m-%d %H:%M"), version=__version__,
+        )
+        try:
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write(text)
+        except OSError as error:
+            self.log_view.appendPlainText(
+                f"--- the logP result could not be written to {path}: {error}"
+            )
+            return ""
+        self.log_view.appendPlainText(f"--- logP result written to: {path}")
+        return path
 
     def stop_job(self) -> None:
         if self.runner.is_running():

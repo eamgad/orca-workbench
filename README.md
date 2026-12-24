@@ -325,7 +325,14 @@ logP = -dG / (2.303 RT), with dG = G(1-octanol) - G(water), 627.5095 kcal/mol pe
 Hartree and 2.303RT = 1.3643 kcal/mol at 298.15 K. The summary shows both Gibbs
 energies, the transfer free energy in Eh and kcal/mol, logP, and the arithmetic
 underneath, labelled as a computed estimate from SMD solvation and not a
-measured partition coefficient. It refuses to show a number when either run did
+measured partition coefficient.
+
+When both runs finish and the pairing check passes, the same result is written
+beside the two outputs as `<name>_logp.txt`: both Gibbs energies with the run
+each came from, the transfer free energy in Eh and kcal/mol, logP, the level of
+theory and solvent model, the temperature and the constants, the date, and the
+two input file names. An earlier result is never replaced (the next one is
+`<name>_logp_2.txt`), and a chain that stopped early writes no file at all. It refuses to show a number when either run did
 not finish with thermochemistry, or when the two inputs disagree on method,
 basis or geometry.
 

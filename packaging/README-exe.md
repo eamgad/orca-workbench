@@ -1,4 +1,4 @@
-# ORCA Workbench 1.8.18
+# ORCA Workbench 1.8.19
 
 One file. Double-click `ORCAWorkbench.exe`. No Python needed.
 
@@ -36,6 +36,20 @@ A single window for running ORCA 7 jobs on a molecule you already have as an
   the input, and after a job the coordinates ORCA reports are sent over.
 - The window is bold throughout, and it opens at a size that fits the screen it
   launches on, remembering the size and place you leave it at.
+
+## New in 1.8.19: the logP result is saved beside the outputs
+
+When both runs finish and the pairing check passes, the partition job writes the
+result next to the two `.out` files as `<name>_logp.txt`: both Gibbs energies
+with the run each came from, the transfer free energy in Eh and kcal/mol, logP,
+the level of theory and solvent model, the temperature and the 2.303RT
+constant, the date, and the two input file names, in plain text that reads
+without the window. It says on its face that the number is a computed estimate
+from SMD solvation, not a measured partition coefficient.
+
+An earlier result is never replaced (the next one is `<name>_logp_2.txt`), and a
+chain that stopped early, or failed the pairing check, writes no file rather than
+a partial one.
 
 ## New in 1.8.18: octanol/water logP, from two SMD runs
 
