@@ -207,7 +207,11 @@ class WindowTests(unittest.TestCase):
         self.assertIn("PBE0", text)
         self.assertIn("def2/J TightSCF", text)
         self.assertIn("* xyz 0 1", text)
-        self.assertNotIn("%pal", text)
+        # The Cores box writes the parallel block into every input the window
+        # writes, so a regenerated input carries its own %pal and %maxcore.
+        self.assertIn("%pal", text)
+        self.assertIn("nprocs", text)
+        self.assertIn("%maxcore", text)
 
     def test_going_back_to_the_file_makes_it_untouched_again(self):
         path = self.write("caffeine.inp", INPUT)

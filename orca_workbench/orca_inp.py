@@ -289,6 +289,15 @@ def map_to_form(data: OrcaInput, job_types) -> Mapping:
 
     for name, body in data.blocks:
         first = body.splitlines()[0].strip()
+        if name.lower() in ("pal", "maxcore"):
+            # The Cores box writes its own parallel block into every input, so
+            # the numbers in his file are not what a regenerated input runs
+            # with. Say that plainly instead of leaving him to notice.
+            not_mapped.append(
+                f"the %{name} block ({first}) is not carried; the Cores box "
+                "writes %pal nprocs and %maxcore for the run"
+            )
+            continue
         not_mapped.append(
             f"the %{name} block ({first}) is not carried into a regenerated input"
         )

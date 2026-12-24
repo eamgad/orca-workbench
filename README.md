@@ -410,6 +410,30 @@ end
 - The job refuses to be written without a layer, with an atom the geometry does
   not have, or with a low level that is not one of the manual's.
 
+## Cores and memory
+
+The **Cores** box beside charge and multiplicity is the one place the core
+count is set, and it reaches every input the window writes: a single job, each
+step of the ESD chain, both solvent runs of the partition job. Each file gets
+
+```
+%pal
+  nprocs 8
+end
+%maxcore 6000
+```
+
+at the top, before the job's own blocks. `%maxcore` is sized to the machine:
+four fifths of the RAM split across the processes, kept between 500 and 6000 MB
+per process, so ORCA is never handed a number that would have it swap. The box
+shows what will be written beside it, and the input pane shows it in the file.
+
+It starts at every core up to eight, and it is remembered between sessions. A
+remembered count larger than this machine's is clamped to the machine's count,
+and the box says so ("This machine has N cores, so it uses N") rather than
+clamping in silence. The box cannot be set above the machine's core count in the
+first place.
+
 ## Method and basis lists
 
 The two lists are grouped under headings, and the headings are there to read,

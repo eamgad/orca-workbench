@@ -29,6 +29,15 @@ KEY_AVOGADRO_SOCKET = "avogadro/socket_name"
 KEY_STRUCTURE_BACKGROUND = "structure/background"
 KEY_WINDOW_SIZE = "window/size"
 KEY_WINDOW_POSITION = "window/position"
+KEY_CORES = "job/cores"
+
+# ORCA's %maxcore is megabytes per process. The window never asks for more than
+# this per process, however much memory the machine has: past it ORCA's own
+# allocations are the limit, not the box.
+MAXCORE_CEILING_MB = 6000
+MAXCORE_FLOOR_MB = 500
+# What the window uses when it cannot read the machine's memory at all.
+MAXCORE_FALLBACK_MB = 2000
 
 # The 3D structure view's background: a dark slate that keeps every element
 # readable, including the grey carbon and the white hydrogen.
@@ -40,6 +49,67 @@ DEFAULT_AVOGADRO_SOCKET = "orca-workbench"
 
 # The install on the user's own machine comes first.
 KNOWN_INSTALLS = (r"C:\ORCA_7.0\orca.exe",)
+
+
+def cpu_count() -> int:
+    """How many cores this machine has, at least one."""
+    try:
+        return max(1, len(os.sched_getaffinity(0)))
+    except AttributeError:
+        return max(1, os.cpu_count() or 1)
+    except OSError:
+        return max(1, os.cpu_count() or 1)
+
+
+def default_cores() -> int:
+    """A sane starting number: every core up to eight, never just one."""
+    return max(1, min(8, cpu_count()))
+
+
+def total_memory_mb() -> int | None:
+    """This machine's RAM in megabytes, or None when it cannot be read."""
+    try:
+        if sys.platform.startswith("win"):
+            import ctypes
+
+            class _MemoryStatus(ctypes.Structure):
+                _fields_ = [
+                    ("dwLength", ctypes.c_ulong),
+                    ("dwMemoryLoad", ctypes.c_ulong),
+                    ("ullTotalPhys", ctypes.c_ulonglong),
+                    ("ullAvailPhys", ctypes.c_ulonglong),
+                    ("ullTotalPageFile", ctypes.c_ulonglong),
+                    ("ullAvailPageFile", ctypes.c_ulonglong),
+                    ("ullTotalVirtual", ctypes.c_ulonglong),
+                    ("ullAvailVirtual", ctypes.c_ulonglong),
+                    ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
+                ]
+
+            status = _MemoryStatus()
+            status.dwLength = ctypes.sizeof(_MemoryStatus)
+            if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+                return None
+            return int(status.ullTotalPhys // (1024 * 1024))
+        return int(
+            os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") // (1024 * 1024)
+        )
+    except (AttributeError, ValueError, OSError):
+        return None
+
+
+def maxcore_for(cores: int, total_mb: int | None = None) -> int:
+    """Megabytes per process for this many cores on this machine.
+
+    Four fifths of the RAM split across the processes, kept between the floor
+    and the ceiling, so ORCA is never handed a number that would have it swap.
+    """
+    if cores < 1:
+        return MAXCORE_FALLBACK_MB
+    total = total_mb if total_mb is not None else total_memory_mb()
+    if not total:
+        return MAXCORE_FALLBACK_MB
+    share = int(0.8 * total / cores)
+    return max(MAXCORE_FLOOR_MB, min(MAXCORE_CEILING_MB, share))
 
 
 def _glob(pattern: str) -> list[str]:

@@ -644,6 +644,51 @@ class EsdChainInputTests(unittest.TestCase):
         self.assertFalse(esd_chain_same_level([texts[0], other]))
 
 
+class ParallelTests(unittest.TestCase):
+    """The core count reaches every input, in the place ORCA reads it."""
+
+    options = JobOptions(cores=8, maxcore=6000)
+
+    def test_the_block_and_the_memory_line_are_written(self):
+        text = input_text(job_type("optimization"), "B3LYP", "def2-SVP", "", 0, 1,
+                          WATER, self.options)
+        lines = text.splitlines()
+        self.assertEqual(lines[2:6], ["%pal", "  nprocs 8", "end", "%maxcore 6000"])
+
+    def test_it_comes_before_the_coordinates_and_the_job_blocks(self):
+        text = input_text(job_type("tddft_absorption"), "B3LYP", "def2-SVP", "", 0,
+                          1, WATER, JobOptions(cores=4, maxcore=3000, roots=5))
+        lines = text.splitlines()
+        self.assertLess(lines.index("%pal"), lines.index("%tddft"))
+        self.assertLess(lines.index("%maxcore 3000"), lines.index("* xyz 0 1"))
+
+    def test_no_core_count_writes_no_block(self):
+        text = input_text(job_type("optimization"), "B3LYP", "def2-SVP", "", 0, 1,
+                          WATER, JobOptions())
+        self.assertNotIn("%pal", text)
+        self.assertNotIn("%maxcore", text)
+
+    def test_both_solvent_inputs_carry_it(self):
+        inputs = logp_inputs("B3LYP", "def2-SVP", 0, 1, WATER, options=self.options)
+        for solvent, text in inputs:
+            self.assertIn("  nprocs 8", text, solvent)
+            self.assertIn("%maxcore 6000", text, solvent)
+
+    def test_every_chain_input_carries_it(self):
+        options = JobOptions(cores=6, maxcore=4000, roots=5)
+        texts = [
+            esd_chain_step_input(role, "B3LYP", "def2-SVP", "", 0, 1, WATER, options)
+            for role in esd_chain_roles("absorption")
+        ]
+        texts.append(esd_chain_spectrum_input(
+            "absorption", "B3LYP", "def2-SVP", "", 0, 1, WATER, options,
+            {"s0": "a.hess", "s1": "b.hess"},
+        ))
+        for text in texts:
+            self.assertIn("  nprocs 6", text)
+            self.assertIn("%maxcore 4000", text)
+
+
 class WholeInputTests(unittest.TestCase):
     def test_optimisation_input(self):
         text = input_text(

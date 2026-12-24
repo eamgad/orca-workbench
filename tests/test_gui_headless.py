@@ -236,6 +236,80 @@ class LogpJobTests(WindowTestCase):
             self.assertIn("! B3LYP def2-SVP Opt NumFreq D4", handle.read())
 
 
+class CoresTests(WindowTestCase):
+    """The core count: one control, every input, clamped to the machine."""
+
+    def test_the_control_starts_at_a_sane_number_and_shows_what_it_writes(self):
+        from orca_workbench.settings import cpu_count, default_cores, maxcore_for
+        self.assertEqual(self.window.cores_spin.value(), min(default_cores(),
+                                                             cpu_count()))
+        self.assertGreaterEqual(self.window.cores_spin.value(), 1)
+        hint = self.window.cores_hint.text()
+        self.assertIn("nprocs", hint)
+        self.assertIn(f"%maxcore {maxcore_for(self.window.cores_spin.value())}", hint)
+
+    def test_the_control_cannot_ask_for_more_cores_than_the_machine(self):
+        from orca_workbench.settings import cpu_count
+        self.assertEqual(self.window.cores_spin.maximum(), max(1, cpu_count()))
+
+    def test_a_remembered_count_from_a_bigger_machine_is_clamped_out_loud(self):
+        from PySide6.QtCore import QSettings
+        from orca_workbench.settings import KEY_CORES, cpu_count
+        settings = Settings(QSettings(os.path.join(self.folder, "big.ini"),
+                                      QSettings.IniFormat))
+        settings.set_value(KEY_CORES, max(1, cpu_count()) + 64)
+        window = MainWindow(settings)
+        try:
+            self.assertEqual(window.cores_spin.value(), max(1, cpu_count()))
+            self.assertIn("This machine has", window.cores_hint.text())
+        finally:
+            window.close()
+
+    def test_the_number_is_written_into_the_input_and_remembered(self):
+        self.load_water()
+        self.settings.set_orca_path(make_stub_executable())
+        self.window.cores_spin.setValue(1)
+        text = self.window.input_preview.toPlainText()
+        self.assertIn("%pal", text)
+        self.assertIn("  nprocs 1", text)
+        self.assertIn("%maxcore", text)
+        self.assertTrue(self.run_and_wait())
+        self.assertEqual(int(self.settings.value("job/cores", 0)), 1)
+
+    def test_every_input_of_a_chain_carries_the_block(self):
+        self.load_water()
+        self.settings.set_orca_path(make_stub_executable())
+        self.window.job_box.setCurrentIndex(
+            self.window.job_box.findData("esd_chain")
+        )
+        self.window._update_job_fields()
+        self.window.cores_spin.setValue(1)
+        self.assertTrue(self.run_and_wait())
+        inputs = sorted(n for n in os.listdir(self.folder) if n.endswith(".inp"))
+        self.assertEqual(len(inputs), 3, inputs)
+        for name in inputs:
+            with open(os.path.join(self.folder, name), encoding="utf-8") as handle:
+                text = handle.read()
+            self.assertIn("%pal", text, name)
+            self.assertIn("  nprocs 1", text, name)
+            self.assertIn("%maxcore", text, name)
+
+    def test_both_logp_inputs_carry_the_block(self):
+        self.load_water()
+        self.settings.set_orca_path(make_stub_executable())
+        self.window.job_box.setCurrentIndex(self.window.job_box.findData("logp"))
+        self.window._update_job_fields()
+        self.window.cores_spin.setValue(1)
+        self.assertTrue(self.run_and_wait())
+        inputs = sorted(n for n in os.listdir(self.folder) if n.endswith(".inp"))
+        self.assertEqual(len(inputs), 2, inputs)
+        for name in inputs:
+            with open(os.path.join(self.folder, name), encoding="utf-8") as handle:
+                text = handle.read()
+            self.assertIn("  nprocs 1", text, name)
+            self.assertIn("%maxcore", text, name)
+
+
 class EsdChainTests(WindowTestCase):
     """The ESD chain: Hessian steps, then the spectrum, from one snapshot."""
 
@@ -458,7 +532,11 @@ class FinishedJobTests(WindowTestCase):
         block = lines.index("%eprnmr")
         self.assertLess(closing, block)
         self.assertEqual(lines[-1], "end")
-        self.assertEqual([line for line in lines[:start] if line.startswith("%")], [])
+        # The only blocks before the coordinates are the parallel ones the
+        # Cores box writes; %eprnmr still has to come after them.
+        self.assertEqual([line for line in lines[:start]
+                          if line.startswith("%") and line not in ("%pal", "%maxcore 1593")
+                          and not line.startswith("%maxcore")], [])
 
     def test_input_file_on_disk_is_what_the_pane_shows(self):
         self.load_water()

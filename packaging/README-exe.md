@@ -1,4 +1,4 @@
-# ORCA Workbench 1.8.20
+# ORCA Workbench 1.8.21
 
 One file. Double-click `ORCAWorkbench.exe`. No Python needed.
 
@@ -36,6 +36,28 @@ A single window for running ORCA 7 jobs on a molecule you already have as an
   the input, and after a job the coordinates ORCA reports are sent over.
 - The window is bold throughout, and it opens at a size that fits the screen it
   launches on, remembering the size and place you leave it at.
+
+## New in 1.8.21: the core count is yours, and it reaches every input
+
+A **Cores** box beside charge and multiplicity. Every input the window writes
+carries
+
+```
+%pal
+  nprocs 8
+end
+%maxcore 6000
+```
+
+at the top, before the job's own blocks: a single job, each step of the ESD
+chain, and both solvent runs of the partition job. `%maxcore` is sized to the
+machine, four fifths of the RAM split across the processes, kept between 500 and
+6000 MB per process.
+
+It starts at every core up to eight, is remembered between sessions, and shows
+beside the box exactly what will be written. A remembered count from a bigger
+machine is clamped to this one's, and the box says so rather than clamping in
+silence; the box cannot be set above the machine's count.
 
 ## New in 1.8.20: the ESD chain in one entry
 

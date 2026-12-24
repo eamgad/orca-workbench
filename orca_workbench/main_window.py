@@ -91,9 +91,13 @@ from .runner import OrcaRunner, RunResult
 from .settings import (
     KEY_BASIS,
     KEY_CHARGE,
+    KEY_CORES,
     KEY_EXTRA,
     KEY_METHOD,
     KEY_MULTIPLICITY,
+    cpu_count,
+    default_cores,
+    maxcore_for,
     Settings,
     describe_tried,
     find_orca,
@@ -562,7 +566,19 @@ class MainWindow(QMainWindow):
         numbers.addSpacing(12)
         numbers.addWidget(QLabel("Multiplicity"))
         numbers.addWidget(self.mult_spin)
-        numbers.addStretch(1)
+        numbers.addSpacing(12)
+        self.cores_spin = QSpinBox()
+        self.cores_spin.setRange(1, max(1, cpu_count()))
+        self.cores_spin.setToolTip(
+            "How many cores ORCA may use. Every input this window writes gets "
+            "%pal nprocs with this number and a %maxcore sized to the machine."
+        )
+        numbers.addWidget(QLabel("Cores"))
+        numbers.addWidget(self.cores_spin)
+        self.cores_hint = QLabel("")
+        self.cores_hint.setObjectName("hint")
+        numbers.addSpacing(10)
+        numbers.addWidget(self.cores_hint, 1)
         form.addRow("", numbers)
 
         self.extra_edit = QLineEdit()
@@ -1015,6 +1031,13 @@ class MainWindow(QMainWindow):
             return fallback
         return stored
 
+    def _update_cores_hint(self) -> None:
+        """What the block will say, and why, beside the control."""
+        cores = self.cores_spin.value()
+        text = (f"%pal nprocs {cores}, %maxcore {maxcore_for(cores)} MB per process")
+        note = getattr(self, "_cores_note", "")
+        self.cores_hint.setText(f"{note} {text}".strip())
+
     def _restore_form(self) -> None:
         set_combo_text(self.method_box, self._remembered_keyword(KEY_METHOD, "B3LYP"))
         set_combo_text(self.basis_box, self._remembered_keyword(KEY_BASIS, "def2-SVP"))
@@ -1025,6 +1048,19 @@ class MainWindow(QMainWindow):
                 restore_real_text(box)
         self.charge_spin.setValue(int(self.settings.value(KEY_CHARGE, 0) or 0))
         self.mult_spin.setValue(int(self.settings.value(KEY_MULTIPLICITY, 1) or 1))
+        # A remembered core count from a bigger machine is clamped to this one,
+        # and the clamp is said out loud beside the box rather than applied in
+        # silence.
+        remembered = int(self.settings.value(KEY_CORES, default_cores()) or default_cores())
+        limit = max(1, cpu_count())
+        self._cores_note = ""
+        if remembered > limit:
+            remembered = limit
+            self._cores_note = f"This machine has {limit} cores, so it uses {limit}."
+        elif remembered < 1:
+            remembered = default_cores()
+        self.cores_spin.setValue(remembered)
+        self._update_cores_hint()
         self.extra_edit.setText(str(self.settings.value(KEY_EXTRA, "") or ""))
         self.job_box.currentIndexChanged.connect(self._update_job_fields)
         for widget in (
@@ -1054,7 +1090,9 @@ class MainWindow(QMainWindow):
             self.oniom_basis_edit.textChanged,
             self.total_charge_spin.valueChanged,
             self.total_mult_spin.valueChanged,
+            self.cores_spin.valueChanged,
             self.esd_spectrum_box.currentIndexChanged,
+            self.cores_spin.valueChanged,
             self.atom_model.layer_changed,
         ):
             signal.connect(self._refresh_preview)
@@ -1138,7 +1176,7 @@ class MainWindow(QMainWindow):
             self.gs_hessian_edit, self.es_hessian_edit, self.ts_hessian_edit,
             self.isc_i_hessian_edit, self.isc_f_hessian_edit, self.dele_edit,
             self.socme_re_edit, self.socme_im_edit, self.doht_check,
-            self.esd_spectrum_box,
+            self.esd_spectrum_box, self.cores_spin,
         ]
         state = {}
         for widget in widgets:
@@ -1167,7 +1205,7 @@ class MainWindow(QMainWindow):
             self.gs_hessian_edit, self.es_hessian_edit, self.ts_hessian_edit,
             self.isc_i_hessian_edit, self.isc_f_hessian_edit, self.dele_edit,
             self.socme_re_edit, self.socme_im_edit, self.doht_check,
-            self.esd_spectrum_box,
+            self.esd_spectrum_box, self.cores_spin,
         ]
         for widget in widgets:
             if id(widget) not in state:
@@ -1827,6 +1865,8 @@ class MainWindow(QMainWindow):
             excited_root=self.root_spin.value(),
             nuclei=[part for part in nuclei if part],
             hessian=self.hessian_check.isChecked(),
+            cores=self.cores_spin.value(),
+            maxcore=maxcore_for(self.cores_spin.value()),
             multiscale=self.multiscale_on(),
             qm_atoms=self.atom_model.qm_indices(),
             oniom_low_level=self.oniom_level_box.currentData(),
@@ -2017,6 +2057,7 @@ class MainWindow(QMainWindow):
             for solvent, text in logp_inputs(
                 job.method, job.basis, job.charge, job.multiplicity, job.atoms,
                 job.extra_keywords, comment=f"{kind.label} - {label}",
+                options=self.current_options(),
             ):
                 parts.append(
                     f"# === {solvent}: this file is written and run on its own ===\n{text}"
@@ -2299,6 +2340,7 @@ class MainWindow(QMainWindow):
         self.settings.set_value(KEY_CHARGE, job.charge)
         self.settings.set_value(KEY_MULTIPLICITY, job.multiplicity)
         self.settings.set_value(KEY_EXTRA, job.extra_keywords)
+        self.settings.set_value(KEY_CORES, self.cores_spin.value())
         self.settings.sync()
 
         self.log_view.clear()
@@ -2343,6 +2385,7 @@ class MainWindow(QMainWindow):
                 job.method, job.basis, job.charge, job.multiplicity, job.atoms,
                 job.extra_keywords,
                 comment=f"Octanol/water logP - {ascii_only(self.source_name or 'no file')}",
+                options=self.current_options(),
             )
         except InputError as error:
             self.show_problem(f"This job cannot run yet: {error}")
@@ -2390,6 +2433,7 @@ class MainWindow(QMainWindow):
         self.settings.set_value(KEY_CHARGE, job.charge)
         self.settings.set_value(KEY_MULTIPLICITY, job.multiplicity)
         self.settings.set_value(KEY_EXTRA, job.extra_keywords)
+        self.settings.set_value(KEY_CORES, self.cores_spin.value())
         self.settings.sync()
         self.log_view.clear()
         self.log_view.appendPlainText(
@@ -2623,6 +2667,7 @@ class MainWindow(QMainWindow):
         self.settings.set_value(KEY_CHARGE, job.charge)
         self.settings.set_value(KEY_MULTIPLICITY, job.multiplicity)
         self.settings.set_value(KEY_EXTRA, job.extra_keywords)
+        self.settings.set_value(KEY_CORES, self.cores_spin.value())
         self.settings.sync()
         self.log_view.clear()
         self.log_view.appendPlainText(

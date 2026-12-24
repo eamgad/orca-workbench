@@ -274,6 +274,11 @@ class JobOptions:
     excited_root: int = 1
     nuclei: list[str] = field(default_factory=lambda: ["all H { shift }", "all C { shift }"])
     hessian: bool = True
+    # How many cores, and how much memory each of them may use (MB). 0 means
+    # no %pal block, which is what the unit tests write; the window always sets
+    # both, so every input it writes carries them.
+    cores: int = 0
+    maxcore: int = 0
     # ONIOM2: the partition, and whether this job runs on it
     multiscale: bool = False
     qm_atoms: list[int] = field(default_factory=list)
@@ -345,7 +350,8 @@ LOGP_KEYWORDS = ("Opt", "NumFreq", "D4")
 
 def logp_inputs(method: str, basis: str, charge: int, multiplicity: int, atoms,
                 extra: str = "", comment: str = "",
-                solvents=LOGP_SOLVENTS) -> list[tuple[str, str]]:
+                solvents=LOGP_SOLVENTS,
+                options: "JobOptions | None" = None) -> list[tuple[str, str]]:
     """The two inputs for a partition job, one per solvent.
 
     Both are written here, from one set of arguments, so the two runs cannot
@@ -367,7 +373,12 @@ def logp_inputs(method: str, basis: str, charge: int, multiplicity: int, atoms,
         head = "! " + " ".join(
             part for part in (method.strip(), basis.strip(), *LOGP_KEYWORDS, tail) if part
         )
-        lines = [head, "", "%cpcm", "  smd true", f'  smdSolvent "{solvent}"', "end", ""]
+        lines = [head]
+        parallel = parallel_block(options or JobOptions())
+        if parallel:
+            lines.append("")
+            lines.extend(parallel)
+        lines.extend(["", "%cpcm", "  smd true", f'  smdSolvent "{solvent}"', "end", ""])
         if comment:
             for part in comment.splitlines():
                 lines.append("# " + part.strip())
@@ -503,6 +514,22 @@ def esd_chain_same_level(inputs) -> bool:
         else:
             return False
     return all(head == heads[0] for head in heads)
+
+
+def parallel_block(options: JobOptions) -> list[str]:
+    """The %pal block and the %maxcore line, or [] when no core count is set.
+
+    ORCA reads both before anything else, so they go at the top of the input,
+    ahead of the job's own blocks, and every input the window writes carries
+    them: one job, one chain step, one solvent run.
+    """
+    cores = int(options.cores or 0)
+    if cores < 1:
+        return []
+    lines = ["%pal", f"  nprocs {cores}", "end"]
+    if int(options.maxcore or 0) > 0:
+        lines.append(f"%maxcore {int(options.maxcore)}")
+    return lines
 
 
 def _irc_block(options: JobOptions) -> list[str]:
@@ -783,8 +810,13 @@ def input_text(job: JobType, method: str, basis: str, extra: str, charge: int,
     if not atoms:
         raise InputError("There is no geometry loaded, so there is nothing to run.")
     check_frequency_keywords(job, extra)
+    options = options or JobOptions()
     before, after = split_blocks(blocks_for(job, options, len(atoms)))
     lines = [keyword_line(job, method, basis, extra, options)]
+    parallel = parallel_block(options)
+    if parallel:
+        lines.append("")
+        lines.extend(parallel)
     if before:
         lines.append("")
         lines.extend(before)
