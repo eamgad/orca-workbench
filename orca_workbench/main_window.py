@@ -368,6 +368,11 @@ class MainWindow(QMainWindow):
         # The output the analysis views are describing: the file it came from,
         # when it was opened rather than run here.
         self._output_path = ""
+        # The files this run produced, in the order they were produced, and the
+        # form values it ran with: a saved report is written from these, not
+        # from the form as it stands when he clicks Save.
+        self._report_files: list[str] = []
+        self._report_header: dict = {}
         self.avogadro = AvogadroPane()
         self.avogadro_bridge = AvogadroBridge(self.settings, self)
         # The window's own 3D view, beside the Avogadro pane: Avogadro is a
@@ -895,12 +900,23 @@ class MainWindow(QMainWindow):
         open_input_action.triggered.connect(self.open_input_dialog)
         save_action = QAction("Save input &as…", self)
         save_action.triggered.connect(self.save_input_as)
+        self.save_report_action = QAction("Save &report…", self)
+        self.save_report_action.setToolTip(
+            "One text file for the run in this window: a short header, the "
+            "summary exactly as it stands, then every output file the run "
+            "produced, each after a line naming it."
+        )
+        self.save_report_action.setEnabled(False)
+        self.save_report_action.triggered.connect(self.save_report)
         quit_action = QAction("&Quit", self)
         quit_action.setShortcut(QKeySequence.Quit)
         quit_action.triggered.connect(self.close)
         for action in (open_action, open_output_action, paste_action,
                        open_input_action, save_action):
             file_menu.addAction(action)
+        file_menu.addAction(self.save_report_action)
+        self.summary.contentChanged.connect(self.save_report_action.setEnabled)
+        self.summary.save_button.clicked.connect(self.save_report)
         file_menu.addMenu(self.recent_menu)
         file_menu.addSeparator()
         file_menu.addAction(quit_action)
@@ -1267,6 +1283,8 @@ class MainWindow(QMainWindow):
         self._update_opened_controls()
         self._last_result = None
         self._output_path = ""
+        self._report_files = []
+        self._report_header = {}
         self._update_analysis_actions()
         self.log_view.clear()
         self._write_preview("")
@@ -1409,6 +1427,8 @@ class MainWindow(QMainWindow):
             elapsed_seconds=0.0, output_text=text, log_path=path,
         )
         self._output_path = path
+        self._report_files = [path] if os.path.exists(path) else []
+        self._snapshot_report_header(os.path.splitext(os.path.basename(path))[0])
         self.folder = os.path.dirname(os.path.abspath(path)) or self.folder
         self.settings.set_last_directory(self.folder)
 
@@ -2275,6 +2295,8 @@ class MainWindow(QMainWindow):
     def run_job(self) -> None:
         if self.runner.is_running():
             return
+        # A new run starts a new report: nothing from the last one carries over.
+        self._report_files = []
         if self.current_job_type().key == "logp":
             self._run_logp()
             return
@@ -2315,6 +2337,9 @@ class MainWindow(QMainWindow):
             return
 
         folder, input_path, log_path = self.job_paths()
+        self._snapshot_report_header(
+            os.path.splitext(os.path.basename(input_path))[0]
+        )
         try:
             os.makedirs(folder, exist_ok=True)
             if untouched:
@@ -2428,6 +2453,7 @@ class MainWindow(QMainWindow):
             "molecule": self.source_name or "no file",
             "atoms": len(self.atoms),
         }
+        self._snapshot_report_header(self._logp["report_base"])
         self.settings.set_value(KEY_METHOD, job.method.strip())
         self.settings.set_value(KEY_BASIS, job.basis.strip())
         self.settings.set_value(KEY_CHARGE, job.charge)
@@ -2487,6 +2513,7 @@ class MainWindow(QMainWindow):
         self._output_path = result.log_path or ""
         if result.log_path and os.path.exists(result.log_path):
             self._remember_output(result.log_path)
+        self._note_report_file(result.log_path)
         summary = orca_parser.summarize(result.output_text)
         thermochemistry = orca_parser.parse_thermochemistry(result.output_text)
         state["runs"][solvent]["gibbs"] = thermochemistry.gibbs
@@ -2571,6 +2598,7 @@ class MainWindow(QMainWindow):
         # it can be read later without the window. Written only here, after both
         # runs and the pairing check: a chain that stopped early leaves no file.
         saved = self._write_logp_report(state, octanol_run, water_run)
+        self._note_report_file(saved)
         if saved:
             rows.append(("Saved to", saved))
         self._logp = None
@@ -2662,6 +2690,7 @@ class MainWindow(QMainWindow):
             "s0_atoms": None,
             "total": len(roles) + 1,
         }
+        self._snapshot_report_header(self._chain["report_base"])
         self.settings.set_value(KEY_METHOD, job.method.strip())
         self.settings.set_value(KEY_BASIS, job.basis.strip())
         self.settings.set_value(KEY_CHARGE, job.charge)
@@ -2752,6 +2781,7 @@ class MainWindow(QMainWindow):
         self._output_path = result.log_path or ""
         if result.log_path and os.path.exists(result.log_path):
             self._remember_output(result.log_path)
+        self._note_report_file(result.log_path)
         summary = orca_parser.summarize(result.output_text)
         end_line = result.describe_end()
         step["output"] = result.output_text
@@ -2825,6 +2855,7 @@ class MainWindow(QMainWindow):
             step_outputs, step["job"], result.output_text, files
         )
         saved = self._write_esd_report(state, step, result, rows)
+        self._note_report_file(saved)
         if saved:
             rows = list(rows) + [("Saved to", saved)]
         self._chain = None
@@ -2926,6 +2957,106 @@ class MainWindow(QMainWindow):
         self.log_view.appendPlainText(f"--- logP result written to: {path}")
         return path
 
+    # ------------------------------------------------------------------
+    # the report he saves
+    # ------------------------------------------------------------------
+    def _snapshot_report_header(self, name: str) -> None:
+        """The form as it stands at the start of a run, for the saved report."""
+        try:
+            label = self.current_job_type().label
+        except InputError:
+            label = self.job_box.currentText()
+        options = self.current_options()
+        self._report_header = {
+            "name": name,
+            "job": label,
+            "method": self.method_box.currentText().strip(),
+            "basis": self.basis_box.currentText().strip(),
+            "extra": self.extra_edit.text().strip(),
+            "cores": int(getattr(options, "cores", 0) or 0),
+            "maxcore": int(getattr(options, "maxcore", 0) or 0),
+        }
+
+    def _note_report_file(self, path: str) -> None:
+        """Remember a file this run produced, in the order it was produced."""
+        if not path or not os.path.exists(path):
+            return
+        if path not in self._report_files:
+            self._report_files.append(path)
+
+    def report_text(self) -> str:
+        """The whole report: header, the summary as shown, then the outputs."""
+        header = self._report_header or {}
+        lines = ["ORCA Workbench report", "=====================", ""]
+
+        def row(title: str, value: str) -> None:
+            lines.append(f"{title:<15} {value}")
+
+        row("Job name", header.get("name") or "job")
+        row("Job type", header.get("job") or "not known")
+        row("Method", header.get("method") or "not set")
+        row("Basis", header.get("basis") or "not set")
+        row("Extra keywords", header.get("extra") or "none")
+        cores = int(header.get("cores") or 0)
+        if cores:
+            maxcore = int(header.get("maxcore") or 0)
+            row("Cores", f"{cores}  (%pal nprocs {cores} end, "
+                         f"%maxcore {maxcore} MB per process)")
+        row("Written", time.strftime("%Y-%m-%d %H:%M"))
+
+        lines.extend([
+            "",
+            "Summary, as the window shows it",
+            "-------------------------------",
+            self.summary.as_text(),
+            "",
+        ])
+        for path in self._report_files:
+            name = os.path.basename(path)
+            try:
+                with open(path, "r", encoding="utf-8", errors="replace") as handle:
+                    body = handle.read()
+            except OSError as error:
+                body = f"(this file could not be read: {error})"
+            lines.append(f"===== {name} =====")
+            lines.append(body.rstrip("\n"))
+            lines.append("")
+        return "\n".join(lines) + "\n"
+
+    def save_report(self) -> None:
+        """Save the run as one text file, beside the outputs he already has."""
+        if not self.summary.has_content():
+            return
+        folder = self.folder or self.settings.last_directory() or os.getcwd()
+        name = (self._report_header.get("name") or "job") + "_report.txt"
+        start = os.path.join(folder, name)
+        chosen, _chosen_filter = QFileDialog.getSaveFileName(
+            self, "Save report", start, "Text files (*.txt);;All files (*)"
+        )
+        if not chosen:
+            return
+        if os.path.exists(chosen):
+            answer = QMessageBox.question(
+                self,
+                "Replace this file?",
+                f"{os.path.basename(chosen)} is already in that folder. "
+                "Replace it?",
+                QMessageBox.Yes | QMessageBox.No,
+                QMessageBox.No,
+            )
+            if answer != QMessageBox.Yes:
+                return
+        text = self.report_text()
+        try:
+            with open(chosen, "w", encoding="utf-8") as handle:
+                handle.write(text)
+        except OSError as error:
+            problem = f"The report could not be written to {chosen}: {error}"
+            self.show_banner(problem)
+            self.log_view.appendPlainText(f"--- {problem}")
+            return
+        self.log_view.appendPlainText(f"--- report written to: {chosen}")
+
     def stop_job(self) -> None:
         if self.runner.is_running():
             self.state_label.setText("Stopping")
@@ -2977,6 +3108,7 @@ class MainWindow(QMainWindow):
         self._output_path = result.log_path or ""
         if result.log_path and os.path.exists(result.log_path):
             self._remember_output(result.log_path)
+        self._note_report_file(result.log_path)
         self._update_analysis_actions()
         self.run_action.setEnabled(True)
         self.stop_action.setEnabled(False)

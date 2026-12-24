@@ -1,4 +1,4 @@
-# ORCA Workbench 1.8.21
+# ORCA Workbench 1.8.22
 
 One file. Double-click `ORCAWorkbench.exe`. No Python needed.
 
@@ -18,7 +18,8 @@ A single window for running ORCA 7 jobs on a molecule you already have as an
   runs.
 - F5 runs it. ORCA's output streams into the window live, Shift+F5 stops it.
 - The summary reads the numbers out of the output, and each job type gets its
-  own rows.
+  own rows. **Save report…** writes the summary and every output file of the run
+  into one text file he can keep.
 - **Job → Output analysis** gives five views of the run that is loaded, each a
   sortable table rather than the log scrolled to a place.
 - The IR / Raman and NMR views draw the spectrum itself: broadening you control,
@@ -36,6 +37,21 @@ A single window for running ORCA 7 jobs on a molecule you already have as an
   the input, and after a job the coordinates ORCA reports are sent over.
 - The window is bold throughout, and it opens at a size that fits the screen it
   launches on, remembering the size and place you leave it at.
+
+## New in 1.8.22: one file to keep for the run
+
+**Save report…**, in the top right corner of the Summary pane and in
+**File → Save report…**, writes one text file for the run: a short header (job
+name, job type, method, basis, extra keywords, the cores it ran with, the date
+and time), then the summary exactly as the pane shows it, then every output file
+the run produced, each after a line naming it.
+
+For the octanol/water logP that is both solvent outputs and the `..._logp.txt`
+record; for an ESD chain it is every step's output in step order. The name
+offered is `<job name>_report.txt` in the run's folder, and an existing file is
+not replaced without asking. The button is enabled only when a finished run has
+left something in the summary. The files the window writes by itself are
+unchanged: this is an extra one he chooses.
 
 ## New in 1.8.21: the core count is yours, and it reaches every input
 

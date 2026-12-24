@@ -634,6 +634,54 @@ If ORCA is missing, or the run dies, the window says which path it tried and
 what the process returned (exit code, and the error line ORCA printed), and
 every value in the summary reads "not reported".
 
+## Saving the report
+
+**Save report…** sits in the top right corner of the Summary pane, and the same
+command is in **File → Save report…**. It is enabled only after a run has left
+something in the pane: while the window is idle, while a job is running, and
+after a run that never started, it is greyed out.
+
+It opens a Save dialog in the run's folder with the name
+`<job name>_report.txt`, and asks before replacing a file that is already there.
+One file, three parts, in this order:
+
+```
+ORCA Workbench report
+=====================
+
+Job name        alanine_logp
+Job type        Octanol/Water logP (SMD)
+Method          B3LYP
+Basis           def2-SVP
+Extra keywords  none
+Cores           8  (%pal nprocs 8 end, %maxcore 1500 MB per process)
+Written         2026-12-24 23:10
+
+Summary, as the window shows it
+-------------------------------
+Status: Terminated normally
+... every row, the job's own results, and the note, word for word ...
+
+===== alanine_logp_1-octanol.out =====
+... that file, whole ...
+===== alanine_logp_water.out =====
+... that file, whole ...
+===== alanine_logp.txt =====
+... that file, whole ...
+```
+
+- The header is the form as it stood when the run started, not as it stands
+  when Save is pressed, so editing the form afterwards cannot change what the
+  report says ran.
+- The summary part is `SummaryPanel.as_text()`, the same rows and the same
+  wording as the pane, so the file and the window cannot drift apart.
+- Every output the run produced follows, each after a line naming it: the single
+  `.out` for one job; both solvent outputs and the `..._logp.txt` record for the
+  partition job; every step's output in step order and the chain's record for
+  the ESD chain. Files that are not there are skipped, never faked.
+- Nothing else changes: the automatic `..._logp.txt` and chain record are still
+  written as before. The report is an extra file he asks for, not a replacement.
+
 ## Tests
 
 ```

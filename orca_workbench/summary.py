@@ -1,9 +1,10 @@
 """The summary panel: the few numbers that matter, or a plain 'not reported'."""
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
-    QFormLayout, QGroupBox, QLabel, QPlainTextEdit, QScrollArea, QVBoxLayout, QWidget,
+    QFormLayout, QGroupBox, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton,
+    QScrollArea, QVBoxLayout, QWidget,
 )
 
 from .parser import EH_TO_KCAL_MOL, Summary
@@ -23,14 +24,36 @@ ROWS = (
 class SummaryPanel(QGroupBox):
     """Read-only view of a parsed run. Every row says what the output said."""
 
+    # True once a run has left a summary in the pane, False when it is empty or
+    # running. The Save button and the File menu entry both follow it.
+    contentChanged = Signal(bool)
+
     def __init__(self, parent=None) -> None:
         super().__init__("Summary", parent)
         self._values: dict[str, QLabel] = {}
+        self._finished = False
+        self._geometry_label = "Final geometry"
 
         # A job with many result rows can be taller than the panel, so the
         # contents scroll rather than being cut off at the bottom.
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
+
+        # Save sits in the top right corner of the pane, where the summary
+        # starts, so the way to keep the result is beside the result.
+        top = QHBoxLayout()
+        top.setContentsMargins(6, 4, 6, 0)
+        top.addStretch(1)
+        self.save_button = QPushButton("Save report…")
+        self.save_button.setObjectName("saveReport")
+        self.save_button.setToolTip(
+            "Write one text file for this run: a short header, this summary "
+            "exactly as it stands, then every output file the run produced, "
+            "each after a line naming it."
+        )
+        self.save_button.setEnabled(False)
+        top.addWidget(self.save_button)
+        outer.addLayout(top)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QScrollArea.NoFrame)
@@ -92,6 +115,38 @@ class SummaryPanel(QGroupBox):
     def job_visible(self) -> bool:
         return self._job_box.isVisible() or not self._job_box.isHidden()
 
+    def has_content(self) -> bool:
+        """True when a run has left something in the pane worth saving."""
+        return self._finished
+
+    def as_text(self) -> str:
+        """The pane as plain text, in the order it is shown on screen.
+
+        This is what a saved report carries under the header: the same rows,
+        the same values, the same wording, and the same note, so the file and
+        the window cannot drift apart.
+        """
+        lines = [f"{title}: {self._values[key].text()}" for key, title in ROWS]
+        if self._job_rows:
+            lines.extend(["", "This job's results"])
+            for title, value in self._job_rows:
+                lines.append(f"{title.text()}: {value.text()}")
+            if self._geometry is not None:
+                lines.append(f"{self._geometry_label}:")
+                lines.append(self._geometry.toPlainText())
+        note = self._note.text().strip()
+        if note:
+            lines.extend(["", note])
+        return "\n".join(lines)
+
+    def _set_finished(self, finished: bool) -> None:
+        finished = bool(finished)
+        if finished == self._finished:
+            return
+        self._finished = finished
+        self.save_button.setEnabled(finished)
+        self.contentChanged.emit(finished)
+
     # -- writing -------------------------------------------------------
     def _set_status(self, text: str, tone: str) -> None:
         label = self._values["status"]
@@ -111,6 +166,7 @@ class SummaryPanel(QGroupBox):
             self._job_form.removeRow(0)
         self._job_rows = []
         self._geometry = None
+        self._geometry_label = "Final geometry"
         self._job_box.setVisible(False)
 
     def show_job_results(self, rows, geometry_text: str = "",
@@ -130,21 +186,24 @@ class SummaryPanel(QGroupBox):
             self._job_form.addRow(title_label, value_label)
             self._job_rows.append((title_label, value_label))
         if geometry_text:
+            self._geometry_label = text_label or "Final geometry"
             self._geometry = QPlainTextEdit()
             self._geometry.setReadOnly(True)
             self._geometry.setObjectName("summaryGeometry")
             self._geometry.setMaximumHeight(110)
             self._geometry.setPlainText(geometry_text)
-            self._job_form.addRow(QLabel(text_label or "Final geometry"), self._geometry)
+            self._job_form.addRow(QLabel(self._geometry_label), self._geometry)
         self._job_box.setVisible(bool(self._job_rows))
 
     def show_idle(self) -> None:
+        self._set_finished(False)
         self.clear_job_results()
         self._clear_values()
         self._set_status("No job has run yet.", "idle")
         self._note.setText("")
 
     def show_running(self) -> None:
+        self._set_finished(False)
         self.clear_job_results()
         self._clear_values()
         self._set_status("Running…", "running")
@@ -152,12 +211,14 @@ class SummaryPanel(QGroupBox):
 
     def show_problem(self, headline: str) -> None:
         """A run that never produced output: the reason, and nothing invented."""
+        self._set_finished(False)
         self.clear_job_results()
         self._clear_values()
         self._set_status(headline, "error")
         self._note.setText("")
 
     def show_summary(self, summary: Summary, end_line: str = "") -> None:
+        self._set_finished(True)
         if summary.terminated_normally:
             self._set_status("Terminated normally", "ok")
         elif summary.error_line:
