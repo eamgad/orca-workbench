@@ -53,6 +53,8 @@ jobs:
           if ($out -notmatch "massspec_m2=3[0-5](\.\d)?%") { throw "the isotope pattern is wrong" }
           if ($out -notmatch "stereo=LL") { throw "the stereochemistry view did not answer" }
           if ($out -notmatch "orbital_plot=[1-9]\d*px") { throw "the orbital isosurface did not draw" }
+          if ($out -notmatch "structure_plot=[1-9]\d*px") { throw "the 3D structure view did not draw" }
+          if ($out -notmatch "structure_bonds=2") { throw "the 3D structure view did not find water's bonds" }
           Write-Output "the window came up under the real Windows platform plugin"
 
       - name: Report the size

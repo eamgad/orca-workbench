@@ -1,14 +1,16 @@
 # ORCA Workbench
 
 A small desktop window for running ORCA jobs on a molecule you already have as
-an .xyz, .mol or .sdf file, with Avogadro 2 as the 3D view. It covers single points,
-optimisations, frequencies, IRC, scans, NMR shieldings, TDDFT and the ESD rate
-line, and it reads each job type's own results back out of the output.
+an .xyz, .mol or .sdf file, with a 3D structure view of its own and Avogadro 2
+beside it. It covers single points, optimisations, frequencies, IRC, scans, NMR
+shieldings, TDDFT and the ESD rate line, and it reads each job type's own results
+back out of the output.
 
 It opens a geometry, writes the ORCA input, runs the executable you point it at,
 streams ORCA's output into the window, and reads the important numbers back out
-of that output. The geometry can go to Avogadro and come back, so what you see
-in 3D is what ORCA is given.
+of that output. The structure can be turned in the window itself, with nothing
+installed, and it can also go to Avogadro and come back, so what you see in 3D
+is what ORCA is given.
 
 ![the window with a finished job and Avogadro's view](screenshot_avogadro_working.png)
 
@@ -154,7 +156,42 @@ refused, and the pane is left alone when they are.
 
 ![the input file as it is on disk, with what was taken and what was not](screenshot_input_file_dialog.png)
 
-### The 3D view
+### The 3D structure view
+
+The **3D structure** tab, beside the Avogadro pane, draws the molecule in the
+window itself: ball and stick, each atom a shaded sphere at a fraction of its van
+der Waals radius, each bond a stick split at the middle and coloured by the atom
+on each side. Bonds a file states (.mol, .sdf, PDB) are used as they are, double
+and triple bonds drawn as parallel sticks; a geometry that came without them
+(.xyz, pasted coordinates, an ORCA output) has them perceived from the distances
+against the covalent radii. Nothing external is launched, nothing has to be
+installed, and it is CPU painting, so no OpenGL context can fail.
+
+- **Drag** turns the molecule; the vertical drag tilts it up and down.
+- **Wheel** zooms between a fifth and eight times.
+- **Shift-drag**, **middle-drag** or **right-drag** moves it about the view.
+- **Reset view** (or a double-click on the view) puts the angle, the size and the
+  position back.
+- **Background...** sets the colour behind the molecule, from the view itself.
+  The default is a dark slate that keeps grey carbon and white hydrogen readable;
+  a light colour works too, and the far side of the molecule is then dimmed
+  towards black rather than towards the background. The choice is remembered
+  between sessions.
+- **Open larger...** gives the same molecule its own resizable window, with
+  **Save PNG...** for a picture at twice the size on screen. Both views share one
+  camera, so the angle is the same in each.
+
+The view follows the window: it shows whatever geometry is loaded, and after a
+finished run it switches to the geometry ORCA reported in the output, which for
+an optimisation is the geometry the run ended on rather than the one it started
+from. The status line says which of the two is on screen, and the button beside
+it goes back to the other one.
+
+![the 3D structure view](screenshot_structure_3d.png)
+
+![the same molecule in its own window](screenshot_structure_3d_window.png)
+
+### The Avogadro pane
 
 **Open Avogadro** starts an Avogadro 2 of the window's own, on its own socket
 name (`orca-workbench` by default), and connects to it. Your own Avogadro
@@ -494,7 +531,8 @@ orca_workbench/
   app.py             application setup, style, entry point
   main_window.py     the window: geometry, form, input pane, log, summary
   summary.py         the summary panel
-  avogadro_pane.py   the 3D pane: buttons, status, the picture
+  structure_view.py  the 3D structure view: bonds, camera, painting, background
+  avogadro_pane.py   the Avogadro pane: buttons, status, the picture
   avogadro_bridge.py starting Avogadro, sending, reading back, rendering
   avogadro_rpc.py    the JSON-RPC client over the local socket
   dialogs.py         paste-geometry and programs dialogs
@@ -511,12 +549,15 @@ tests/
   fake_avogadro.py       the stand-in Avogadro peer
   run_avogadro_headless.sh  run a real Avogadro with no display
   test_parser.py         parser, geometry and input tests
+  test_structure_view.py the 3D structure view: bonds, camera, background
   test_gui_headless.py   end-to-end window tests
   test_avogadro_rpc.py   the socket protocol
   test_avogadro_pane.py  the 3D pane against the fake peer
   test_avogadro_real.py  the 3D pane against a real Avogadro (opt-in)
   make_screenshots.py    renders the screenshots
+  make_structure_shots.py  the 3D structure view's screenshots
   data/water.xyz
+  data/caffeine.sdf
 ```
 
 ## Known limits
@@ -527,6 +568,10 @@ tests/
 - The Avogadro socket transport for Windows named pipes is written and unit
   tested for its logic, but has not been run on Windows: everything here was
   exercised on Linux against Avogadro 2.1.0.
-- The 3D pane is a picture of Avogadro's view, not a live embedded viewport.
-  Avogadro's own window is where you rotate and edit.
+- The Avogadro pane is a picture of Avogadro's view, not a live embedded
+  viewport. Avogadro's own window is where you rotate and edit; the **3D
+  structure** tab is the one that turns inside this window.
+- The 3D structure view perceives single bonds only: a distance cannot tell a
+  double bond from a single one. Bond orders are drawn when the file states
+  them.
 - The window has not been packaged with PyInstaller yet.

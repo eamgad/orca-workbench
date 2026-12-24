@@ -246,6 +246,27 @@ def selftest(argv: list[str] | None = None) -> int:
         if orbital_image.pixelColor(x, y).lightness() < 250
     )
 
+    # The 3D structure view is new in 1.8.14: it projects, lights and paints the
+    # molecule with numpy and QPainter and nothing else, so a frozen build that
+    # lost numpy has to fail here rather than on his click.
+    from .structure_view import StructureCanvas
+
+    structure_canvas = StructureCanvas()
+    structure_canvas.resize(420, 340)
+    structure_canvas.set_geometry(
+        parse_geometry(
+            "3\nwater\nO 0 0 0.1173\nH 0 0.7572 -0.4692\nH 0 -0.7572 -0.4692\n"
+        )
+    )
+    structure_image = structure_canvas.render_image(420, 340)
+    structure_ink = sum(
+        1
+        for y in range(0, structure_image.height(), 3)
+        for x in range(0, structure_image.width(), 3)
+        if structure_image.pixelColor(x, y).lightness() > 40
+    )
+    structure_bonds = structure_canvas.bond_count()
+
     # RDKit ships inside the exe from 1.6.0, and its data files are easy to
     # leave out of a frozen build: compute a real descriptor set here, on a
     # geometry with no bonds so the perception path is covered too, so a
@@ -332,6 +353,8 @@ def selftest(argv: list[str] | None = None) -> int:
         f"descriptor_formula={formula or descriptor_problem[:24] or 'none'}",
         f"massspec_m2={mass_m2}%",
         f"stereo={stereo_result}",
+        f"structure_plot={structure_ink}px",
+        f"structure_bonds={structure_bonds}",
     ]
     print("SELFTEST OK | " + " | ".join(parts))
     window.close()

@@ -26,8 +26,13 @@ KEY_CHARGE = "job/charge"
 KEY_MULTIPLICITY = "job/multiplicity"
 KEY_AVOGADRO_PATH = "avogadro/executable"
 KEY_AVOGADRO_SOCKET = "avogadro/socket_name"
+KEY_STRUCTURE_BACKGROUND = "structure/background"
 KEY_WINDOW_SIZE = "window/size"
 KEY_WINDOW_POSITION = "window/position"
+
+# The 3D structure view's background: a dark slate that keeps every element
+# readable, including the grey carbon and the white hydrogen.
+DEFAULT_STRUCTURE_BACKGROUND = "#1b1f27"
 
 # Avogadro listens on this name for this window, so it never disturbs an
 # Avogadro session the user already has open.
@@ -226,6 +231,16 @@ class Settings:
 
     def set_window_position(self, position) -> None:
         self._settings.setValue(KEY_WINDOW_POSITION, position)
+
+    def structure_background(self) -> str:
+        """The colour behind the 3D structure, as #rrggbb."""
+        name = str(self._settings.value(KEY_STRUCTURE_BACKGROUND, "") or "")
+        return name or DEFAULT_STRUCTURE_BACKGROUND
+
+    def set_structure_background(self, name: str) -> None:
+        self._settings.setValue(KEY_STRUCTURE_BACKGROUND,
+                                name or DEFAULT_STRUCTURE_BACKGROUND)
+        self._settings.sync()
 
     def last_directory(self) -> str:
         return str(self._settings.value(KEY_LAST_DIR, "") or "")

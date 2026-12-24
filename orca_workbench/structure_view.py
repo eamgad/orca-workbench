@@ -1,0 +1,919 @@
+"""The structure in 3D, drawn in the window, with no other program.
+
+Avogadro is a separate program with its own viewport, so a window can only show
+a picture of what it draws, and turning the molecule means going to Avogadro's
+window and asking for a new picture. This module is the other way: the atoms and
+bonds are projected, lit and painted here, on the CPU, so a drag turns the
+molecule straight away and nothing has to be installed for it to work.
+
+The drawing is ball and stick. Every atom is a shaded sphere sized from its van
+der Waals radius, every bond a cylinder between two atoms, split at the middle
+and coloured by the atom on each side. Bonds a file states (.mol, .sdf, PDB) are
+used as they are, double and triple bonds drawn as parallel sticks; a geometry
+that came without bonds (.xyz, pasted coordinates, an ORCA output) has them
+perceived from the distances, which is what every viewer does with a bare set of
+coordinates.
+
+The camera is a turntable: left-drag turns the molecule about the screen's own
+axes, shift-drag, middle-drag or right-drag pans it, the wheel zooms, and
+double-click or Reset view puts it back where it started.
+"""
+from __future__ import annotations
+
+import math
+import os
+from dataclasses import dataclass
+
+import numpy as np
+from PySide6.QtCore import QPointF, Qt, Signal
+from PySide6.QtGui import (
+    QColor,
+    QImage,
+    QLinearGradient,
+    QPainter,
+    QPen,
+    QRadialGradient,
+)
+from PySide6.QtWidgets import (
+    QColorDialog,
+    QDialog,
+    QFileDialog,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QSizePolicy,
+    QVBoxLayout,
+    QWidget,
+)
+
+from .geometry import Atom
+
+# A dark slate keeps every element readable on it, grey carbon included. The
+# colour can be changed from the view itself and is remembered (settings.py).
+DEFAULT_BACKGROUND = "#1b1f27"
+HINT_ON_DARK = QColor(148, 156, 168)
+HINT_ON_LIGHT = QColor(62, 68, 78)
+
+DEFAULT_YAW = 0.55
+DEFAULT_PITCH = 0.32
+
+# How big the balls are, as a fraction of the element's van der Waals radius.
+# A quarter keeps the sticks visible between them, which is what a ball and
+# stick picture is for.
+BALL_SCALE = 0.27
+# Radius of a stick, in Angstrom.
+BOND_RADIUS = 0.105
+
+# Two atoms are bonded when they are closer than this many times the sum of
+# their covalent radii. 1.30 is the usual tolerance: it catches every normal
+# single bond and leaves a hydrogen bond (about 1.8 A for O-H...O) alone.
+BOND_TOLERANCE = 1.30
+MIN_BOND_LENGTH = 0.40
+
+ZOOM_MIN = 0.20
+ZOOM_MAX = 8.00
+PAN_LIMIT = 4000.0
+
+
+@dataclass(frozen=True)
+class ElementStyle:
+    """How one element is coloured and how big it is."""
+
+    colour: tuple[int, int, int]
+    covalent: float   # Angstrom, decides what is bonded to what
+    vdw: float        # Angstrom, decides how big the ball is
+
+
+# Jmol's colours, which is what most viewers show and what a chemist expects to
+# see: oxygen red, nitrogen blue, sulphur yellow, carbon grey rather than black
+# so it stays visible on a dark background.
+ELEMENTS: dict[str, ElementStyle] = {
+    "H": ElementStyle((255, 255, 255), 0.31, 1.20),
+    "He": ElementStyle((217, 255, 255), 0.28, 1.40),
+    "Li": ElementStyle((204, 128, 255), 1.28, 1.82),
+    "Be": ElementStyle((194, 255, 0), 0.96, 1.53),
+    "B": ElementStyle((255, 181, 181), 0.84, 1.92),
+    "C": ElementStyle((144, 144, 144), 0.76, 1.70),
+    "N": ElementStyle((48, 80, 248), 0.71, 1.55),
+    "O": ElementStyle((255, 13, 13), 0.66, 1.52),
+    "F": ElementStyle((144, 224, 80), 0.57, 1.47),
+    "Ne": ElementStyle((179, 227, 245), 0.58, 1.54),
+    "Na": ElementStyle((171, 92, 242), 1.66, 2.27),
+    "Mg": ElementStyle((138, 255, 0), 1.41, 1.73),
+    "Al": ElementStyle((191, 166, 166), 1.21, 1.84),
+    "Si": ElementStyle((240, 200, 160), 1.11, 2.10),
+    "P": ElementStyle((255, 128, 0), 1.07, 1.80),
+    "S": ElementStyle((255, 255, 48), 1.05, 1.80),
+    "Cl": ElementStyle((31, 240, 31), 1.02, 1.75),
+    "Ar": ElementStyle((128, 209, 227), 1.06, 1.88),
+    "K": ElementStyle((143, 64, 212), 2.03, 2.75),
+    "Ca": ElementStyle((61, 255, 0), 1.76, 2.31),
+    "Ti": ElementStyle((191, 194, 199), 1.60, 2.15),
+    "Mn": ElementStyle((156, 122, 199), 1.39, 2.05),
+    "Fe": ElementStyle((224, 102, 51), 1.32, 2.00),
+    "Co": ElementStyle((240, 144, 160), 1.26, 2.00),
+    "Ni": ElementStyle((80, 208, 80), 1.24, 1.63),
+    "Cu": ElementStyle((200, 128, 51), 1.32, 1.40),
+    "Zn": ElementStyle((125, 128, 176), 1.22, 1.39),
+    "As": ElementStyle((189, 128, 227), 1.19, 1.85),
+    "Se": ElementStyle((255, 161, 0), 1.20, 1.90),
+    "Br": ElementStyle((166, 41, 41), 1.20, 1.85),
+    "Mo": ElementStyle((84, 181, 181), 1.54, 2.10),
+    "Ag": ElementStyle((192, 192, 192), 1.45, 1.72),
+    "I": ElementStyle((148, 0, 148), 1.39, 1.98),
+    "Au": ElementStyle((255, 209, 35), 1.36, 1.66),
+    "Hg": ElementStyle((184, 184, 208), 1.32, 1.55),
+    "Pb": ElementStyle((87, 89, 97), 1.46, 2.02),
+}
+
+UNKNOWN = ElementStyle((205, 125, 205), 0.80, 1.80)
+
+
+def element_style(symbol: str) -> ElementStyle:
+    """The style for an element symbol, with a plain default for the rest."""
+    return ELEMENTS.get(symbol, UNKNOWN)
+
+
+def covalent_radius(symbol: str) -> float:
+    return element_style(symbol).covalent
+
+
+def perceive_bonds(
+    atoms: list[Atom],
+    tolerance: float = BOND_TOLERANCE,
+    minimum: float = MIN_BOND_LENGTH,
+) -> tuple[tuple[int, int, int], ...]:
+    """Bonds from the distances alone, as (first, second, order) from zero.
+
+    A bond is a pair closer than ``tolerance`` times the sum of the two covalent
+    radii, and further apart than ``minimum`` so that two atoms sitting on top
+    of each other (a bad file) do not become a bond of length zero. Every bond
+    found this way is a single bond: distances cannot tell a double bond from a
+    single one, and guessing would be worse than saying nothing.
+    """
+    count = len(atoms)
+    if count < 2:
+        return ()
+    coordinates = np.array([[atom.x, atom.y, atom.z] for atom in atoms], dtype=float)
+    radii = np.array([covalent_radius(atom.symbol) for atom in atoms], dtype=float)
+    limits = tolerance * (radii[:, None] + radii[None, :])
+    found: list[tuple[int, int, int]] = []
+    # In blocks of rows, so a 5000-atom protein does not build a 5000x5000x3
+    # difference array in one go.
+    for start in range(0, count, 256):
+        stop = min(start + 256, count)
+        difference = coordinates[start:stop, None, :] - coordinates[None, :, :]
+        distance = np.sqrt(np.einsum("ijk,ijk->ij", difference, difference))
+        close = (distance <= limits[start:stop]) & (distance > minimum)
+        rows, columns = np.nonzero(close)
+        for row, column in zip(rows.tolist(), columns.tolist()):
+            first = start + row
+            if column > first:
+                found.append((first, column, 1))
+    return tuple(found)
+
+
+@dataclass
+class Camera:
+    """Turntable angles, a zoom and a pan, all in the widget's own units."""
+
+    yaw: float = DEFAULT_YAW
+    pitch: float = DEFAULT_PITCH
+    zoom: float = 1.0
+    pan_x: float = 0.0
+    pan_y: float = 0.0
+
+    def rotation(self) -> np.ndarray:
+        cy, sy = math.cos(self.yaw), math.sin(self.yaw)
+        cp, sp = math.cos(self.pitch), math.sin(self.pitch)
+        yaw = np.array([[cy, 0.0, sy], [0.0, 1.0, 0.0], [-sy, 0.0, cy]])
+        pitch = np.array([[1.0, 0.0, 0.0], [0.0, cp, -sp], [0.0, sp, cp]])
+        return pitch @ yaw
+
+    def reset(self) -> None:
+        self.yaw = DEFAULT_YAW
+        self.pitch = DEFAULT_PITCH
+        self.zoom = 1.0
+        self.pan_x = 0.0
+        self.pan_y = 0.0
+
+
+def _mix(colour: QColor, other: QColor, amount: float) -> QColor:
+    """``colour`` moved ``amount`` of the way towards ``other``."""
+    return QColor(
+        int(round(colour.red() + (other.red() - colour.red()) * amount)),
+        int(round(colour.green() + (other.green() - colour.green()) * amount)),
+        int(round(colour.blue() + (other.blue() - colour.blue()) * amount)),
+    )
+
+
+WHITE = QColor(255, 255, 255)
+BLACK = QColor(0, 0, 0)
+
+
+def describe_geometry(count: int, bonds: int, source: str) -> str:
+    """One line: how many atoms, how many bonds, and where the bonds came from."""
+    atoms = f"{count} atom" if count == 1 else f"{count} atoms"
+    if bonds == 0:
+        sticks = "no bonds found"
+    else:
+        sticks = f"{bonds} bond" if bonds == 1 else f"{bonds} bonds"
+        if source == "distances":
+            sticks += ", from the distances"
+    return f"{atoms}, {sticks}"
+
+
+class StructureCanvas(QWidget):
+    """The molecule itself: painted here, turned with the mouse."""
+
+    view_changed = Signal()
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.camera = Camera()
+        self.background = QColor(DEFAULT_BACKGROUND)
+        self.atoms: list[Atom] = []
+        self.bonds: tuple[tuple[int, int, int], ...] = ()
+        self.bond_source = "none"
+        self.hint = "No geometry loaded yet."
+        self.setMinimumSize(240, 200)
+        self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        self.setCursor(Qt.CursorShape.OpenHandCursor)
+        self._drag_from: QPointF | None = None
+        self._drag_mode = "rotate"
+        self._dragging = False
+        self.last_render_ms = 0.0
+        self._image = QImage()
+
+    # -- the geometry --------------------------------------------------
+    def set_geometry(self, atoms, bonds=None, perceive: bool = True) -> None:
+        """Show these atoms; bonds come from the file, or from the distances."""
+        self.atoms = list(atoms or [])
+        stated = tuple(
+            (int(first), int(second), int(order) if int(order) in (1, 2, 3) else 1)
+            for first, second, order in (bonds or ())
+            if 0 <= int(first) < len(self.atoms) and 0 <= int(second) < len(self.atoms)
+            and int(first) != int(second)
+        )
+        if stated:
+            self.bonds = stated
+            self.bond_source = "file"
+        elif perceive and len(self.atoms) > 1:
+            self.bonds = perceive_bonds(self.atoms)
+            self.bond_source = "distances"
+        else:
+            self.bonds = ()
+            self.bond_source = "none"
+        self.update()
+
+    def clear(self) -> None:
+        self.atoms = []
+        self.bonds = ()
+        self.bond_source = "none"
+        self.update()
+
+    @property
+    def has_geometry(self) -> bool:
+        return bool(self.atoms)
+
+    def bond_count(self) -> int:
+        return len(self.bonds)
+
+    def reset_view(self) -> None:
+        self.camera.reset()
+        self.update()
+        self.view_changed.emit()
+
+    def set_background(self, colour) -> None:
+        """The colour behind the molecule."""
+        colour = QColor(colour)
+        if not colour.isValid():
+            return
+        self.background = colour
+        self.update()
+
+    @property
+    def hint_colour(self) -> QColor:
+        """Grey text that can be read on whatever colour is behind it."""
+        if self.background.lightness() < 128:
+            return HINT_ON_DARK
+        return HINT_ON_LIGHT
+
+    # -- the camera ----------------------------------------------------
+    def _frame(self) -> tuple[np.ndarray, float]:
+        coordinates = np.array(
+            [[atom.x, atom.y, atom.z] for atom in self.atoms], dtype=float
+        )
+        low = coordinates.min(axis=0)
+        high = coordinates.max(axis=0)
+        centre = (low + high) / 2.0
+        radius = float(np.linalg.norm(coordinates - centre, axis=1).max())
+        return centre, max(radius, 0.8)
+
+    def _project(self, width: int, height: int):
+        """Screen positions, depths and the scale factor of every atom."""
+        centre, radius = self._frame()
+        rotation = self.camera.rotation()
+        scale = (min(width, height) * 0.46) / max(radius, 1e-6) * self.camera.zoom
+        distance = 4.0 * max(radius, 1e-6)
+        coordinates = np.array(
+            [[atom.x, atom.y, atom.z] for atom in self.atoms], dtype=float
+        )
+        local = (coordinates - centre) @ rotation.T
+        depth = local[:, 2] + distance
+        depth = np.maximum(depth, 1e-3)
+        factor = scale * distance / depth
+        screen = np.stack(
+            [
+                width / 2.0 + local[:, 0] * factor + self.camera.pan_x,
+                height / 2.0 - local[:, 1] * factor + self.camera.pan_y,
+            ],
+            axis=1,
+        )
+        return screen, depth, factor
+
+    # -- painting ------------------------------------------------------
+    def render_image(self, width: int, height: int, supersample: int = 1,
+                     fast: bool = False) -> QImage:
+        """Paint the molecule at a given size, for the widget or for saving."""
+        w = max(1, int(width))
+        h = max(1, int(height))
+        ss = max(1, int(supersample))
+        image = QImage(w * ss, h * ss, QImage.Format.Format_ARGB32)
+        painter = QPainter(image)
+        try:
+            self._paint(painter, w * ss, h * ss, fast=fast)
+        finally:
+            painter.end()
+        if ss > 1:
+            image = image.scaled(
+                w, h, Qt.AspectRatioMode.IgnoreAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+        return image
+
+    def _paint(self, painter: QPainter, width: int, height: int,
+               fast: bool = False) -> None:
+        # The colour chosen is the colour in the middle of the view; the
+        # gradient is a shade above and below it, which is what stops a flat
+        # fill looking like a hole in the window.
+        shade = QLinearGradient(0, 0, 0, height)
+        shade.setColorAt(0.0, _mix(self.background, WHITE, 0.06))
+        shade.setColorAt(1.0, _mix(self.background, BLACK, 0.22))
+        painter.fillRect(0, 0, width, height, shade)
+        if not self.atoms:
+            painter.setPen(QPen(self.hint_colour))
+            painter.drawText(
+                int(width * 0.1), int(height * 0.4), int(width * 0.8),
+                int(height * 0.2),
+                Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap,
+                self.hint,
+            )
+            return
+
+        screen, depth, factor = self._project(width, height)
+        spread = float(depth.max() - depth.min())
+        fade = (depth - depth.min()) / spread if spread > 1e-6 else np.zeros_like(depth)
+        radii = np.array(
+            [element_style(atom.symbol).vdw * BALL_SCALE * factor[i]
+             for i, atom in enumerate(self.atoms)],
+            dtype=float,
+        )
+
+        items: list[tuple[float, int, object]] = []
+        for first, second, order in self.bonds:
+            for segment in self._bond_segments(
+                    screen, depth, factor, fade, first, second, order):
+                items.append((segment[0], 0, segment[1:]))
+        for index in range(len(self.atoms)):
+            items.append((float(depth[index]), 1, index))
+        # Farthest first, so nearer things paint over them. Each half of a bond
+        # is placed at the depth of the atom it belongs to, and bonds sort
+        # before atoms at the same depth, so a stick always goes down before the
+        # ball it runs into and never lies over it. Sorting each half on its own
+        # midpoint instead would put a stick in front of the far atom's ball,
+        # because half a bond towards a nearer atom really is nearer than the
+        # atom it starts at.
+        items.sort(key=lambda item: (-item[0], item[1]))
+
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        for _, kind, payload in items:
+            if kind == 0:
+                start, end, colour, width = payload
+                self._cylinder(painter, start, end, width, colour, fast)
+            else:
+                self._paint_atom(painter, screen, fade, radii, payload, fast)
+
+    def _atom_colour(self, index: int, fade: float) -> QColor:
+        style = element_style(self.atoms[index].symbol)
+        base = QColor(*style.colour)
+        # Depth cue: the far side of the molecule is dimmed towards the
+        # background, which is what makes a flat picture read as a solid one.
+        dim = 0.74 + 0.26 * (1.0 - float(fade))
+        # The far side of the molecule is dimmed, and what it is dimmed towards
+        # depends on what is behind it: towards a dark background on dark, but
+        # towards black on a light one, where fading towards the background
+        # would wash the white hydrogen out of sight.
+        if self.background.lightness() < 128:
+            return _mix(base, self.background, 1.0 - dim)
+        return _mix(base, BLACK, (1.0 - dim) * 0.85)
+
+    def _paint_atom(self, painter, screen, fade, radii, index, fast) -> None:
+        x, y = float(screen[index][0]), float(screen[index][1])
+        radius = float(radii[index])
+        if radius < 0.8:
+            radius = 0.8
+        colour = self._atom_colour(index, fade[index])
+        if radius < 2.0 or fast:
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(colour)
+            painter.drawEllipse(QPointF(x, y), radius, radius)
+            return
+        light = _mix(colour, WHITE, 0.80)
+        dark = _mix(colour, BLACK, 0.66)
+        gradient = QRadialGradient(x - radius * 0.33, y - radius * 0.35, radius * 1.18)
+        gradient.setColorAt(0.0, light)
+        gradient.setColorAt(0.36, colour)
+        gradient.setColorAt(1.0, dark)
+        painter.setPen(QPen(_mix(colour, BLACK, 0.55), 1.0))
+        painter.setBrush(gradient)
+        painter.drawEllipse(QPointF(x, y), radius, radius)
+
+    def _bond_segments(self, screen, depth, factor, fade,
+                       first, second, order) -> list[tuple]:
+        """The sticks of one bond, each half its own segment and depth.
+
+        A bond is split at its middle and coloured by the atom on each side, so
+        it reads as two atoms sharing a pair of electrons rather than as a line
+        drawn between two dots.
+        """
+        ax, ay = float(screen[first][0]), float(screen[first][1])
+        bx, by = float(screen[second][0]), float(screen[second][1])
+        dx, dy = bx - ax, by - ay
+        length = math.hypot(dx, dy)
+        if length < 0.5:
+            return []
+        px, py = -dy / length, dx / length
+        mean_factor = (float(factor[first]) + float(factor[second])) / 2.0
+        width = max(1.4, 2.0 * BOND_RADIUS * mean_factor)
+        middle_x = (ax + bx) / 2.0
+        middle_y = (ay + by) / 2.0
+        mean_fade = (float(fade[first]) + float(fade[second])) / 2.0
+        colour_first = self._atom_colour(first, mean_fade)
+        colour_second = self._atom_colour(second, mean_fade)
+        if order == 2:
+            width *= 0.58
+            offsets = (-0.5 * width * 1.45, 0.5 * width * 1.45)
+        elif order >= 3:
+            width *= 0.52
+            offsets = (-width * 1.45, 0.0, width * 1.45)
+        else:
+            offsets = (0.0,)
+        segments: list[tuple] = []
+        for offset in offsets:
+            ox, oy = px * offset, py * offset
+            start = QPointF(ax + ox, ay + oy)
+            middle = QPointF(middle_x + ox, middle_y + oy)
+            end = QPointF(bx + ox, by + oy)
+            segments.append((float(depth[first]), start, middle,
+                             colour_first, width))
+            segments.append((float(depth[second]), middle, end,
+                             colour_second, width))
+        return segments
+
+    def _cylinder(self, painter, start: QPointF, end: QPointF, width: float,
+                  colour: QColor, fast: bool) -> None:
+        """One stick: a dark edge, the colour, and a highlight along the top.
+
+        Three strokes rather than a gradient because a pen is a rectangle, and
+        a lit cylinder is the thing that stops a bond looking like a drawn line.
+        """
+        dark = _mix(colour, BLACK, 0.50)
+        painter.setPen(QPen(dark, width, Qt.PenStyle.SolidLine,
+                            Qt.PenCapStyle.RoundCap))
+        painter.drawLine(start, end)
+        painter.setPen(QPen(colour, width * 0.74, Qt.PenStyle.SolidLine,
+                            Qt.PenCapStyle.RoundCap))
+        painter.drawLine(start, end)
+        if fast or width < 2.6:
+            return
+        dx = end.x() - start.x()
+        dy = end.y() - start.y()
+        length = math.hypot(dx, dy)
+        if length < 1e-6:
+            return
+        # The light comes from the upper left, so the highlight sits on the
+        # side of the stick that faces it.
+        nx, ny = -dy / length, dx / length
+        if nx * -0.7 + ny * -0.7 < 0:
+            nx, ny = -nx, -ny
+        shift = width * 0.20
+        light = _mix(colour, WHITE, 0.34)
+        painter.setPen(QPen(light, width * 0.26, Qt.PenStyle.SolidLine,
+                            Qt.PenCapStyle.RoundCap))
+        painter.drawLine(
+            QPointF(start.x() + nx * shift, start.y() + ny * shift),
+            QPointF(end.x() + nx * shift, end.y() + ny * shift),
+        )
+
+    def paintEvent(self, event) -> None:  # noqa: N802 - Qt's name
+        import time
+
+        started = time.monotonic()
+        image = self.render_image(self.width(), self.height(), fast=self._dragging)
+        self.last_render_ms = (time.monotonic() - started) * 1000.0
+        self._image = image
+        painter = QPainter(self)
+        painter.drawImage(0, 0, image)
+        painter.end()
+
+    # -- interaction ---------------------------------------------------
+    def mousePressEvent(self, event) -> None:  # noqa: N802 - Qt's name
+        self._drag_from = event.position()
+        modifiers = event.modifiers()
+        pans = (
+            event.button() in (Qt.MouseButton.MiddleButton, Qt.MouseButton.RightButton)
+            or bool(modifiers & Qt.KeyboardModifier.ShiftModifier)
+        )
+        self._drag_mode = "pan" if pans else "rotate"
+        self._dragging = True
+        self.setCursor(Qt.CursorShape.ClosedHandCursor)
+        self.update()
+
+    def mouseMoveEvent(self, event) -> None:  # noqa: N802 - Qt's name
+        if self._drag_from is None:
+            return
+        point = event.position()
+        dx = point.x() - self._drag_from.x()
+        dy = point.y() - self._drag_from.y()
+        self._drag_from = point
+        if self._drag_mode == "pan":
+            self.camera.pan_x = max(-PAN_LIMIT, min(PAN_LIMIT, self.camera.pan_x + dx))
+            self.camera.pan_y = max(-PAN_LIMIT, min(PAN_LIMIT, self.camera.pan_y + dy))
+        else:
+            self.camera.yaw += dx * 0.01
+            self.camera.pitch = max(-1.55, min(1.55, self.camera.pitch + dy * 0.01))
+        self.view_changed.emit()
+        self.update()
+
+    def mouseReleaseEvent(self, event) -> None:  # noqa: N802 - Qt's name
+        self._drag_from = None
+        self._dragging = False
+        self.setCursor(Qt.CursorShape.OpenHandCursor)
+        self.update()
+
+    def mouseDoubleClickEvent(self, event) -> None:  # noqa: N802 - Qt's name
+        self.reset_view()
+
+    def wheelEvent(self, event) -> None:  # noqa: N802 - Qt's name
+        steps = event.angleDelta().y() / 120.0
+        if not steps:
+            return
+        self.camera.zoom = max(
+            ZOOM_MIN, min(ZOOM_MAX, self.camera.zoom * (1.12 ** steps))
+        )
+        self.view_changed.emit()
+        self.update()
+
+
+class StructureWindow(QDialog):
+    """The structure on its own, in a window that can be as big as the screen.
+
+    The tab in the main window is for seeing what is loaded while working on the
+    job; this is for looking at the molecule. It shares the tab's camera, so the
+    angle it opens at is the angle the tab is showing.
+    """
+
+    background_changed = Signal(object)
+
+    def __init__(self, atoms=None, bonds=None, label: str = "",
+                 background=None, parent=None) -> None:
+        super().__init__(parent)
+        self.label = label
+        self.setWindowTitle("3D structure")
+        self.resize(900, 700)
+
+        layout = QVBoxLayout(self)
+        controls = QHBoxLayout()
+        self.heading = QLabel("3D structure")
+        self.heading.setObjectName("analysisHeading")
+        controls.addWidget(self.heading, 1)
+        self.reset_button = QPushButton("Reset view")
+        self.reset_button.clicked.connect(self.reset_view)
+        controls.addWidget(self.reset_button)
+        self.background_button = QPushButton("Background...")
+        self.background_button.setToolTip(
+            "The colour behind the molecule. It is remembered, and the main "
+            "window's view changes with it."
+        )
+        self.background_button.clicked.connect(self.choose_background)
+        controls.addWidget(self.background_button)
+        self.save_button = QPushButton("Save PNG...")
+        self.save_button.setToolTip(
+            "Write the view as it is on screen, at twice its size."
+        )
+        self.save_button.clicked.connect(self.save_png)
+        controls.addWidget(self.save_button)
+        close_button = QPushButton("Close")
+        close_button.clicked.connect(self.close)
+        controls.addWidget(close_button)
+        layout.addLayout(controls)
+
+        self.canvas = StructureCanvas()
+        self.canvas.setMinimumSize(420, 360)
+        if background is not None:
+            self.canvas.set_background(background)
+        layout.addWidget(self.canvas, 1)
+
+        self.status = QLabel("")
+        self.status.setWordWrap(True)
+        self.status.setObjectName("summaryNote")
+        layout.addWidget(self.status)
+
+        if atoms:
+            self.set_geometry(atoms, bonds, label)
+        else:
+            self._update_text()
+
+    # -- what is on screen ---------------------------------------------
+    def set_geometry(self, atoms, bonds=None, label: str | None = None) -> None:
+        if label is not None:
+            self.label = label
+        self.canvas.set_geometry(atoms, bonds)
+        self._update_text()
+
+    def set_label(self, label: str) -> None:
+        self.label = label
+        self._update_text()
+
+    def _update_text(self) -> None:
+        described = describe_geometry(
+            len(self.canvas.atoms), self.canvas.bond_count(), self.canvas.bond_source
+        )
+        title = f"3D structure - {self.label}" if self.label else "3D structure"
+        self.setWindowTitle(title)
+        self.heading.setText(f"{self.label or '3D structure'} - {described}"
+                             if self.label else f"3D structure - {described}")
+        self.status.setText(
+            "Drag to turn the molecule, wheel to zoom, shift-drag or middle-drag "
+            "to move it, double-click or Reset view to put it back."
+        )
+
+    def reset_view(self) -> None:
+        self.canvas.reset_view()
+
+    # -- the background ------------------------------------------------
+    def set_background(self, colour) -> None:
+        self.canvas.set_background(colour)
+
+    def choose_background(self) -> None:
+        colour = QColorDialog.getColor(
+            self.canvas.background, self, "The colour behind the molecule"
+        )
+        if not colour.isValid():
+            return
+        self.canvas.set_background(colour)
+        self.background_changed.emit(colour)
+
+    # -- saving --------------------------------------------------------
+    def compose_image(self, supersample: int = 2) -> QImage:
+        return self.canvas.render_image(
+            max(640, self.canvas.width()), max(480, self.canvas.height()),
+            supersample=supersample,
+        )
+
+    def save_png(self) -> None:
+        if not self.canvas.has_geometry:
+            return
+        stem = os.path.splitext(self.label)[0] if self.label else "structure"
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Save the 3D structure", f"{stem or 'structure'}.png",
+            "PNG image (*.png)",
+        )
+        if path:
+            self.save_png_to(path)
+
+    def save_png_to(self, path: str) -> bool:
+        return self.compose_image().save(path, "PNG")
+
+
+class StructurePane(QWidget):
+    """The 3D structure tab: the canvas, its buttons and what it is showing."""
+
+    def __init__(self, settings=None, parent=None) -> None:
+        super().__init__(parent)
+        self.settings = settings
+        self.loaded: tuple[list[Atom], tuple, str] | None = None
+        self.run_geometry: tuple[list[Atom], str] | None = None
+        self.showing = "loaded"
+        self.big_window: StructureWindow | None = None
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(6)
+
+        row = QHBoxLayout()
+        row.setSpacing(6)
+        self.source_button = QPushButton("Show the run's geometry")
+        self.source_button.setToolTip(
+            "The geometry ORCA reported in the finished run's output, which is "
+            "the one an optimisation moved to."
+        )
+        self.source_button.clicked.connect(self.toggle_source)
+        self.source_button.hide()
+        self.reset_button = QPushButton("Reset view")
+        self.reset_button.setToolTip(
+            "Put the molecule back at the starting angle and size. Double-click "
+            "the view does the same."
+        )
+        self.reset_button.clicked.connect(self.reset_view)
+        self.open_button = QPushButton("Open larger...")
+        self.open_button.setToolTip(
+            "The same molecule in its own window, as big as you like, with a "
+            "PNG to save. Both views turn together."
+        )
+        self.open_button.clicked.connect(self.open_window)
+        self.background_button = QPushButton("Background...")
+        self.background_button.setToolTip(
+            "The colour behind the molecule. It is remembered between sessions."
+        )
+        self.background_button.clicked.connect(self.choose_background)
+        row.addWidget(self.source_button)
+        row.addStretch(1)
+        row.addWidget(self.background_button)
+        row.addWidget(self.open_button)
+        row.addWidget(self.reset_button)
+        layout.addLayout(row)
+
+        self.canvas = StructureCanvas()
+        self.canvas.set_background(self.saved_background())
+        layout.addWidget(self.canvas, 1)
+
+        self.status = QLabel("")
+        self.status.setWordWrap(True)
+        self.status.setObjectName("paneStatus")
+        self.status.setProperty("tone", "idle")
+        layout.addWidget(self.status)
+        self._update_status()
+
+    # -- what is on screen ---------------------------------------------
+    def set_geometry(self, atoms, bonds=None, label: str = "") -> None:
+        """The geometry the window has loaded: a file, a paste, an output."""
+        atoms = list(atoms or [])
+        if not atoms:
+            self.clear()
+            return
+        self.loaded = (atoms, tuple(bonds or ()), label)
+        self.run_geometry = None
+        self.showing = "loaded"
+        self.canvas.set_geometry(atoms, bonds)
+        self._update_status()
+
+    def set_run_geometry(self, atoms, label: str = "") -> None:
+        """The final geometry a finished run reported, shown until told not to."""
+        atoms = list(atoms or [])
+        if not atoms:
+            return
+        self.run_geometry = (atoms, label)
+        self.showing = "run"
+        self.canvas.set_geometry(atoms, None)
+        self._update_status()
+
+    def show_loaded(self) -> None:
+        if self.loaded is None:
+            return
+        atoms, bonds, _label = self.loaded
+        self.showing = "loaded"
+        self.canvas.set_geometry(atoms, bonds)
+        self._update_status()
+
+    def show_run(self) -> None:
+        if self.run_geometry is None:
+            return
+        atoms, _label = self.run_geometry
+        self.showing = "run"
+        self.canvas.set_geometry(atoms, None)
+        self._update_status()
+
+    def toggle_source(self) -> None:
+        if self.showing == "run":
+            self.show_loaded()
+        else:
+            self.show_run()
+
+    def clear(self) -> None:
+        self.loaded = None
+        self.run_geometry = None
+        self.showing = "loaded"
+        self.canvas.clear()
+        self._update_status()
+
+    def reset_view(self) -> None:
+        self.canvas.reset_view()
+
+    # -- the background ------------------------------------------------
+    def saved_background(self) -> QColor:
+        """The colour this window was left with, or the default."""
+        name = ""
+        if self.settings is not None:
+            try:
+                name = self.settings.structure_background()
+            except AttributeError:
+                name = ""
+        colour = QColor(name) if name else QColor()
+        return colour if colour.isValid() else QColor(DEFAULT_BACKGROUND)
+
+    def set_background(self, colour, remember: bool = True) -> None:
+        colour = QColor(colour)
+        if not colour.isValid():
+            return
+        self.canvas.set_background(colour)
+        if self.big_window is not None:
+            self.big_window.set_background(colour)
+        if remember and self.settings is not None:
+            self.settings.set_structure_background(colour.name())
+
+    def choose_background(self) -> None:
+        colour = QColorDialog.getColor(
+            self.canvas.background, self, "The colour behind the molecule"
+        )
+        if colour.isValid():
+            self.set_background(colour)
+
+    def _background_from_window(self, colour) -> None:
+        self.set_background(colour)
+
+    # -- the window of its own -----------------------------------------
+    def open_window(self) -> StructureWindow:
+        """The same molecule in its own window, sharing this tab's view."""
+        if self.big_window is None:
+            self.big_window = StructureWindow(
+                background=self.canvas.background, parent=self.window()
+            )
+            self.big_window.canvas.camera = self.canvas.camera
+            self.big_window.canvas.view_changed.connect(self.canvas.update)
+            self.canvas.view_changed.connect(self.big_window.canvas.update)
+            self.big_window.background_changed.connect(self._background_from_window)
+        self._sync_window()
+        self.big_window.show()
+        self.big_window.raise_()
+        self.big_window.activateWindow()
+        return self.big_window
+
+    def _sync_window(self) -> None:
+        if self.big_window is None:
+            return
+        bonds = self.canvas.bonds if self.canvas.bond_source == "file" else None
+        self.big_window.set_geometry(list(self.canvas.atoms), bonds, self._label())
+        self.big_window.set_background(self.canvas.background)
+        self.big_window.canvas.update()
+
+    def _label(self) -> str:
+        if self.showing == "run" and self.run_geometry is not None:
+            atoms, label = self.run_geometry
+            return f"final geometry from {label}" if label else "final geometry"
+        if self.loaded is not None:
+            return self.loaded[2]
+        return ""
+
+    # -- words ---------------------------------------------------------
+    def status_text(self) -> str:
+        return self.status.text()
+
+    def atom_count(self) -> int:
+        return len(self.canvas.atoms)
+
+    def _update_status(self) -> None:
+        bonds = self.canvas.bond_count()
+        if self.showing == "run" and self.run_geometry is not None:
+            atoms, label = self.run_geometry
+            where = f" in {label}" if label else ""
+            text = (
+                f"Final geometry from the run's output{where} - "
+                f"{describe_geometry(len(atoms), bonds, self.canvas.bond_source)}."
+            )
+        elif self.loaded is not None:
+            atoms, _bonds, label = self.loaded
+            where = f"{label} - " if label else ""
+            text = (f"{where}"
+                    f"{describe_geometry(len(atoms), bonds, self.canvas.bond_source)}.")
+        else:
+            text = (
+                "No geometry loaded yet. Open a geometry, paste one, or run a "
+                "job, and it appears here."
+            )
+        self.status.setText(text)
+        self.status.setToolTip(text)
+        self.status.setProperty("tone", "ok" if self.canvas.has_geometry else "idle")
+        self.status.style().unpolish(self.status)
+        self.status.style().polish(self.status)
+
+        both = self.loaded is not None and self.run_geometry is not None
+        self.source_button.setVisible(both)
+        if both:
+            self.source_button.setText(
+                "Show the loaded geometry" if self.showing == "run"
+                else "Show the run's geometry"
+            )
+        self._sync_window()

@@ -38,6 +38,7 @@ from PySide6.QtWidgets import (
     QSplitter,
     QStyle,
     QTableView,
+    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -88,6 +89,7 @@ from . import window_placement
 from .analysis_view import AnalysisDialog
 from .results import job_rows as job_results
 from .summary import SummaryPanel
+from .structure_view import StructurePane
 
 COLUMNS = ("Element", "Z", "x", "y", "z")
 
@@ -274,6 +276,10 @@ class MainWindow(QMainWindow):
         self._output_path = ""
         self.avogadro = AvogadroPane()
         self.avogadro_bridge = AvogadroBridge(self.settings, self)
+        # The window's own 3D view, beside the Avogadro pane: Avogadro is a
+        # separate program with its own viewport, so this is the one that can be
+        # turned here, with nothing installed and nothing launched.
+        self.structure = StructurePane(self.settings)
 
         self.setWindowTitle("ORCA Workbench")
         self.resize(1400, 900)
@@ -377,10 +383,25 @@ class MainWindow(QMainWindow):
         split = QSplitter(Qt.Vertical)
         split.setChildrenCollapsible(False)
         split.addWidget(self.atoms_table)
-        split.addWidget(self.avogadro)
+        self.view_tabs = QTabWidget()
+        self.view_tabs.setObjectName("viewTabs")
+        self.view_tabs.setDocumentMode(True)
+        self.view_tabs.addTab(self.structure, "3D structure")
+        self.view_tabs.addTab(self.avogadro, "Avogadro 2")
+        self.view_tabs.setTabToolTip(
+            0,
+            "The loaded structure drawn in this window: drag to turn it, wheel "
+            "to zoom, shift-drag or middle-drag to move it.",
+        )
+        self.view_tabs.setTabToolTip(
+            1,
+            "Avogadro's own window, as a picture: send the geometry over, edit "
+            "there, and take it back.",
+        )
+        split.addWidget(self.view_tabs)
         split.setStretchFactor(0, 1)
         split.setStretchFactor(1, 1)
-        split.setSizes([175, 305])
+        split.setSizes([150, 340])
         layout.addWidget(split, 1)
 
         self.atom_count_label = QLabel("0 atoms")
@@ -1048,6 +1069,7 @@ class MainWindow(QMainWindow):
         self.summary.show_idle()
         self.avogadro.clear_problem()
         self.avogadro.clear_picture()
+        self.structure.clear()
         self._hide_banner()
         self.state_label.setText("Ready")
         self._refresh_preview()
@@ -1586,6 +1608,7 @@ class MainWindow(QMainWindow):
         self.atom_labels = tuple(labels or ())
         self.source_name = source_name
         self.atom_model.set_atoms(self.atoms)
+        self.structure.set_geometry(self.atoms, self.bonds, source_name)
         self.atom_count_label.setText(f"{len(self.atoms)} atoms")
         self.file_label.setText(source_name)
         self.setWindowTitle(f"ORCA Workbench - {source_name}")
@@ -2104,15 +2127,23 @@ class MainWindow(QMainWindow):
         if result.log_path:
             self.log_view.appendPlainText(f"--- output kept in: {result.log_path}")
 
-        # Show the geometry ORCA says it used, in Avogadro, when Avogadro is up.
-        if summary.terminated_normally and self.avogadro_bridge.is_connected() \
+        # The geometry ORCA says it used. The window's own 3D view follows the
+        # run: after an optimisation the geometry it drew on the way in is not
+        # the geometry the run ended on, and the second one is what matters.
+        final_atoms = (orca_parser.parse_cartesian_coordinates(result.output_text)
+                       if summary.terminated_normally else None)
+        if final_atoms:
+            self.structure.set_run_geometry(
+                list(final_atoms),
+                os.path.basename(result.log_path) if result.log_path else "",
+            )
+        # Avogadro gets the same geometry, when it is up.
+        if final_atoms and self.avogadro_bridge.is_connected() \
                 and not self.avogadro_bridge.is_busy():
-            atoms = orca_parser.parse_cartesian_coordinates(result.output_text)
-            if atoms:
-                width, height = self.avogadro.picture_size()
-                self.avogadro_bridge.push(
-                    atoms, "coordinates ORCA reported for this run", width, height
-                )
+            width, height = self.avogadro.picture_size()
+            self.avogadro_bridge.push(
+                final_atoms, "coordinates ORCA reported for this run", width, height
+            )
         self._update_analysis_actions()
         self.job_finished.emit()
 

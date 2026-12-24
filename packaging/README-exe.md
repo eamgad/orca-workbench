@@ -1,4 +1,4 @@
-# ORCA Workbench 1.8.13
+# ORCA Workbench 1.8.14
 
 One file. Double-click `ORCAWorkbench.exe`. No Python needed.
 
@@ -8,7 +8,7 @@ certificate. Click **More info**, then **Run anyway**.
 ## What it does
 
 A single window for running ORCA 7 jobs on a molecule you already have as an
-.xyz file, with Avogadro 2 as the 3D view.
+.xyz file, with a 3D structure view of its own and Avogadro 2 beside it.
 
 - Open or paste a geometry: .xyz, .mol and .sdf all work, and the atoms and
   coordinates appear in a table.
@@ -25,11 +25,55 @@ A single window for running ORCA 7 jobs on a molecule you already have as an
   TMS-referenced shifts, and PNG and CSV export.
 - The MO Energy view draws the HOMO and the LUMO as pictures: `orca_plot` writes
   a cube from the run's `.gbw` and Avogadro draws the isosurface.
+- The **3D structure** tab draws the molecule in the window itself: ball and
+  stick, element colours and radii, bonds from the distances when the file does
+  not state them, drag to turn, wheel to zoom, shift-drag to move it, Reset view,
+  and a background colour of your own that is remembered. **Open larger...** puts
+  the same molecule in its own window with a PNG to save, and after a run the
+  view switches to the geometry ORCA reported.
 - The 3D view drives Avogadro 2 over its own socket: Send to Avogadro pushes the
   geometry across, Take back brings what you edited back into the table and into
   the input, and after a job the coordinates ORCA reports are sent over.
 - The window is bold throughout, and it opens at a size that fits the screen it
   launches on, remembering the size and place you leave it at.
+
+## New in 1.8.14: the structure in 3D, in this window
+
+The structure now has a view of its own inside the window, so turning a molecule
+no longer means leaving the program. It is the **3D structure** tab, beside the
+Avogadro pane, and it opens on that tab.
+
+- **Ball and stick.** Each atom is a shaded sphere sized from its van der Waals
+  radius and coloured the way a chemist expects: oxygen red, nitrogen blue,
+  sulphur yellow, carbon grey rather than black so it stays visible, hydrogen
+  white. Each bond is a stick split at the middle and coloured by the atom on
+  each side.
+- **Bonds come from the file when it states them.** A .mol, .sdf or PDB has its
+  own bond list, double and triple bonds drawn as parallel sticks. An .xyz,
+  pasted coordinates or an ORCA output has no bond list at all, so the bonds are
+  perceived from the distances against the covalent radii: a hydrogen bond at
+  1.9 A is left out, and so are two atoms sitting on top of each other. A
+  distance cannot tell a double bond from a single one, so perceived bonds are
+  drawn single, and the status line says the bonds came from the distances.
+- **Drag to turn it.** Left-drag turns the molecule, and the vertical part of the
+  drag tilts it. The wheel zooms between a fifth and eight times. Shift-drag,
+  middle-drag or right-drag moves it about the view. **Reset view**, or a
+  double-click on the view, puts the angle, the size and the position back.
+- **The background is yours.** **Background...** opens a colour picker. The
+  default is a dark slate that keeps grey carbon and white hydrogen readable on
+  it; a light colour works too, and the far side of the molecule is then dimmed
+  towards black instead of towards the background, so nothing washes out. The
+  colour is remembered the next time the window opens.
+- **It follows the run.** After a finished job the view switches to the geometry
+  ORCA printed in its output, which for an optimisation is the geometry the run
+  ended on rather than the one it started from. The status line says which of the
+  two is on screen and the button beside it goes back to the other.
+- **Open larger...** gives the molecule its own resizable window with **Save
+  PNG...**, at twice the size on screen. Both views share one camera, so they
+  never end up at different angles.
+- Nothing is launched and nothing else has to be installed: the drawing is
+  numpy and Qt painting, so no OpenGL context can fail, and it is checked in the
+  build by `--selftest` along with the rest.
 
 ## New in 1.8.13: the input pane is yours to edit
 
