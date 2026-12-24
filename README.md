@@ -297,11 +297,11 @@ Two things about provenance, kept in the window rather than in a changelog:
   TD-DFT chapter (5.7) and the manual's own index name no optical-rotation,
   specific-rotation or ORD keyword, and its tutorials cover ECD and VCD only.
   What ORCA does print is the rotatory strength of every TD-DFT transition, so
-  a run whose own input asks for CD, ECD or VCD shows each state's R beside its
-  oscillator strength. The window does not turn R into a specific rotation: that
-  would be a number ORCA never computed. A run that asked for nothing of the
-  kind shows no R at all, even when ORCA printed a CD table anyway: its ESD runs
-  do, and a vibronic spectrum is not a CD spectrum.
+  a TD-DFT run shows each state's R beside its oscillator strength whenever the
+  output carries that CD table. The window does not turn R into a specific
+  rotation: that would be a number ORCA never computed. ESD runs are the one
+  exception: ORCA prints a CD table there too, and a vibronic spectrum is not a
+  CD spectrum, so neither an ESD chain nor a standalone ESD job shows R.
 
 ### Octanol/water logP (SMD)
 
@@ -620,7 +620,7 @@ from the same output:
 | Frequency | modes above zero, imaginary count, lowest and highest; then zero point energy, total thermal correction, enthalpy, entropy correction and final Gibbs free energy |
 | IRC and scans | how many geometries were printed, with the first and the last |
 | NMR | how many nuclei and the isotropic range, with every nucleus and its anisotropy listed |
-| TDDFT | how many states are in the last absorption table and the strongest transition, with the whole table below; the rotatory strengths of the CD table only when the input asked for CD, ECD or VCD |
+| TDDFT | how many states are in the last absorption table and the strongest transition, with the whole table below, and the rotatory strengths of the CD table when the output carries one (never for an ESD job, whose CD table is not about the vibronic spectrum) |
 | ESD | the rate constant ORCA_ESD printed, the FC/HT split (from the output's own line, or from the intensities in ORCA's `.spectrum` file when the log has none), the vibronic band maximum from that file in nm, eV and cm**-1, and the file's name |
 | NumFreq + Raman | how many Raman lines and the strongest one, with the whole table below |
 
@@ -658,6 +658,11 @@ than 2000 cm**-1), and **Full range** puts the whole file back in one click. The
 two boxes take any narrower window, and the line under them says which part of
 the file is on screen. The curve itself is never resampled: only the axis
 narrows, and the y axis is scaled to what is visible.
+
+**Save CSV** writes every column of the file, not just the two that are drawn:
+`Energy,TotalSpectrum,IntensityFC,IntensityHT`, one row per row of the file, so
+the FC and HT parts are his as data. The numbers are written at ten significant
+digits, so an intensity of 1.2e-09 stays that and does not become 0.000000.
 
 ## Saving the report
 

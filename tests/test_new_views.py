@@ -14,6 +14,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -25,6 +26,7 @@ for path in (ROOT, HERE):
 
 from orca_workbench import analysis, massspec  # noqa: E402
 from orca_workbench import parser as orca_parser  # noqa: E402
+from orca_workbench import spectrum_window as spectrum_window_module  # noqa: E402
 
 with open(os.path.join(HERE, "fixtures", "water_optfreq.out"), encoding="utf-8",
           errors="replace") as handle:
@@ -1354,6 +1356,45 @@ class VibronicTests(unittest.TestCase):
         self.assertEqual(window.plot.drawn_range(), (33000.0, 37000.0))
         # The curve itself is still the whole file: only the axis narrowed.
         self.assertEqual(len(window.plot.xs), 21)
+        window.close()
+        dialog.close()
+
+    def export_csv(self, window, name: str = "spectrum.csv") -> str:
+        path = os.path.join(self.folder.name, name)
+        with mock.patch.object(spectrum_window_module.QFileDialog,
+                               "getSaveFileName",
+                               return_value=(path, "CSV file (*.csv)")):
+            window.save_csv()
+        with open(path, encoding="utf-8") as handle:
+            return handle.read()
+
+    def test_the_csv_carries_every_column_of_the_file(self):
+        text = "The fluorescence spectrum was saved in\t\twater.spectrum\n"
+        dialog, window = self.open_window(text)
+        rows = self.export_csv(window).splitlines()
+        self.assertEqual(len(rows[0].split(",")), 4)
+        # Every row of the file, not only what is on screen.
+        self.assertEqual(len(rows) - 1, 21)
+        first = rows[1].split(",")
+        self.assertAlmostEqual(float(first[0]), 30000.0)
+        self.assertAlmostEqual(float(first[2]), 0.8 * float(first[1]), places=6)
+        window.close()
+        dialog.close()
+
+    def test_the_csv_names_the_columns_as_orca_does(self):
+        path = os.path.join(self.folder.name, "benzene.spectrum")
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write("#  Energy(cm-1)   TotalSpectrum   IntensityFC   IntensityHT\n")
+            for step in range(5):
+                energy = 42000.0 + step * 100
+                total = 1.0e-3 / (1 + step)
+                handle.write(f"{energy:12.1f} {total:16.8e} "
+                             f"{0.62 * total:16.8e} {0.38 * total:16.8e}\n")
+        text = "The fluorescence spectrum was saved in\t\tbenzene.spectrum\n"
+        dialog, window = self.open_window(text)
+        rows = self.export_csv(window, "benzene.csv").splitlines()
+        self.assertEqual(rows[0], "Energy,TotalSpectrum,IntensityFC,IntensityHT")
+        self.assertEqual(len(rows) - 1, 5)
         window.close()
         dialog.close()
 

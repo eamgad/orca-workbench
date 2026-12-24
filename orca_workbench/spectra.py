@@ -403,3 +403,22 @@ def csv_text(xs, ys, x_label: str, y_label: str) -> str:
     lines = [f"{x_label},{y_label}"]
     lines.extend(f"{x:.4f},{y:.6f}" for x, y in zip(xs, ys))
     return "\n".join(lines) + "\n"
+
+
+def csv_table_text(columns) -> str:
+    """Every column of a table as CSV, header first, every row kept.
+
+    ``columns`` is [(name, values)]. The numbers are written as they were read,
+    without rounding: this is the data, not the picture of it.
+    """
+    names = [name.replace(",", " ") for name, _values in columns]
+    length = max((len(values) for _name, values in columns), default=0)
+    lines = [",".join(names)]
+    for index in range(length):
+        cells = []
+        for _name, values in columns:
+            # Ten significant digits, no rounding to zero: an intensity of
+            # 1.2e-09 is data, and "0.000000" would lose it.
+            cells.append("" if index >= len(values) else f"{values[index]:.10g}")
+        lines.append(",".join(cells))
+    return "\n".join(lines) + "\n"

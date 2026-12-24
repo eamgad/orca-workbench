@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import re
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
@@ -382,8 +383,18 @@ class AnalysisDialog(QDialog):
                    if len(data.columns) > 2 else "")
             ),
         )
+        # Every column of the file, named as the file names it but without the
+        # unit in brackets: the CSV then carries Energy, TotalSpectrum,
+        # IntensityFC and IntensityHT, every row, not only the two drawn.
+        columns = []
+        for index, values in enumerate(data.columns):
+            label_text = (data.labels[index] if index < len(data.labels)
+                          else f"column {index + 1}")
+            cleaned = re.sub(r"\(.*?\)", "", label_text).strip()
+            columns.append((cleaned or f"column {index + 1}", list(values)))
         return SpectrumWindow(spectrum, self, fixed_curve=(list(xs), list(ys)),
-                              fixed_caption=spectrum.caption)
+                              fixed_caption=spectrum.caption,
+                              fixed_columns=columns)
 
     def plot_spectrum_file(self) -> None:
         window = self.make_spectrum_file_window()

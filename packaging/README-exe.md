@@ -47,9 +47,11 @@ from a real benzene run:
   table**, the one at the geometry the optimisation converged to, in eV, cm**-1
   and nm. It used to report the first table's first row, which is the geometry
   the run started from.
-- **No rotatory strengths on an ESD chain.** ORCA prints a CD table in runs that
-  never asked for CD, and the chain was reading it. R is now shown only when the
-  run's own input asks for CD, ECD or VCD.
+- **No rotatory strengths on an ESD chain.** ORCA prints a CD table in its ESD
+  runs too, and the chain was reading it; a vibronic spectrum is not a CD
+  spectrum. R is hidden for the chain and for a standalone ESD job, and stays
+  exactly as it was everywhere else, TD-DFT absorption included, because R is
+  the number an ECD run is read for.
 - The **FC / HT share** and the **vibronic band maximum** are read from ORCA's
   own `BASENAME.spectrum` file, where the curve actually is: the shares are the
   two intensity columns' sums against the total, and the band maximum is the
@@ -57,7 +59,10 @@ from a real benzene run:
 
 The vibronic window also gets an **x range**: it opens on a window around the
 strongest feature instead of the whole 10 800-173 000 cm**-1 grid, two boxes take
-any window, and **Full range** puts the whole file back.
+any window, and **Full range** puts the whole file back. Its **Save CSV** now
+writes all four columns ORCA wrote, named as ORCA names them (Energy,
+TotalSpectrum, IntensityFC, IntensityHT), every row of the file, instead of the
+two columns the plot draws.
 
 ## New in 1.8.22: one file to keep for the run
 

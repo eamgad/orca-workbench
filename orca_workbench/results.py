@@ -404,10 +404,7 @@ def job_rows(key: str, text: str,
         # The CD spectrum is the table ORCA prints beside the absorption one,
         # and its R column is the rotatory strength of each transition. It is
         # not an optical rotation, and the window never presents it as one.
-        # It is shown only when the run itself asked for CD, ECD or VCD: ORCA
-        # prints the table in runs that asked for nothing of the kind.
-        asked_cd = orca_parser.wants_cd(text)
-        cd = orca_parser.parse_cd_spectrum(text) if asked_cd else None
+        cd = orca_parser.parse_cd_spectrum(text)
 
         def rotatory_for(wavelength_nm: float) -> float | None:
             """The R of the CD row at this wavelength, when there is one.
@@ -444,9 +441,7 @@ def job_rows(key: str, text: str,
                 for state in states
             )
             block_label = "Absorption table"
-        if not asked_cd:
-            pass
-        elif cd is None:
+        if cd is None:
             rows.append(("Rotatory strengths", None))
         else:
             largest = max(cd, key=lambda row: abs(row.rotatory))

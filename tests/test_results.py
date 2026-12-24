@@ -308,36 +308,38 @@ class TddftTests(unittest.TestCase):
     def test_no_cd_table(self):
         self.assertIsNone(orca_parser.parse_cd_spectrum(TDDFT_EXAMPLE))
 
-    def test_a_run_that_did_not_ask_for_cd_has_no_rotatory_rows(self):
-        # ORCA prints a CD table in runs that asked for nothing of the kind
-        # (its ESD runs among them), so a table on its own reports nothing.
+    def test_tddft_without_a_cd_table_says_not_reported(self):
+        rows, _, _ = results.job_rows("tddft_absorption", TDDFT_EXAMPLE)
+        self.assertIsNone(dict(rows)["Rotatory strengths"])
+
+    def test_tddft_with_a_cd_table_reports_the_rotatory_strengths(self):
+        # R is the number an ECD run is read for, so a TD-DFT job keeps it
+        # whenever ORCA printed the table, whether or not a CD keyword was set.
         rows, _block, label = results.job_rows(
             "tddft_absorption", TDDFT_EXAMPLE + CD_EXAMPLE
         )
-        self.assertNotIn("Rotatory strengths", dict(rows))
-        self.assertNotIn("Largest |R|", dict(rows))
-        self.assertNotIn("CD spectrum", label)
-
-    def test_tddft_with_a_cd_table_reports_the_rotatory_strengths(self):
-        asked = "|  1> ! B3LYP def2-SVP CD\n" + TDDFT_EXAMPLE + CD_EXAMPLE
-        rows, _block, label = results.job_rows("tddft_absorption", asked)
         values = dict(rows)
         self.assertEqual(values["Rotatory strengths"], "2 in the CD spectrum")
         self.assertIn("12.34567", values["Largest |R|"])
         self.assertIn("242.0 nm", values["Largest |R|"])
         self.assertIn("CD spectrum", label)
 
-    def test_a_run_that_asked_for_cd_with_no_table_says_not_reported(self):
-        asked = "|  1> ! B3LYP def2-SVP ECD\n" + TDDFT_EXAMPLE
-        rows, _, _ = results.job_rows("tddft_absorption", asked)
-        self.assertIsNone(dict(rows)["Rotatory strengths"])
+    def test_an_esd_job_shows_no_rotatory_strengths(self):
+        # ORCA prints a CD table in its ESD runs too, and an ESD spectrum is
+        # not a CD spectrum: R is left out there.
+        rows, _block, label = results.job_rows(
+            "esd_absorption", ESD_EXAMPLE + TDDFT_EXAMPLE + CD_EXAMPLE
+        )
+        titles = [title for title, _ in rows]
+        self.assertFalse([title for title in titles if "Rotatory" in title
+                          or "|R|" in title], titles)
+        self.assertNotIn("CD spectrum", label)
 
     def test_a_cd_row_lands_on_the_state_it_belongs_to(self):
         # The two tables print the same transitions, so a row at the same
         # wavelength carries its R into the listing of that state.
         cd = CD_EXAMPLE.replace("306.8", "589.5").replace("242.0", "388.3")
-        asked = "|  1> ! B3LYP def2-SVP CD\n" + TDDFT_EXAMPLE + cd
-        rows, block, _ = results.job_rows("tddft_absorption", asked)
+        rows, block, _ = results.job_rows("tddft_absorption", TDDFT_EXAMPLE + cd)
         self.assertIn("589.5 nm  f = 0.000084  R = -0.00000", block)
         self.assertIn("388.3 nm  f = 1.245683  R = 12.34567", block)
 

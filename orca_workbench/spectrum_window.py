@@ -13,7 +13,8 @@ from PySide6.QtWidgets import (
 from . import spectra
 from .plot_widget import SpectrumPlot
 from .spectra import (
-    FUNCTIONS, DEFAULT_FWHM, NO_REFERENCE_MESSAGE, TMS_NOTE, Spectrum, csv_text,
+    FUNCTIONS, DEFAULT_FWHM, NO_REFERENCE_MESSAGE, TMS_NOTE, Spectrum,
+    csv_table_text, csv_text,
 )
 
 
@@ -27,7 +28,7 @@ class SpectrumWindow(QDialog):
     def __init__(self, spectrum: Spectrum | None, parent=None, *, elements=(),
                  references=None, builder=None, shieldings=None,
                  sticks_only: bool = False, fixed_curve=None,
-                 fixed_caption: str = "") -> None:
+                 fixed_caption: str = "", fixed_columns=None) -> None:
         super().__init__(parent)
         if spectrum is None:
             # Nothing can be drawn yet: an element with no reference has no
@@ -59,6 +60,9 @@ class SpectrumWindow(QDialog):
         self.sticks_only = sticks_only
         self.fixed_curve = fixed_curve
         self.fixed_caption = fixed_caption
+        # Every column of the file the curve came from, when the caller has
+        # them: the CSV export then writes all of them, not just what is drawn.
+        self.fixed_columns = list(fixed_columns or ())
         self.elements = list(elements)
         self.references = dict(references or {})
         self.builder = builder
@@ -534,7 +538,13 @@ class SpectrumWindow(QDialog):
         )
         if not path:
             return
-        text = csv_text(self.plot.xs, self.plot.ys, self.spectrum.x_label,
-                        self.spectrum.y_label)
+        if self.fixed_columns:
+            # ORCA's own file has four columns and the window says so; the CSV
+            # carries all of them, with the names they have in the file, so the
+            # FC and HT parts are his as data and not only as a picture.
+            text = csv_table_text(self.fixed_columns)
+        else:
+            text = csv_text(self.plot.xs, self.plot.ys, self.spectrum.x_label,
+                            self.spectrum.y_label)
         with open(path, "w", encoding="utf-8") as handle:
             handle.write(text)

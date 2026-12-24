@@ -705,10 +705,7 @@ _RE_SHIELDING_ROW = re.compile(
 _RE_ABSORPTION_ROW = re.compile(
     r"^\s*(\d+)\s+(\d+\.\d+)\s+(\d+\.\d+)\s+(\d+\.\d+)\s+", re.M
 )
-# The keyword lines of the echoed input, and a %elprop block that asks for the
-# polarizability CD is computed from.
-_RE_INPUT_KEYWORDS = re.compile(r"^\|\s*\d+>\s*!(.*)$", re.M)
-_RE_ELPROP_CD = re.compile(r"%elprop[\s\S]{0,400}?\bPolar\b", re.I)
+
 # One CD spectrum row: "0-1A1 -> 0-1A2  4.040866  32591.8  306.8  -0.00000 ...".
 # The four numbers after the arrow are the energy in eV, the energy in cm**-1,
 # the wavelength in nm and the rotatory strength R.
@@ -973,19 +970,6 @@ def parse_tddft_states(text: str) -> list[ExcitedState] | None:
     return states or None
 
 
-def wants_cd(text: str) -> bool:
-    """True when the run's own input asked for a CD, ECD or VCD spectrum.
-
-    ORCA prints CD tables in runs that never asked for one (its ESD runs among
-    them), so the presence of a table is not a request. This reads the keywords
-    the output echoes back, and a %elprop block that asks for the polarizability
-    CD is computed from.
-    """
-    for match in _RE_INPUT_KEYWORDS.finditer(text):
-        words = {word.upper().strip(",") for word in match.group(1).split()}
-        if words & {"CD", "ECD", "VCD"}:
-            return True
-    return _RE_ELPROP_CD.search(text) is not None
 
 
 def parse_cd_spectrum(text: str) -> list[CdTransition] | None:

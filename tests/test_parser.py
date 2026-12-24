@@ -401,9 +401,3 @@ State   Energy    Wavelength   fosc
         self.assertAlmostEqual(states[0].energy_cm, 42208.5)
         self.assertAlmostEqual(states[0].energy_ev, 5.2334)
 
-    def test_a_cd_request_is_read_from_the_keywords(self):
-        self.assertTrue(parser.wants_cd("|  1> ! B3LYP def2-SVP Opt CD\n"))
-        self.assertTrue(parser.wants_cd("|  1> ! B3LYP def2-SVP ECD\n"))
-        self.assertTrue(parser.wants_cd("%elprop\n  Polar 1\nend\n"))
-        self.assertFalse(parser.wants_cd("|  1> ! B3LYP def2-SVP ESD(ABS)\n"))
-        self.assertFalse(parser.wants_cd("|  1> ! B3LYP def2-SVP Opt NumFreq\n"))
