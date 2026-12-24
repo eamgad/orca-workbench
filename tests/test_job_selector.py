@@ -20,11 +20,13 @@ for path in (ROOT, HERE):
         sys.path.insert(0, path)
 
 from PySide6.QtCore import QSettings  # noqa: E402
+from PySide6.QtGui import QPixmap  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from orca_workbench.app import build_app  # noqa: E402
 from orca_workbench.jobtypes import NOT_GROUNDED, JOB_TYPES  # noqa: E402
 from orca_workbench import __version__  # noqa: E402
+from orca_workbench.dialogs import portrait_path, portrait_pixmap  # noqa: E402
 from orca_workbench.main_window import MainWindow  # noqa: E402
 from orca_workbench.settings import Settings  # noqa: E402
 
@@ -192,6 +194,28 @@ class AboutMenuTests(SelectorTestCase):
         self.assertEqual(
             QApplication.clipboard().text(), dialog.link_edits[0].text()
         )
+
+    def test_the_about_page_shows_his_portrait(self):
+        dialog = self.window.about_dialog()
+        shown = dialog.portrait_label.pixmap()
+        self.assertIsNotNone(shown)
+        self.assertFalse(shown.isNull())
+        # Small on the page: beside the name, not across the dialog.
+        self.assertLessEqual(dialog.portrait_label.width(), 120)
+
+    def test_the_portrait_is_in_the_package_and_built_for_a_high_dpi_screen(self):
+        path = portrait_path()
+        self.assertTrue(path)
+        self.assertTrue(os.path.exists(path))
+        self.assertTrue(path.endswith(".jpeg"))
+        # Inside the package, so the PyInstaller spec collects it into the exe.
+        self.assertIn(os.path.join("orca_workbench", "assets"), path)
+        pixmap = portrait_pixmap(2.0)
+        self.assertIsNotNone(pixmap)
+        self.assertGreaterEqual(pixmap.devicePixelRatio(), 2.0)
+        # Drawn smaller than the file the site holds, never upscaled.
+        source = QPixmap(path)
+        self.assertLessEqual(pixmap.width(), source.width())
 
     def test_the_about_page_says_which_build_is_running(self):
         dialog = self.window.about_dialog()

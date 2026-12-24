@@ -6,10 +6,12 @@ is in the build itself, so it reads the same with no internet and no browser.
 """
 from __future__ import annotations
 
+import os
 import platform
 import sys
 
 from PySide6.QtCore import Qt, qVersion
+from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
     QDialog,
     QGroupBox,
@@ -331,6 +333,51 @@ ABOUT_LICENCE = (
     "beyond what the author gives."
 )
 
+# The portrait is a file in the package, collected into the exe by the
+# PyInstaller spec, so the page shows it with no network and nothing to load
+# from disk beside the program. The site holds one size, 323x445, so the page
+# draws it smaller than that and never upscales it into a blur.
+PORTRAIT_WIDTH = 96
+PORTRAIT_NAME = "portrait.jpeg"
+
+
+def portrait_path() -> str:
+    """Where the portrait is: in a copy from source, or inside the exe."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    candidates = [os.path.join(here, "assets", PORTRAIT_NAME)]
+    bundle = getattr(sys, "_MEIPASS", "")
+    if bundle:
+        candidates.insert(
+            0, os.path.join(bundle, "orca_workbench", "assets", PORTRAIT_NAME)
+        )
+    for candidate in candidates:
+        if os.path.exists(candidate):
+            return candidate
+    return ""
+
+
+def portrait_pixmap(ratio: float = 2.0) -> QPixmap | None:
+    """The portrait at ``ratio`` device pixels per point, or None.
+
+    It is built for a high-DPI screen and carries its own device pixel ratio, so
+    a 2x display gets every pixel of it and a 1x display draws it down, sharp
+    either way.
+    """
+    path = portrait_path()
+    if not path:
+        return None
+    source = QPixmap(path)
+    if source.isNull():
+        return None
+    width = int(round(PORTRAIT_WIDTH * ratio))
+    height = int(round(width * source.height() / source.width()))
+    scaled = source.scaled(
+        width, height, Qt.KeepAspectRatio, Qt.SmoothTransformation
+    )
+    scaled.setDevicePixelRatio(ratio)
+    return scaled
+
+
 ABOUT_LINKS = (
     ("Author's site", "https://eamgad.github.io/"),
     ("Releases", "https://github.com/eamgad/eamgad.github.io/releases"),
@@ -347,18 +394,43 @@ class AboutDialog(QDialog):
 
         layout = QVBoxLayout(self)
 
+        # The portrait sits beside the name, not above it: the page is about the
+        # build, and the photo is there to say whose it is.
+        header = QHBoxLayout()
+        header.setSpacing(14)
+        self.portrait_label = QLabel()
+        self.portrait_label.setObjectName("aboutPortrait")
+        self.portrait_label.setAlignment(Qt.AlignTop | Qt.AlignHCenter)
+        pixmap = portrait_pixmap()
+        if pixmap is None:
+            self.portrait_label.hide()
+        else:
+            self.portrait_label.setPixmap(pixmap)
+            self.portrait_label.setFixedSize(
+                PORTRAIT_WIDTH,
+                int(round(PORTRAIT_WIDTH * pixmap.height() / pixmap.width())),
+            )
+            self.portrait_label.setAccessibleName("Portrait of Prof. Dr Elshafie Gad")
+            self.portrait_label.setToolTip("Prof. Dr Elshafie Gad")
+        header.addWidget(self.portrait_label)
+
+        heading = QVBoxLayout()
+        heading.setSpacing(6)
         self.title_label = QLabel(f"ORCA Workbench {__version__}")
         title_font = self.title_label.font()
         title_font.setPointSize(title_font.pointSize() + 7)
         title_font.setBold(True)
         self.title_label.setFont(title_font)
         self.title_label.setObjectName("aboutTitle")
-        layout.addWidget(self.title_label)
+        heading.addWidget(self.title_label)
 
         self.build_label = QLabel(self.build_text())
         self.build_label.setObjectName("hint")
         self.build_label.setWordWrap(True)
-        layout.addWidget(self.build_label)
+        heading.addWidget(self.build_label)
+        heading.addStretch(1)
+        header.addLayout(heading, 1)
+        layout.addLayout(header)
 
         facts = QFormLayout()
         facts.setLabelAlignment(Qt.AlignLeft | Qt.AlignTop)

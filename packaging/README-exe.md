@@ -1,4 +1,4 @@
-# ORCA Workbench 1.8.16
+# ORCA Workbench 1.8.17
 
 One file. Double-click `ORCAWorkbench.exe`. No Python needed.
 
@@ -36,6 +36,13 @@ A single window for running ORCA 7 jobs on a molecule you already have as an
   the input, and after a job the coordinates ORCA reports are sent over.
 - The window is bold throughout, and it opens at a size that fits the screen it
   launches on, remembering the size and place you leave it at.
+
+## New in 1.8.17: his portrait on the About page
+
+The About page now carries his portrait beside the name, taken from
+eamgad.github.io at the only size the site holds and built into the program, so
+it shows with no network at all. It is drawn 96 points wide and built at twice
+that for a high-DPI screen, and never upscaled.
 
 ## New in 1.8.16: About is a page in the program
 

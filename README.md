@@ -87,11 +87,18 @@ Avogadro search order when no path is set:
 ## About this build
 
 **Help → About ORCA Workbench** (or the About menu, which carries the version
-this build actually is) opens a page inside the window, not a browser tab:
-version, which build is running (the packaged exe or a copy from source), the
-Python and Qt it runs on, the author, the licence, what the program does, and
-the links as read-only text with a Copy button. Everything on it is in the
-build, so it reads the same with no internet and no browser.
+this build actually is) opens a page inside the window, not a browser tab: his
+portrait, the version, which build is running (the packaged exe or a copy from
+source), the Python and Qt it runs on, the author, the licence, what the program
+does, and the links as read-only text with a Copy button. Everything on it is in
+the build, portrait included, so it reads the same with no internet and no
+browser.
+
+The portrait is `orca_workbench/assets/portrait.jpeg`, taken from
+eamgad.github.io at the only size the site holds (323x445), drawn at 96 points
+wide and built at twice that for a high-DPI screen. It is never upscaled, and
+the PyInstaller spec collects the package's data files, so it travels inside the
+exe.
 
 The version it shows is `orca_workbench.__version__` from the build that is
 running, never a string typed somewhere else. The release workflow refuses to

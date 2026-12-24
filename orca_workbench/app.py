@@ -7,6 +7,7 @@ from PySide6.QtGui import QFont
 from PySide6.QtWidgets import QApplication
 
 from . import geometry
+from .dialogs import portrait_pixmap
 from . import window_placement as placement
 from .main_window import MainWindow
 from .settings import APP_NAME, ORG_NAME
@@ -330,8 +331,10 @@ def selftest(argv: list[str] | None = None) -> int:
 
     orca, orca_places = find_orca()
     avogadro, avogadro_places = find_avogadro()
+    portrait = portrait_pixmap(1.0)
     parts = [
         f"version={window.about_dialog().version_value.text()}",
+        f"portrait={'%dx%d' % (portrait.width(), portrait.height()) if portrait else 'missing'}",
         f"window={window.windowTitle()}",
         f"size={window.size().width()}x{window.size().height()}",
         f"atoms={window.atom_model.rowCount()}",

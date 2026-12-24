@@ -17,6 +17,9 @@ hiddenimports = collect_submodules("orca_workbench")
 # first descriptor.
 hiddenimports += collect_submodules("rdkit")
 datas = collect_data_files("rdkit")
+# The About page's portrait is a file inside the package, so it has to travel
+# with the exe: the page must show it with no network and nothing beside it.
+datas += collect_data_files("orca_workbench")
 
 a = Analysis(
     ["launcher.py"],
