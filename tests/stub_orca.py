@@ -287,6 +287,47 @@ State   Energy    Wavelength   fosc         T2          TX        TY        TZ
    7   33622.4    297.4   0.097718276     0.95680    0.64724    0.73340   -0.00233
 """
 
+# The table an excited-state optimisation ends with, in ORCA's own column
+# order (transition, eV, cm**-1, nm, fosc), and the CD table ORCA prints beside
+# it. The numbers are the ones the user's benzene chain reported.
+TDDFT_CONVERGED_TABLE = """-----------------------------------------------------------------------------
+ABSORPTION SPECTRUM VIA TRANSITION ELECTRIC DIPOLE MOMENTS
+-----------------------------------------------------------------------------
+   Transition      Energy     Energy  Wavelength   fosc        T2
+                   (cm-1)      (eV)      (nm)               (au**2)
+-----------------------------------------------------------------------------
+   1-1A  ->  1-1A   5.232648   42204.2   236.9   0.000000039   0.00000
+   1-1A  ->  2-1A   6.398577   51607.6   193.8   0.412345678   5.12345
+   1-1A  ->  3-1A   7.021884   56635.0   176.6   0.001234567   0.01234
+"""
+
+CD_TABLE = """-----------------------------------------------------------------------------
+CD SPECTRUM VIA TRANSITION ELECTRIC DIPOLE MOMENTS
+-----------------------------------------------------------------------------
+   Transition      Energy     Energy  Wavelength   R
+                   (cm-1)      (eV)      (nm)      (1e-40 cgs)
+-----------------------------------------------------------------------------
+   1-1A  ->  1-1A   5.232648   42204.2   236.9   -0.00174
+   1-1A  ->  2-1A   6.398577   51607.6   193.8    0.33120
+   1-1A  ->  3-1A   7.021884   56635.0   176.6   -0.02011
+"""
+
+# ORCA's own vibronic spectrum file: the abscissa, then the total and its two
+# parts. The grid is the wide one ORCA uses, with the band at the peak the
+# excited-state table names.
+SPECTRUM_FILE_HEADER = "#  Energy(cm-1)   TotalSpectrum   IntensityFC   IntensityHT"
+
+
+def spectrum_file_rows() -> list[tuple[float, float, float, float]]:
+    peak_cm, width = 42204.2, 700.0
+    grid = [float(value) for value in range(10800, 173001, 1000)]
+    grid.append(peak_cm)
+    rows = []
+    for energy in sorted(set(grid)):
+        total = 1.0e-3 * 2.718281828 ** (-0.5 * ((energy - peak_cm) / width) ** 2)
+        rows.append((energy, total, 0.62 * total, 0.38 * total))
+    return rows
+
 
 # The Raman table, in the layout the ORCA 7 manual prints (5.19.4 Raman
 # Spectra), with that example's numbers.
@@ -304,10 +345,10 @@ RAMAN SPECTRUM
 """
 
 # The end of an ESD run, as the ORCA 6.0 manual prints it (Rates and Examples).
+# ORCA 7 does not print the FC/HT split for every run: the shares come from the
+# intensities in the .spectrum file, which is what the chain reads.
 ESD_TAIL = """The calculated fluorescence rate constant is 1.688355e+06 s-1*
-with 0.00% from FC and 100.00% from HT
 *The rate is multiplied by the square of the refractive index
-The fluorescence spectrum was saved in water.spectrum
 """
 
 
@@ -326,6 +367,18 @@ def emit_esd() -> None:
     emit("Computing the Fourier Transform: ...done")
     for line in ESD_TAIL.splitlines():
         emit(line)
+    # ORCA writes the curve to BASENAME.spectrum beside the output rather than
+    # into the log, and says so in one line.
+    if SPECTRUM_PATH:
+        try:
+            with open(SPECTRUM_PATH, "w", encoding="utf-8") as handle:
+                handle.write(SPECTRUM_FILE_HEADER + "\n")
+                for energy, total, fc, ht in spectrum_file_rows():
+                    handle.write(f"{energy:12.1f} {total:16.8e} "
+                                 f"{fc:16.8e} {ht:16.8e}\n")
+        except OSError:
+            pass
+        emit(f"The fluorescence spectrum was saved in {os.path.basename(SPECTRUM_PATH)}")
     emit()
 
 
@@ -393,6 +446,8 @@ def emit_tddft() -> None:
 
 
 GIBBS = GIBBS_BASE
+# Where this run's BASENAME.spectrum goes, set in main() from the input path.
+SPECTRUM_PATH = ""
 
 
 def main() -> int:
@@ -404,8 +459,9 @@ def main() -> int:
         sys.stderr.write(f"orca: cannot open input file {input_path}\n")
         return 1
 
-    global GIBBS
+    global GIBBS, SPECTRUM_PATH
     GIBBS = gibbs_energy(input_path)
+    SPECTRUM_PATH = os.path.splitext(os.path.abspath(input_path))[0] + ".spectrum"
 
     header()
     echo_input(input_path)
@@ -570,6 +626,16 @@ def main() -> int:
         pass
     if "TDDFT" in upper or "NROOTS" in whole:
         emit_tddft()
+    if "IROOT" in whole.upper() and "OPT" in upper:
+        # An excited-state optimisation ends with the table at the geometry it
+        # converged to, in ORCA's own column order, and a CD table beside it.
+        emit()
+        for line in TDDFT_CONVERGED_TABLE.splitlines():
+            emit(line)
+        emit()
+        for line in CD_TABLE.splitlines():
+            emit(line)
+        emit()
     emit("                             ****ORCA TERMINATED NORMALLY****")
     emit(f"TOTAL RUN TIME: {WALL}")
     return 0

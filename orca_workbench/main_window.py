@@ -2852,7 +2852,8 @@ class MainWindow(QMainWindow):
         ]
         files = self._chain_files(state)
         rows, block, block_label = chain_results(
-            step_outputs, step["job"], result.output_text, files
+            step_outputs, step["job"], result.output_text, files,
+            spectrum_file=self._esd_spectrum_file(result, state["folder"]),
         )
         saved = self._write_esd_report(state, step, result, rows)
         self._note_report_file(saved)
@@ -2865,6 +2866,20 @@ class MainWindow(QMainWindow):
         self.log_view.appendPlainText("")
         self.log_view.appendPlainText(f"--- {end_line}")
         self.job_finished.emit()
+
+    def _esd_spectrum_file(self, result: RunResult, folder: str):
+        """ORCA's own .spectrum file beside the output, read as columns.
+
+        The FC/HT shares and the vibronic band maximum are in that file, not in
+        the log, and the same reader the vibronic window plots is used here.
+        """
+        reference = orca_parser.parse_esd_spectrum_reference(result.output_text)
+        if reference is None:
+            return None
+        path = reference[1]
+        if not os.path.isabs(path):
+            path = os.path.join(folder or "", os.path.basename(path))
+        return orca_parser.read_esd_spectrum(path)
 
     def _chain_files(self, state: dict) -> list[tuple[str, str]]:
         """Every file the chain wrote, in order, with the step it belongs to."""
@@ -3135,8 +3150,11 @@ class MainWindow(QMainWindow):
                 self.show_banner(headline)
 
         if not result.stopped_by_user and summary.terminated_normally:
+            folder = (os.path.dirname(self._output_path)
+                      if self._output_path else "")
             rows, block, block_label = job_results(
-                self.job_box.currentData(), result.output_text
+                self.job_box.currentData(), result.output_text,
+                spectrum=self._esd_spectrum_file(result, folder),
             )
             self.summary.show_job_results(rows, block, block_label)
         else:

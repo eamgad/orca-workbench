@@ -1307,6 +1307,56 @@ class VibronicTests(unittest.TestCase):
         window.close()
         dialog.close()
 
+    def open_window(self, text: str):
+        from PySide6.QtWidgets import QApplication
+
+        from orca_workbench.analysis_view import AnalysisDialog
+        from orca_workbench.app import build_app
+
+        build_app([])
+        QApplication.instance() or QApplication([])
+        section = analysis.section(analysis.VIBRONIC, text)
+        dialog = AnalysisDialog(section, output_path=os.path.join(
+            self.folder.name, "water.out"), output_text=text)
+        window = dialog.make_spectrum_file_window()
+        return dialog, window
+
+    def test_the_window_opens_on_a_range_around_the_band(self):
+        text = "The fluorescence spectrum was saved in\t\twater.spectrum\n"
+        dialog, window = self.open_window(text)
+        self.assertIsNotNone(window)
+        low, high = window.plot.drawn_range()
+        # The file runs 30000 to 40000; the band peaks at 35000, so the window
+        # is narrower than the file and holds the peak.
+        self.assertGreater(low, 30000.0)
+        self.assertLess(high, 40000.0)
+        self.assertLessEqual(low, 35000.0)
+        self.assertGreaterEqual(high, 35000.0)
+        self.assertIn("Showing", window.range_note.text())
+        window.close()
+        dialog.close()
+
+    def test_full_range_puts_the_whole_file_back(self):
+        text = "The fluorescence spectrum was saved in\t\twater.spectrum\n"
+        dialog, window = self.open_window(text)
+        window.show_full_range()
+        self.assertEqual(window.plot.drawn_range(), (30000.0, 40000.0))
+        self.assertEqual(window.xmin_box.value(), 30000.0)
+        self.assertEqual(window.xmax_box.value(), 40000.0)
+        window.close()
+        dialog.close()
+
+    def test_a_narrower_range_is_what_is_drawn(self):
+        text = "The fluorescence spectrum was saved in\t\twater.spectrum\n"
+        dialog, window = self.open_window(text)
+        window.xmin_box.setValue(33000.0)
+        window.xmax_box.setValue(37000.0)
+        self.assertEqual(window.plot.drawn_range(), (33000.0, 37000.0))
+        # The curve itself is still the whole file: only the axis narrowed.
+        self.assertEqual(len(window.plot.xs), 21)
+        window.close()
+        dialog.close()
+
     def test_a_missing_file_says_so(self):
         from PySide6.QtWidgets import QApplication
 

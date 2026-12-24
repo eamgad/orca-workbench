@@ -308,25 +308,36 @@ class TddftTests(unittest.TestCase):
     def test_no_cd_table(self):
         self.assertIsNone(orca_parser.parse_cd_spectrum(TDDFT_EXAMPLE))
 
-    def test_tddft_without_a_cd_table_says_not_reported(self):
-        rows, _, _ = results.job_rows("tddft_absorption", TDDFT_EXAMPLE)
-        self.assertIsNone(dict(rows)["Rotatory strengths"])
-
-    def test_tddft_with_a_cd_table_reports_the_rotatory_strengths(self):
-        rows, block, label = results.job_rows(
+    def test_a_run_that_did_not_ask_for_cd_has_no_rotatory_rows(self):
+        # ORCA prints a CD table in runs that asked for nothing of the kind
+        # (its ESD runs among them), so a table on its own reports nothing.
+        rows, _block, label = results.job_rows(
             "tddft_absorption", TDDFT_EXAMPLE + CD_EXAMPLE
         )
+        self.assertNotIn("Rotatory strengths", dict(rows))
+        self.assertNotIn("Largest |R|", dict(rows))
+        self.assertNotIn("CD spectrum", label)
+
+    def test_tddft_with_a_cd_table_reports_the_rotatory_strengths(self):
+        asked = "|  1> ! B3LYP def2-SVP CD\n" + TDDFT_EXAMPLE + CD_EXAMPLE
+        rows, _block, label = results.job_rows("tddft_absorption", asked)
         values = dict(rows)
         self.assertEqual(values["Rotatory strengths"], "2 in the CD spectrum")
         self.assertIn("12.34567", values["Largest |R|"])
         self.assertIn("242.0 nm", values["Largest |R|"])
         self.assertIn("CD spectrum", label)
 
+    def test_a_run_that_asked_for_cd_with_no_table_says_not_reported(self):
+        asked = "|  1> ! B3LYP def2-SVP ECD\n" + TDDFT_EXAMPLE
+        rows, _, _ = results.job_rows("tddft_absorption", asked)
+        self.assertIsNone(dict(rows)["Rotatory strengths"])
+
     def test_a_cd_row_lands_on_the_state_it_belongs_to(self):
         # The two tables print the same transitions, so a row at the same
         # wavelength carries its R into the listing of that state.
         cd = CD_EXAMPLE.replace("306.8", "589.5").replace("242.0", "388.3")
-        rows, block, _ = results.job_rows("tddft_absorption", TDDFT_EXAMPLE + cd)
+        asked = "|  1> ! B3LYP def2-SVP CD\n" + TDDFT_EXAMPLE + cd
+        rows, block, _ = results.job_rows("tddft_absorption", asked)
         self.assertIn("589.5 nm  f = 0.000084  R = -0.00000", block)
         self.assertIn("388.3 nm  f = 1.245683  R = 12.34567", block)
 
@@ -437,7 +448,9 @@ class StubTests(unittest.TestCase):
         )
         values = dict(rows)
         self.assertIn("rate constant", " ".join(values).lower())
-        self.assertEqual(values["FC / HT share"], "0.00% FC, 100.00% HT")
+        # Without the spectrum file read, the split is not in the log and the
+        # row says so rather than inventing a number.
+        self.assertIsNone(values["FC / HT share"])
 
     def test_stub_nmr(self):
         rows, block, label = results.job_rows("nmr", self.run_stub("B3LYP def2-SVP NMR"))
@@ -468,3 +481,43 @@ class StubTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class EsdSpectrumFileTests(unittest.TestCase):
+    """The FC/HT shares and the band maximum come from ORCA's own file."""
+
+    def make(self, unit: str = "cm**-1"):
+        columns = [[10800.0, 42000.0, 42204.2, 43000.0, 173000.0],
+                   [0.0, 0.5e-3, 1.0e-3, 0.5e-3, 0.0],
+                   [0.0, 0.31e-3, 0.62e-3, 0.31e-3, 0.0],
+                   [0.0, 0.19e-3, 0.38e-3, 0.19e-3, 0.0]]
+        return orca_parser.EsdSpectrum(
+            path="/tmp/benzene.spectrum",
+            header=("Energy(cm-1)", "TotalSpectrum", "IntensityFC", "IntensityHT"),
+            unit=unit, columns=columns,
+            labels=("Energy(cm-1)", "TotalSpectrum", "IntensityFC", "IntensityHT"),
+        )
+
+    def test_the_shares_are_of_the_total_intensity(self):
+        parts = results._esd_spectrum_parts(self.make())
+        self.assertAlmostEqual(parts["shares"][0], 62.0, places=6)
+        self.assertAlmostEqual(parts["shares"][1], 38.0, places=6)
+
+    def test_the_band_maximum_is_the_largest_total(self):
+        parts = results._esd_spectrum_parts(self.make())
+        self.assertAlmostEqual(parts["cm"], 42204.2)
+        self.assertAlmostEqual(parts["nm"], 1.0e7 / 42204.2, places=6)
+        self.assertAlmostEqual(parts["ev"], 42204.2 / orca_parser.CM_PER_EV, places=6)
+        self.assertEqual(parts["name"], "benzene.spectrum")
+
+    def test_a_file_in_nanometres_is_turned_round(self):
+        data = self.make("nm")
+        data.columns[0] = [1.0e7 / value if value else 0.0 for value in data.columns[0]]
+        parts = results._esd_spectrum_parts(data)
+        self.assertAlmostEqual(parts["cm"], 42204.2, places=3)
+
+    def test_columns_without_a_header_are_taken_in_order(self):
+        data = self.make()
+        data.labels = ("column 1", "column 2", "column 3", "column 4")
+        parts = results._esd_spectrum_parts(data)
+        self.assertAlmostEqual(parts["shares"][0], 62.0, places=6)

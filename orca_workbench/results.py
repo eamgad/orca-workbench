@@ -6,6 +6,7 @@ means the output did not contain that number, and the panel prints
 """
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 
 from . import parser as orca_parser
@@ -200,18 +201,21 @@ def _step_summary(role: str, text: str) -> str | None:
             parts.append(f"lowest mode {min(real):.2f} cm**-1")
         parts.append(f"{len(frequencies.imaginary)} imaginary")
     if role == "s1" or role == "t1":
+        # The first transition of the last table: the table printed at the
+        # geometry the run converged to, not the one it started from.
         states = orca_parser.parse_tddft_states(text)
         if states:
-            lowest = min(states, key=lambda state: state.energy_cm)
+            first = states[0]
+            ev = first.energy_ev or (first.energy_cm / orca_parser.CM_PER_EV)
             parts.append(
-                f"lowest excitation {lowest.energy_cm:.1f} cm**-1 "
-                f"({lowest.wavelength_nm:.1f} nm)"
+                f"lowest excitation {ev:.4f} eV, {first.energy_cm:.1f} cm**-1, "
+                f"{first.wavelength_nm:.1f} nm"
             )
     return ", ".join(parts) if parts else None
 
 
 def esd_chain_rows(step_outputs, spectrum_key: str, spectrum_text: str,
-                   files=()) -> tuple[list[tuple[str, str | None]], str, str]:
+                   files=(), spectrum_file=None) -> tuple[list[tuple[str, str | None]], str, str]:
     """The whole chain in order: each step's numbers, then the spectrum.
 
     ``step_outputs`` is [(label, output text)] in the order the chain ran them.
@@ -221,25 +225,20 @@ def esd_chain_rows(step_outputs, spectrum_key: str, spectrum_text: str,
         rows.append((f"{index}. {label}", _step_summary(
             label.split()[0].lower(), text
         )))
-    spectrum_rows, spectrum_block, _label = job_rows(spectrum_key, spectrum_text)
+    spectrum_rows, spectrum_block, _label = job_rows(
+        spectrum_key, spectrum_text, spectrum=spectrum_file
+    )
     rows.extend(spectrum_rows)
-    # The spectrum's own band maximum, from the absorption table the run prints,
-    # and the rotatory strengths when ORCA printed its CD table as well.
+    # The band maximum from the absorption table the run prints. Rotatory
+    # strengths are not reported here at all: an ESD chain asks for a vibronic
+    # spectrum, never for CD, and ORCA's CD tables say nothing about this run.
     states = orca_parser.parse_tddft_states(spectrum_text)
     if states:
         strongest = max(states, key=lambda state: state.fosc)
         rows.append((
-            "Band maximum",
+            "Band maximum (from the absorption table)",
             f"{strongest.wavelength_nm:.1f} nm (state {strongest.state}, "
             f"f = {strongest.fosc:.6f})",
-        ))
-    cd = orca_parser.parse_cd_spectrum(spectrum_text)
-    if cd:
-        largest = max(cd, key=lambda row: abs(row.rotatory))
-        rows.append((
-            "Rotatory strengths",
-            f"{len(cd)} in the CD spectrum; largest |R| = {largest.rotatory:.5f} "
-            f"(1e-40 cgs) at {largest.wavelength_nm:.1f} nm",
         ))
     block_lines = []
     if files:
@@ -252,10 +251,66 @@ def esd_chain_rows(step_outputs, spectrum_key: str, spectrum_text: str,
     return rows, "\n".join(block_lines), "Files and the spectrum table"
 
 
-def job_rows(key: str, text: str) -> tuple[list[tuple[str, str | None]], str, str]:
+def _esd_spectrum_parts(spectrum):
+    """What ORCA's own spectrum file says: the FC/HT shares and the peak.
+
+    ``spectrum`` is the parser's EsdSpectrum, the same reader the vibronic
+    window plots, so the summary and the picture come from one parse. Columns
+    are found by name when the file's header names them, and by position
+    otherwise: first the energy, then the total, then the FC and HT parts.
+    """
+    if spectrum is None or not spectrum.columns or not spectrum.columns[0]:
+        return None
+    labels = [label.lower().replace(" ", "") for label in spectrum.labels]
+
+    def column(name: str):
+        for index, label in enumerate(labels):
+            if name in label:
+                return spectrum.columns[index]
+        return None
+
+    energies = spectrum.columns[0]
+    total = column("totalspectrum")
+    if total is None and len(spectrum.columns) > 1:
+        total = spectrum.columns[1]
+    fc = column("intensityfc")
+    ht = column("intensityht")
+    # A file whose header names nothing is read by position: the energy, then
+    # the total, then the FC part and the HT part.
+    if fc is None and len(spectrum.columns) > 2:
+        fc = spectrum.columns[2]
+    if ht is None and len(spectrum.columns) > 3:
+        ht = spectrum.columns[3]
+    if total is None or not total:
+        return None
+    fc_sum = sum(fc) if fc else 0.0
+    ht_sum = sum(ht) if ht else 0.0
+    total_sum = sum(total)
+    base = total_sum if total_sum > 0 else (fc_sum + ht_sum)
+    shares = None
+    if base > 0 and fc is not None and ht is not None:
+        shares = (100.0 * fc_sum / base, 100.0 * ht_sum / base)
+    peak_index = max(range(len(total)), key=lambda index: total[index])
+    peak = energies[peak_index] if peak_index < len(energies) else 0.0
+    # The file's own unit decides which way the peak is converted; ORCA writes
+    # wavenumbers, and a file in nanometres is turned round first.
+    if spectrum.unit == "nm":
+        nm = peak
+        cm = orca_parser.NM_CM / nm if nm else 0.0
+    else:
+        cm = peak
+        nm = orca_parser.NM_CM / cm if cm else 0.0
+    ev = cm / orca_parser.CM_PER_EV
+    return {"shares": shares, "cm": cm, "nm": nm, "ev": ev,
+            "name": os.path.basename(spectrum.path) if spectrum.path else ""}
+
+
+def job_rows(key: str, text: str,
+             spectrum=None) -> tuple[list[tuple[str, str | None]], str, str]:
     """The rows this job type reports, and the text block that goes with them.
 
     The third value is the heading for that block, empty when there is none.
+    ``spectrum`` is ORCA's own .spectrum file when the caller has read it.
     """
     rows: list[tuple[str, str | None]] = []
     geometry = ""
@@ -349,7 +404,10 @@ def job_rows(key: str, text: str) -> tuple[list[tuple[str, str | None]], str, st
         # The CD spectrum is the table ORCA prints beside the absorption one,
         # and its R column is the rotatory strength of each transition. It is
         # not an optical rotation, and the window never presents it as one.
-        cd = orca_parser.parse_cd_spectrum(text)
+        # It is shown only when the run itself asked for CD, ECD or VCD: ORCA
+        # prints the table in runs that asked for nothing of the kind.
+        asked_cd = orca_parser.wants_cd(text)
+        cd = orca_parser.parse_cd_spectrum(text) if asked_cd else None
 
         def rotatory_for(wavelength_nm: float) -> float | None:
             """The R of the CD row at this wavelength, when there is one.
@@ -386,7 +444,9 @@ def job_rows(key: str, text: str) -> tuple[list[tuple[str, str | None]], str, st
                 for state in states
             )
             block_label = "Absorption table"
-        if cd is None:
+        if not asked_cd:
+            pass
+        elif cd is None:
             rows.append(("Rotatory strengths", None))
         else:
             largest = max(cd, key=lambda row: abs(row.rotatory))
@@ -408,12 +468,27 @@ def job_rows(key: str, text: str) -> tuple[list[tuple[str, str | None]], str, st
                 f"{esd.kind.capitalize()} rate constant",
                 f"{esd.rate:.6e} s**-1",
             ))
-        if esd.fc_percent is None:
-            rows.append(("FC / HT share", None))
-        else:
+        parts = _esd_spectrum_parts(spectrum)
+        if esd.fc_percent is not None:
             rows.append((
                 "FC / HT share",
                 f"{esd.fc_percent:.2f}% FC, {esd.ht_percent:.2f}% HT",
+            ))
+        elif parts and parts["shares"] is not None:
+            fc_share, ht_share = parts["shares"]
+            rows.append((
+                "FC / HT share",
+                f"{fc_share:.2f}% FC, {ht_share:.2f}% HT, from the intensities "
+                f"in {parts['name']}",
+            ))
+        else:
+            rows.append(("FC / HT share", None))
+        if parts is not None:
+            rows.append((
+                "Band maximum (vibronic)",
+                f"{parts['nm']:.1f} nm ({parts['ev']:.4f} eV, "
+                f"{parts['cm']:.1f} cm**-1), the largest TotalSpectrum in "
+                f"{parts['name']}",
             ))
         rows.append(("Spectrum file", esd.spectrum))
 

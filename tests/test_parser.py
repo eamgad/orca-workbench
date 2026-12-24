@@ -360,3 +360,50 @@ class StubOutputTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
+
+class LastTableTests(unittest.TestCase):
+    """The table that describes the geometry the run converged to."""
+
+    FIRST = """ABSORPTION SPECTRUM VIA TRANSITION ELECTRIC DIPOLE MOMENTS
+State   Energy    Wavelength   fosc
+        (cm-1)      (nm)
+   0       0.0        0.1   0.000000
+"""
+
+    LAST = """ABSORPTION SPECTRUM VIA TRANSITION ELECTRIC DIPOLE MOMENTS
+   Transition      Energy     Energy  Wavelength   fosc
+                   (cm-1)      (eV)      (nm)
+   1-1A  ->  1-1A   5.232648   42204.2   236.9   0.000000039
+   1-1A  ->  2-1A   6.398577   51607.6   193.8   0.412345678
+"""
+
+    def test_the_last_table_wins(self):
+        states = parser.parse_tddft_states(self.FIRST + self.LAST)
+        self.assertEqual(len(states), 2)
+        self.assertAlmostEqual(states[0].energy_cm, 42204.2)
+        self.assertAlmostEqual(states[0].energy_ev, 5.232648)
+        self.assertAlmostEqual(states[0].wavelength_nm, 236.9)
+        self.assertAlmostEqual(states[0].fosc, 0.000000039)
+
+    def test_the_columns_are_told_apart_by_their_size_not_their_order(self):
+        # ORCA has printed the pair the other way round as well.
+        swapped = self.LAST.replace("5.232648   42204.2", "42204.2   5.232648")
+        states = parser.parse_tddft_states(swapped)
+        self.assertAlmostEqual(states[0].energy_cm, 42204.2)
+        self.assertAlmostEqual(states[0].energy_ev, 5.232648)
+
+    def test_the_excited_state_block_is_the_fallback(self):
+        text = ("TD-DFT/TDA EXCITED STATES (SINGLETS)\n"
+                "STATE  1:  E=   0.192321 au      5.2334 eV    42208.5 cm**-1\n")
+        states = parser.parse_tddft_states(text)
+        self.assertEqual(len(states), 1)
+        self.assertAlmostEqual(states[0].energy_cm, 42208.5)
+        self.assertAlmostEqual(states[0].energy_ev, 5.2334)
+
+    def test_a_cd_request_is_read_from_the_keywords(self):
+        self.assertTrue(parser.wants_cd("|  1> ! B3LYP def2-SVP Opt CD\n"))
+        self.assertTrue(parser.wants_cd("|  1> ! B3LYP def2-SVP ECD\n"))
+        self.assertTrue(parser.wants_cd("%elprop\n  Polar 1\nend\n"))
+        self.assertFalse(parser.wants_cd("|  1> ! B3LYP def2-SVP ESD(ABS)\n"))
+        self.assertFalse(parser.wants_cd("|  1> ! B3LYP def2-SVP Opt NumFreq\n"))

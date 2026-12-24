@@ -1,4 +1,4 @@
-# ORCA Workbench 1.8.22
+# ORCA Workbench 1.8.23
 
 One file. Double-click `ORCAWorkbench.exe`. No Python needed.
 
@@ -37,6 +37,27 @@ A single window for running ORCA 7 jobs on a molecule you already have as an
   the input, and after a job the coordinates ORCA reports are sent over.
 - The window is bold throughout, and it opens at a size that fits the screen it
   launches on, remembering the size and place you leave it at.
+
+## New in 1.8.23: the ESD chain's numbers, read from the right place
+
+Three corrections to what the summary said after an excited-state chain, all
+from a real benzene run:
+
+- The excited-state step now names the **first transition of the last TD-DFT
+  table**, the one at the geometry the optimisation converged to, in eV, cm**-1
+  and nm. It used to report the first table's first row, which is the geometry
+  the run started from.
+- **No rotatory strengths on an ESD chain.** ORCA prints a CD table in runs that
+  never asked for CD, and the chain was reading it. R is now shown only when the
+  run's own input asks for CD, ECD or VCD.
+- The **FC / HT share** and the **vibronic band maximum** are read from ORCA's
+  own `BASENAME.spectrum` file, where the curve actually is: the shares are the
+  two intensity columns' sums against the total, and the band maximum is the
+  energy of the largest `TotalSpectrum`, in nm, eV and cm**-1.
+
+The vibronic window also gets an **x range**: it opens on a window around the
+strongest feature instead of the whole 10 800-173 000 cm**-1 grid, two boxes take
+any window, and **Full range** puts the whole file back.
 
 ## New in 1.8.22: one file to keep for the run
 

@@ -705,6 +705,10 @@ _RE_SHIELDING_ROW = re.compile(
 _RE_ABSORPTION_ROW = re.compile(
     r"^\s*(\d+)\s+(\d+\.\d+)\s+(\d+\.\d+)\s+(\d+\.\d+)\s+", re.M
 )
+# The keyword lines of the echoed input, and a %elprop block that asks for the
+# polarizability CD is computed from.
+_RE_INPUT_KEYWORDS = re.compile(r"^\|\s*\d+>\s*!(.*)$", re.M)
+_RE_ELPROP_CD = re.compile(r"%elprop[\s\S]{0,400}?\bPolar\b", re.I)
 # One CD spectrum row: "0-1A1 -> 0-1A2  4.040866  32591.8  306.8  -0.00000 ...".
 # The four numbers after the arrow are the energy in eV, the energy in cm**-1,
 # the wavelength in nm and the rotatory strength R.
@@ -844,6 +848,13 @@ class ExcitedState:
     energy_cm: float
     wavelength_nm: float
     fosc: float
+    energy_ev: float = 0.0
+
+
+# One electron volt in wavenumbers (CODATA 2018: 8065.544 004 cm**-1), and the
+# wavenumber-to-wavelength product, so the three units ORCA prints agree here.
+CM_PER_EV = 8065.544
+NM_CM = 1.0e7
 
 
 @dataclass(frozen=True)
@@ -886,26 +897,95 @@ def parse_nmr_shieldings(text: str) -> list[Shielding] | None:
     return rows or None
 
 
-def parse_tddft_states(text: str) -> list[ExcitedState] | None:
-    """The absorption spectrum table: state, cm**-1, nm and oscillator strength."""
-    start = text.find("ABSORPTION SPECTRUM VIA TRANSITION ELECTRIC DIPOLE MOMENTS")
-    if start == -1:
+_ABSORPTION_HEADER = "ABSORPTION SPECTRUM VIA TRANSITION ELECTRIC DIPOLE MOMENTS"
+# A real ORCA absorption row: "1-1A  ->  1-1A   5.232648   42204.2   236.9   0.0000000".
+# The three numbers after the arrow are the energy in eV and in cm**-1 and the
+# wavelength in nm, and the fourth is the oscillator strength. Which of the
+# first two is which is settled by their size rather than by column order: ORCA
+# has printed both, and 5.23 eV is never 42204 cm**-1.
+_RE_ARROW_ROW = re.compile(r"^\s*(\S+)\s*->\s*(\S+)\s+(.*)$")
+_RE_FLOAT = re.compile(r"-?\d+\.\d+(?:[eE][-+]?\d+)?")
+# The fallback: "STATE  1:  E=   0.192321 au   5.2334 eV   42208.5 cm**-1".
+_RE_EXCITED_STATE = re.compile(
+    r"STATE\s+\d+:\s+E=\s*(-?\d+\.\d+)\s+au\s+"
+    r"(-?\d+\.\d+)\s+eV\s+(-?\d+\.\d+)\s+cm\*\*-1", re.I
+)
+
+
+def _state_from_arrow_row(line: str, number: int) -> ExcitedState | None:
+    match = _RE_ARROW_ROW.match(line)
+    if match is None:
         return None
-    block = text[start:]
+    values = [float(item) for item in _RE_FLOAT.findall(match.group(3))]
+    if len(values) < 3:
+        return None
+    first, second = values[0], values[1]
+    if first < 100.0 and second > 500.0:
+        ev, cm = first, second
+    else:
+        cm, ev = first, second
+    nm = values[2] if values[2] > 0.0 else (NM_CM / cm if cm else 0.0)
+    fosc = values[3] if len(values) > 3 else 0.0
+    return ExcitedState(number, cm, nm, fosc, ev)
+
+
+def _state_from_plain_row(line: str) -> ExcitedState | None:
+    match = _RE_ABSORPTION_ROW.match(line)
+    if match is None:
+        return None
+    cm = float(match.group(2))
+    return ExcitedState(
+        int(match.group(1)), cm, float(match.group(3)), float(match.group(4)),
+        cm / CM_PER_EV if CM_PER_EV else 0.0,
+    )
+
+
+def parse_tddft_states(text: str) -> list[ExcitedState] | None:
+    """The last absorption spectrum table ORCA printed.
+
+    The last one, not the first: in an excited-state optimisation ORCA prints a
+    table at every geometry it tries, and only the final table describes the
+    geometry the run converged to. Each state carries its energy in cm**-1, in
+    eV and as a wavelength in nm, and its oscillator strength.
+    """
+    start = text.rfind(_ABSORPTION_HEADER)
+    if start != -1:
+        states: list[ExcitedState] = []
+        for line in text[start:].splitlines()[1:]:
+            state = _state_from_arrow_row(line, len(states) + 1)
+            if state is None:
+                state = _state_from_plain_row(line)
+            if state is None:
+                if states:
+                    break
+                continue
+            states.append(state)
+        if states:
+            return states
+    # No absorption table: the excited-state block names the same transitions,
+    # and its first line is the first transition.
     states = []
-    for line in block.splitlines()[1:]:
-        match = _RE_ABSORPTION_ROW.match(line)
-        if not match:
-            if states:
-                break
-            continue
-        states.append(
-            ExcitedState(
-                int(match.group(1)), float(match.group(2)),
-                float(match.group(3)), float(match.group(4)),
-            )
-        )
+    for match in _RE_EXCITED_STATE.finditer(text):
+        ev, cm = float(match.group(2)), float(match.group(3))
+        states.append(ExcitedState(
+            len(states) + 1, cm, NM_CM / cm if cm else 0.0, 0.0, ev,
+        ))
     return states or None
+
+
+def wants_cd(text: str) -> bool:
+    """True when the run's own input asked for a CD, ECD or VCD spectrum.
+
+    ORCA prints CD tables in runs that never asked for one (its ESD runs among
+    them), so the presence of a table is not a request. This reads the keywords
+    the output echoes back, and a %elprop block that asks for the polarizability
+    CD is computed from.
+    """
+    for match in _RE_INPUT_KEYWORDS.finditer(text):
+        words = {word.upper().strip(",") for word in match.group(1).split()}
+        if words & {"CD", "ECD", "VCD"}:
+            return True
+    return _RE_ELPROP_CD.search(text) is not None
 
 
 def parse_cd_spectrum(text: str) -> list[CdTransition] | None:

@@ -41,6 +41,10 @@ class SpectrumPlot(QWidget):
         # Set when the y axis must not start at zero: a transmittance trace
         # lives between 100 and a few per cent, and a 0-100 axis would flatten it.
         self.y_range: tuple[float, float] | None = None
+        # A window narrower than the data's own range: ORCA's vibronic grid runs
+        # from about 10800 to 173000 cm**-1, and the band of interest is a sliver
+        # of that. None means the whole range.
+        self.x_window: tuple[float, float] | None = None
         self.setMinimumSize(QSize(560, 380))
         self.recompute()
 
@@ -60,8 +64,14 @@ class SpectrumPlot(QWidget):
         self.recompute()
 
     # -- painting ------------------------------------------------------
+    def drawn_range(self) -> tuple[float, float]:
+        """The x range actually drawn: the window when one is set."""
+        if self.x_window is not None and self.x_window[1] > self.x_window[0]:
+            return self.x_window
+        return self.spectrum.x_range
+
     def _x_to_px(self, x: float, rect: QRect) -> float:
-        low, high = self.spectrum.x_range
+        low, high = self.drawn_range()
         fraction = (x - low) / (high - low) if high > low else 0.0
         if self.spectrum.reversed_axis:
             fraction = 1.0 - fraction
@@ -115,8 +125,12 @@ class SpectrumPlot(QWidget):
         if self.y_range is not None:
             bottom, top = self.y_range
         else:
+            # Only what is on screen counts: a band filling a narrowed window
+            # must not be drawn flat against the height of a far-off one.
+            low_x, high_x = self.drawn_range()
+            visible = [y for x, y in zip(self.xs, self.ys) if low_x <= x <= high_x]
             bottom = 0.0
-            top = max(self.ys) * 1.12 if self.ys else 1.0
+            top = max(visible) * 1.12 if visible else 1.0
         top = top if top > bottom else bottom + 1.0
 
         # grid and ticks
@@ -133,10 +147,12 @@ class SpectrumPlot(QWidget):
         for step in range(6):
             y = bottom + (top - bottom) * step / 5.0
             px = self._y_to_px(y, rect, top, bottom)
-            painter.drawText(QRect(6, int(px) - 9, margin_left - 12, 18),
+            # The full width up to the axis: a value like 0.000896 needs it,
+            # and a box narrower than the text clips its leading digit.
+            painter.drawText(QRect(0, int(px) - 9, margin_left - 2, 18),
                              Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
                              f"{y:.3g}")
-        low, high = spectrum.x_range
+        low, high = self.drawn_range()
         for step in range(7):
             x = low + (high - low) * step / 6.0
             px = self._x_to_px(x, rect)
@@ -158,7 +174,10 @@ class SpectrumPlot(QWidget):
                          Qt.AlignmentFlag.AlignHCenter, spectrum.y_label)
         painter.restore()
 
-        # the spectrum itself
+        # the spectrum itself, clipped to the plot: a narrowed window must not
+        # paint the rest of the curve over the axes and the margins
+        painter.save()
+        painter.setClipRect(rect)
         if self.draw_sticks:
             painter.setPen(QPen(STICK, 2))
             for peak in spectrum.peaks:
@@ -177,6 +196,8 @@ class SpectrumPlot(QWidget):
                     int(path_points[index][0]), int(path_points[index][1]),
                     int(path_points[index + 1][0]), int(path_points[index + 1][1]),
                 )
+
+        painter.restore()
 
         # imaginary modes are marked on the axis so they cannot be missed
         painter.setPen(IMAGINARY)

@@ -275,9 +275,101 @@ class SpectrumWindow(QDialog):
             fixed_note.setWordWrap(True)
             fixed_note.setObjectName("summaryNote")
             layout.insertWidget(1, fixed_note)
+        # A curve ORCA wrote can span far more than the band of interest: its
+        # vibronic grid runs from about 10800 to 173000 cm**-1, so a band at
+        # 42200 would be a sliver. These boxes narrow the axis, and one click
+        # puts the whole file back.
+        self.xmin_box = None
+        self.xmax_box = None
+        self.full_range_button = None
+        self.range_note = None
+        if self.fixed_curve is not None and self.fixed_curve[0]:
+            xs, ys = self.fixed_curve
+            low, high = min(xs), max(xs)
+            start, stop = self.default_window(xs, ys, low, high)
+            row = QHBoxLayout()
+            row.addWidget(QLabel("x from"))
+            self.xmin_box = QDoubleSpinBox()
+            self.xmin_box.setDecimals(1)
+            self.xmin_box.setRange(low, high)
+            self.xmin_box.setValue(start)
+            row.addWidget(self.xmin_box)
+            row.addWidget(QLabel("to"))
+            self.xmax_box = QDoubleSpinBox()
+            self.xmax_box.setDecimals(1)
+            self.xmax_box.setRange(low, high)
+            self.xmax_box.setValue(stop)
+            row.addWidget(self.xmax_box)
+            self.full_range_button = QPushButton("Full range")
+            self.full_range_button.setToolTip(
+                f"Draw the whole file: {low:.0f} to {high:.0f}."
+            )
+            self.full_range_button.clicked.connect(self.show_full_range)
+            row.addWidget(self.full_range_button)
+            self.range_note = QLabel("")
+            self.range_note.setObjectName("summaryNote")
+            row.addSpacing(10)
+            row.addWidget(self.range_note, 1)
+            layout.insertWidget(1, self._row_widget(row))
+            self.xmin_box.valueChanged.connect(self.apply_settings)
+            self.xmax_box.valueChanged.connect(self.apply_settings)
         self.apply_settings()
         if self.builder is not None:
             self.rebuild()
+
+    # -- the x window on a curve ORCA wrote ----------------------------
+    def _row_widget(self, row):
+        from PySide6.QtWidgets import QWidget
+        holder = QWidget()
+        holder.setLayout(row)
+        return holder
+
+    def default_window(self, xs, ys, low: float, high: float):
+        """A window around the strongest feature, for a curve that spans a grid.
+
+        Five per cent of the range either side of the tallest point, never
+        narrower than 2000 of whatever unit the axis carries, and never outside
+        the file's own range.
+        """
+        peak_index = max(range(len(ys)), key=lambda index: ys[index]) if ys else 0
+        peak = xs[peak_index] if xs else (low + high) / 2.0
+        half = max(2000.0, 0.05 * (high - low))
+        start = max(low, peak - half)
+        stop = min(high, peak + half)
+        if stop - start < 1e-9:
+            start, stop = low, high
+        return start, stop
+
+    def show_full_range(self) -> None:
+        if self.xmin_box is None or self.xmax_box is None:
+            return
+        xs = self.fixed_curve[0]
+        low, high = min(xs), max(xs)
+        for box, value in ((self.xmin_box, low), (self.xmax_box, high)):
+            box.blockSignals(True)
+            box.setValue(value)
+            box.blockSignals(False)
+        self.apply_settings()
+
+    def apply_x_window(self) -> None:
+        """Hand the boxes' window to the plot, or the whole range when it is all."""
+        if self.xmin_box is None or self.xmax_box is None:
+            return
+        xs = self.fixed_curve[0]
+        low, high = min(xs), max(xs)
+        start, stop = self.xmin_box.value(), self.xmax_box.value()
+        if stop <= start:
+            stop = min(high, start + 1.0)
+        self.plot.x_window = (start, stop)
+        if self.range_note is not None:
+            shown = stop - start
+            whole = high - low
+            self.range_note.setText(
+                f"Showing {start:.0f} to {stop:.0f} of {low:.0f} to {high:.0f} "
+                f"({100.0 * shown / whole:.1f}% of the file)."
+                if whole > 0 else ""
+            )
+        self.plot.recompute()
 
     # -- controls ------------------------------------------------------
     def apply_settings(self, *_args) -> None:
@@ -287,10 +379,11 @@ class SpectrumWindow(QDialog):
             return
         if self.fixed_curve is not None:
             # The curve is what ORCA wrote; re-broadening it would be a second
-            # width applied to one already applied.
+            # width applied to one already applied. The x window is ours.
             self.plot.curve = self.fixed_curve
             self.plot.set_settings(self.function_box.currentText(),
                                    self.fwhm_spin.value(), self.sticks_only)
+            self.apply_x_window()
             return
         self.plot.set_settings(self.function_box.currentText(), self.fwhm_spin.value(),
                                sticks)

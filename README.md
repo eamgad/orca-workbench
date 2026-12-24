@@ -297,9 +297,11 @@ Two things about provenance, kept in the window rather than in a changelog:
   TD-DFT chapter (5.7) and the manual's own index name no optical-rotation,
   specific-rotation or ORD keyword, and its tutorials cover ECD and VCD only.
   What ORCA does print is the rotatory strength of every TD-DFT transition, so
-  **TDDFT Absorption** now reads that CD spectrum table and shows each state's
-  R beside its oscillator strength. The window does not turn R into a specific
-  rotation: that would be a number ORCA never computed.
+  a run whose own input asks for CD, ECD or VCD shows each state's R beside its
+  oscillator strength. The window does not turn R into a specific rotation: that
+  would be a number ORCA never computed. A run that asked for nothing of the
+  kind shows no R at all, even when ORCA printed a CD table anyway: its ESD runs
+  do, and a vibronic spectrum is not a CD spectrum.
 
 ### Octanol/water logP (SMD)
 
@@ -363,10 +365,11 @@ ground-state geometry the first step printed, not the form's geometry and not
 the S1 one.
 
 At the end the summary is the chain in order, not just the last step: each step's
-energy, its lowest mode and how many imaginary ones, the lowest excitation from
-the excited-state step, then the spectrum's own numbers with its band maximum
-(and the rotatory strengths when ORCA printed its CD table), then every file the
-chain wrote with the step it belongs to. The files carry the step in their name
+energy, its lowest mode and how many imaginary ones, the first transition of the
+excited-state step's **last** TD-DFT table (the one at the geometry it converged
+to) in eV, cm**-1 and nm, then the spectrum's own numbers, then every file the
+chain wrote with the step it belongs to. No rotatory strengths: an ESD chain
+asks for a vibronic spectrum, never for CD. The files carry the step in their name
 (`<name>_esd_1_s0.inp`, `_esd_2_s1.inp`, `_esd_3_spectrum.inp`, and each
 Hessian beside its step), and `<name>_esd_chain.txt` records the whole chain in
 the same order.
@@ -617,8 +620,8 @@ from the same output:
 | Frequency | modes above zero, imaginary count, lowest and highest; then zero point energy, total thermal correction, enthalpy, entropy correction and final Gibbs free energy |
 | IRC and scans | how many geometries were printed, with the first and the last |
 | NMR | how many nuclei and the isotropic range, with every nucleus and its anisotropy listed |
-| TDDFT | how many states are in the absorption table and the strongest transition, with the whole table below |
-| ESD | the rate constant ORCA_ESD printed, its FC/HT split, and the spectrum file name |
+| TDDFT | how many states are in the last absorption table and the strongest transition, with the whole table below; the rotatory strengths of the CD table only when the input asked for CD, ECD or VCD |
+| ESD | the rate constant ORCA_ESD printed, the FC/HT split (from the output's own line, or from the intensities in ORCA's `.spectrum` file when the log has none), the vibronic band maximum from that file in nm, eV and cm**-1, and the file's name |
 | NumFreq + Raman | how many Raman lines and the strongest one, with the whole table below |
 
 Two rules hold everywhere in the panel:
@@ -633,6 +636,28 @@ Two rules hold everywhere in the panel:
 If ORCA is missing, or the run dies, the window says which path it tried and
 what the process returned (exit code, and the error line ORCA printed), and
 every value in the summary reads "not reported".
+
+**The last table is the one that counts.** In an excited-state optimisation ORCA
+prints a TD-DFT table at every geometry it tries, and the first of those
+describes the geometry the run started from. The summary reads the last table,
+the one at the converged geometry, and names its first transition in all three
+of the units ORCA prints (eV, cm**-1, nm).
+
+**The vibronic numbers are in ORCA's own file, not in the log.** The FC and HT
+shares are the sums of those two intensity columns over the sums of the total
+column, and the band maximum is the energy of the largest `TotalSpectrum`. The
+same reader that plots the file supplies them, so the picture and the numbers
+cannot disagree.
+
+### The vibronic window's x range
+
+ORCA's vibronic grid runs from about 10 800 to 173 000 cm**-1, so a band at
+42 000 cm**-1 is a sliver of the full plot. The window opens on a window around
+the strongest feature (five per cent of the range either side, never narrower
+than 2000 cm**-1), and **Full range** puts the whole file back in one click. The
+two boxes take any narrower window, and the line under them says which part of
+the file is on screen. The curve itself is never resampled: only the axis
+narrows, and the y axis is scaled to what is visible.
 
 ## Saving the report
 

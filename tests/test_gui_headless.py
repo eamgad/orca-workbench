@@ -310,6 +310,59 @@ class CoresTests(WindowTestCase):
             self.assertIn("%maxcore", text, name)
 
 
+class ChainSummaryFixTests(WindowTestCase):
+    """The three numbers the benzene chain reported wrongly, on a real chain."""
+
+    def start_chain(self, spectrum: str = "absorption") -> None:
+        self.load_water()
+        self.settings.set_orca_path(make_stub_executable())
+        self.window.job_box.setCurrentIndex(
+            self.window.job_box.findData("esd_chain")
+        )
+        self.window._update_job_fields()
+        index = self.window.esd_spectrum_box.findData(spectrum)
+        self.window.esd_spectrum_box.setCurrentIndex(index)
+        self.window._update_job_fields()
+        self.assertTrue(self.run_and_wait())
+
+    def rows(self) -> dict:
+        return dict(self.window.summary.job_rows())
+
+    def test_the_s1_step_reports_the_first_transition_of_the_last_table(self):
+        self.start_chain()
+        line = self.rows()["2. S1 Opt + Hess"]
+        # The last table is the one at the converged geometry, and its first
+        # transition is the one worth naming: 5.232648 eV, 42204.2 cm**-1.
+        self.assertIn("5.2326 eV", line)
+        self.assertIn("42204.2 cm**-1", line)
+        self.assertIn("236.9 nm", line)
+        # Not the zero the first table's first row would have given.
+        self.assertNotIn("0.0 cm**-1", line)
+
+    def test_an_esd_chain_reports_no_rotatory_strengths(self):
+        self.start_chain()
+        titles = [title for title, _ in self.window.summary.job_rows()]
+        for title in titles:
+            self.assertNotIn("Rotatory", title)
+            self.assertNotIn("|R|", title)
+        text = " ".join(str(value) for value in self.rows().values())
+        self.assertNotIn("CD spectrum", text)
+
+    def test_the_fc_and_ht_share_comes_from_the_spectrum_file(self):
+        self.start_chain()
+        share = self.rows()["FC / HT share"]
+        self.assertIn("62.00% FC", share)
+        self.assertIn("38.00% HT", share)
+        self.assertIn("water_esd_3_spectrum.spectrum", share)
+
+    def test_the_vibronic_band_maximum_is_in_all_three_units(self):
+        self.start_chain()
+        peak = self.rows()["Band maximum (vibronic)"]
+        self.assertIn("236.9 nm", peak)
+        self.assertIn("5.2327 eV", peak)
+        self.assertIn("42204.2 cm**-1", peak)
+
+
 class EsdChainTests(WindowTestCase):
     """The ESD chain: Hessian steps, then the spectrum, from one snapshot."""
 
@@ -409,7 +462,7 @@ class EsdChainTests(WindowTestCase):
         titles = [title for title, _ in rows]
         self.assertEqual(titles[0], "1. S0 Opt + Hess")
         self.assertEqual(titles[1], "2. S1 Opt + Hess")
-        self.assertIn("Band maximum", titles)
+        self.assertIn("Band maximum (from the absorption table)", titles)
         self.assertIn("Fluorescence rate constant", titles)
         # Each step reports its own energy, not only the last step's.
         self.assertIn("Eh", rows[0][1])
