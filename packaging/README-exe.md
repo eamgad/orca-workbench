@@ -1,4 +1,4 @@
-# ORCA Workbench 1.8.12
+# ORCA Workbench 1.8.13
 
 One file. Double-click `ORCAWorkbench.exe`. No Python needed.
 
@@ -14,7 +14,8 @@ A single window for running ORCA 7 jobs on a molecule you already have as an
   coordinates appear in a table.
 - Pick a job type from the list of 25, set method, basis, charge, multiplicity
   and any extra keywords. The ORCA input pane shows the exact file that will be
-  written, `%`-blocks included.
+  written, `%`-blocks included, and you can type in it: what is there is what
+  runs.
 - F5 runs it. ORCA's output streams into the window live, Shift+F5 stops it.
 - The summary reads the numbers out of the output, and each job type gets its
   own rows.
@@ -29,6 +30,37 @@ A single window for running ORCA 7 jobs on a molecule you already have as an
   the input, and after a job the coordinates ORCA reports are sent over.
 - The window is bold throughout, and it opens at a size that fits the screen it
   launches on, remembering the size and place you leave it at.
+
+## New in 1.8.13: the input pane is yours to edit
+
+The ORCA input pane used to be a preview. It is now the file itself: click in
+it and type, and Run writes exactly what it holds, character for character,
+with no newline translation and no line rewritten.
+
+- **Nothing is regenerated over your text.** Change the job type, the method,
+  the basis, the charge, or load a different geometry, and the pane keeps what
+  you wrote. The line under it says the form has moved on, so the two
+  disagreeing is something you see before a long run shows it to you.
+- **Your text and the form are never silently merged.** The window does not
+  rewrite your lines and does not splice the form's keywords into them.
+  **Rebuild from the form** puts the form's own input back in one click, and
+  **Go back to the file as it is** puts an opened file back.
+- **A run uses your text.** Edit an opened file and Run writes your version,
+  not the bytes on disk. If the form has changed since you edited, Run asks
+  once which of the two you meant: your text, or a rebuild. Nothing is thrown
+  away either way.
+- **The refusals still apply, and they read your text.** An empty pane, a
+  non-ASCII character, no coordinate block, a charge that leaves no electrons
+  or a multiplicity whose parity cannot match them, and `Freq` with RIJCOSX
+  without a `%freq Hess2ElFlags` line are all refused in the same plain words,
+  and nothing is written. A refusal never clears the pane.
+- **The generated keyword lines are not forced on you.** Once you type, the
+  `!` line is yours; the window's version is one button away instead of being
+  merged in.
+- **One refusal narrows because of this.** An analytic Hessian with RIJCOSX is
+  now allowed when you write the `%freq Hess2ElFlags 1,2,2,1` line yourself:
+  the reason the window refused it was that it never wrote that block, and you
+  can. Without the line it is refused exactly as before.
 
 ## New in 1.8.12: an excited state's Hessian is numerical, and RIJCOSX with an analytic one is refused
 
@@ -902,8 +934,9 @@ works:
 - **Unrelaxed Scan**: `!Scan` with the `%geom Scan` block. The run type is in
   the manual's keyword table, but the manual shows no worked unrelaxed example,
   and the window says so under the job type.
-- **ESD: S0 Opt + Hess, S1 Opt + Hess, T1 Opt + Hess**: `!Opt Freq`, with
-  `IRoot` or `IRootMult TRIPLET` in `%tddft` for the excited states.
+- **ESD: S0 Opt + Hess**: `!Opt Freq`, the ground state's analytic Hessian.
+- **ESD: S1 Opt + Hess, T1 Opt + Hess**: `!Opt NumFreq`, the excited state's
+  numerical Hessian, with `IRoot` or `IRootMult TRIPLET` in `%tddft`.
 - **ESD Absorption, Fluorescence, Phosphorescence**: `ESD(ABS)`, `ESD(FLUOR)`,
   `ESD(PHOSP)`, with the Hessian files named in `%esd`.
 - **ESD Intersystem Crossing**: `ESD(ISC)` with two Hessian files, the energy

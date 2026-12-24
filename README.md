@@ -100,7 +100,8 @@ Avogadro search order when no path is set:
    loaded but called out, because ORCA needs a geometry rather than a drawing.
 2. Fill in the form: method and basis (both free text with common entries
    offered), charge, multiplicity, and any extra keywords for the `!` line. The
-   **ORCA input** pane shows the file exactly as it will be written.
+   **ORCA input** pane shows the file exactly as it will be written, and it
+   can be typed in: what is in it is what Run writes.
 3. **Run** (F5) writes `<name>_<job>.inp` in the run folder, starts ORCA, and
    streams its output into the ORCA output pane. **Stop** (Shift+F5) ends the
    job: ORCA is asked to stop, and killed three seconds later if it has not gone.
@@ -134,10 +135,22 @@ source such as `* xyzfile`).
 
 While the form is untouched, **Run writes your file out byte for byte** and the
 input pane shows your own text, so nothing the window could not map is lost. An
-edit switches to regenerating the input, and the window lists what will not
-survive first. **Go back to the file as it is** returns to the untouched state.
-Keywords the form does not model are kept word for word in the extra keywords
-box and written back as they were.
+edit in the form switches to regenerating the input, and the window lists what
+will not survive first. **Go back to the file as it is** returns to the
+untouched state. Keywords the form does not model are kept word for word in the
+extra keywords box and written back as they were.
+
+### Editing the input by hand
+
+The input pane is the file, so it takes typing. Run writes what is in it, as it
+stands, and the window never regenerates over it: change the form afterwards
+and the pane keeps your text, with the line underneath saying the two no longer
+agree. **Rebuild from the form** puts the form's version back, and a run with
+the form changed since you typed asks once which you meant. The checks that
+stop a job that cannot work read your text rather than the form: an empty pane,
+a non-ASCII character, no coordinate block, an impossible charge or
+multiplicity, and `Freq` with RIJCOSX without a `%freq Hess2ElFlags` line are
+refused, and the pane is left alone when they are.
 
 ![the input file as it is on disk, with what was taken and what was not](screenshot_input_file_dialog.png)
 

@@ -8,9 +8,11 @@ map. Nothing is dropped quietly.
 
 The file itself is never rewritten by this module. The window keeps the bytes
 it read, and when the form has not been touched since the file was opened the
-window writes those bytes out again unchanged. Only an edit switches the
-window to regenerating the input, and then the list of what will not survive
-is shown first.
+window writes those bytes out again unchanged. A change in the form switches
+the window to regenerating the input, and then the list of what will not
+survive is shown first. Text typed straight into the input pane is neither
+kept as bytes nor regenerated: it is the file, and the window writes it out
+as it stands.
 
 No Qt in this module, so it can be tested on its own.
 """
@@ -19,7 +21,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from . import lists
-from .geometry import Atom, GeometryError, parse_geometry
+from .geometry import ATOMIC_NUMBER, Atom, GeometryError, parse_geometry
+from .orca_input import first_non_ascii
 
 INLINE = "xyz"
 _EXTERNAL = {
@@ -300,3 +303,84 @@ def map_to_form(data: OrcaInput, job_types) -> Mapping:
         recognised=tuple(recognised),
         not_mapped=tuple(not_mapped),
     )
+
+
+# ----------------------------------------------------------------------
+# an input typed straight into the window
+# ----------------------------------------------------------------------
+def _simple_line_words(text: str) -> list[str]:
+    """Every word on every ! line, upper-cased, the way ORCA reads them."""
+    words: list[str] = []
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped.startswith("!"):
+            continue
+        for token in stripped.lstrip("!").split():
+            word = _clean(token).upper()
+            if word:
+                words.append(word)
+    return words
+
+
+def _charge_is_impossible(coord: CoordBlock) -> str | None:
+    """The electron count a hand-written coordinate block would give ORCA."""
+    if not coord.inline or coord.charge is None or coord.multiplicity is None:
+        return None
+    try:
+        electrons = sum(ATOMIC_NUMBER[atom.symbol] for atom in coord.atoms) - coord.charge
+    except KeyError:
+        return None
+    if electrons <= 0:
+        return (f"The coordinate block states charge {coord.charge}, which leaves "
+                f"{electrons} electrons, so the job cannot run.")
+    if (electrons - (coord.multiplicity - 1)) % 2 != 0:
+        return (f"The coordinate block states {electrons} electrons with a "
+                f"multiplicity of {coord.multiplicity}, which is not possible: the "
+                "number of unpaired electrons (multiplicity minus one) has to match "
+                "the parity of the electron count.")
+    return None
+
+
+def refusal_for_input_text(text: str) -> str | None:
+    """Why an input typed into the window cannot run, in plain words, or None.
+
+    The pane is the person's own file once he edits it, so nothing here is
+    judged from the form beside it: these are the things ORCA itself would
+    refuse, read out of the text. What the window merely would not have written
+    is left alone, because he is allowed to write it.
+    """
+    if not text.strip():
+        return ("The input pane is empty, so there is nothing to run. Type the "
+                "input, or rebuild it from the form.")
+    found = first_non_ascii(text)
+    if found is not None:
+        number, character = found
+        return (f"The input holds a non-ASCII character on line {number}: "
+                f"{character!r} (U+{ord(character):04X}). ORCA rejects any input "
+                "with one, so nothing was written.")
+    try:
+        data = parse_input(text)
+    except GeometryError as error:
+        return f"That is not an ORCA input yet: {error}"
+
+    if not data.coord.kind:
+        return ("There is no coordinate block in the input, so ORCA would have no "
+                "geometry to work on. A block starts with a line such as "
+                "\"* xyz 0 1\", holds the atoms, and ends with a line holding \"*\".")
+
+    impossible = _charge_is_impossible(data.coord)
+    if impossible is not None:
+        return impossible
+
+    words = _simple_line_words(text)
+    analytic = "FREQ" in words
+    rijc = any(word.startswith("RIJCOSX") for word in words)
+    if analytic and rijc:
+        freq_body = " ".join(
+            body for name, body in data.blocks if name.lower() == "freq"
+        ).lower()
+        if "hess2elflags" not in freq_body:
+            return ("This input asks for an analytic Hessian (Freq) with RIJCOSX, "
+                    "and ORCA needs a \"%freq Hess2ElFlags 1,2,2,1\" line with it. "
+                    "Add that block, or write NumFreq instead of Freq.")
+    return None

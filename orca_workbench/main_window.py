@@ -259,6 +259,14 @@ class MainWindow(QMainWindow):
         self.opened_mapping = None
         self.opened_signature = None
         self.opened_path = ""
+        # The input pane is the file itself, and it can be typed in. These keep
+        # track of which text the window put there, so his own typing is never
+        # mistaken for the window's and never written over by it.
+        self.preview_written = ""
+        self._writing_preview = False
+        self._editing = False
+        self.edited_signature = None
+        self._conflict_settled = None
         self.runner = OrcaRunner(self)
         self._last_result: RunResult | None = None
         # The output the analysis views are describing: the file it came from,
@@ -608,10 +616,16 @@ class MainWindow(QMainWindow):
         preview_box = QGroupBox("ORCA input")
         preview_layout = QVBoxLayout(preview_box)
         self.input_preview = QPlainTextEdit()
-        self.input_preview.setReadOnly(True)
+        self.input_preview.setReadOnly(False)
         self.input_preview.setLineWrapMode(QPlainTextEdit.NoWrap)
         self.input_preview.setFont(mono_font())
-        self.input_preview.setMinimumHeight(70)
+        self.input_preview.setMinimumHeight(110)
+        self.input_preview.setToolTip(
+            "This is the file that will be written, and it can be edited here. "
+            "Run writes exactly what this pane holds. \"Rebuild from the form\" "
+            "puts the form's own input back."
+        )
+        self.input_preview.textChanged.connect(self._on_preview_edited)
         # a wide monospaced line must not decide how wide the window is: the
         # box scrolls, so its content width is not a minimum
         self.input_preview.setSizePolicy(
@@ -629,7 +643,19 @@ class MainWindow(QMainWindow):
         )
         self.restore_button.clicked.connect(self.restore_opened_input)
         self.restore_button.hide()
-        preview_layout.addWidget(self.restore_button)
+        self.rebuild_button = QPushButton("Rebuild from the form")
+        self.rebuild_button.setToolTip(
+            "Replaces what you typed with the input the form writes, so the two "
+            "agree again. Nothing is run."
+        )
+        self.rebuild_button.clicked.connect(self.rebuild_from_form)
+        self.rebuild_button.hide()
+        button_row = QHBoxLayout()
+        button_row.setContentsMargins(0, 0, 0, 0)
+        button_row.addWidget(self.restore_button)
+        button_row.addWidget(self.rebuild_button)
+        button_row.addStretch(1)
+        preview_layout.addLayout(button_row)
         layout.addWidget(preview_box, 1)
         return group
 
@@ -1009,12 +1035,15 @@ class MainWindow(QMainWindow):
         self.opened_mapping = None
         self.opened_signature = None
         self.opened_path = ""
+        self._editing = False
+        self.edited_signature = None
+        self._conflict_settled = None
         self._update_opened_controls()
         self._last_result = None
         self._output_path = ""
         self._update_analysis_actions()
         self.log_view.clear()
-        self.input_preview.clear()
+        self._write_preview("")
         self._set_preview_message("")
         self.summary.show_idle()
         self.avogadro.clear_problem()
@@ -1339,6 +1368,11 @@ class MainWindow(QMainWindow):
         self.opened_input = data
         self.opened_mapping = mapping
         self.opened_path = path
+        # A file he opens replaces whatever he had typed in the pane.
+        self.preview_written = self.input_preview.toPlainText()
+        self._editing = False
+        self.edited_signature = None
+        self._conflict_settled = None
         if data.coord.inline:
             self.set_atoms(list(data.coord.atoms), os.path.basename(path))
         else:
@@ -1391,12 +1425,15 @@ class MainWindow(QMainWindow):
 
     def using_opened_input(self) -> bool:
         """True when Run will write the opened file out byte for byte."""
-        return self.opened_input is not None and not self.form_changed()
+        return (self.opened_input is not None and not self.form_changed()
+                and not self.preview_edited())
 
     def _update_opened_controls(self) -> None:
         opened = self.opened_input is not None
+        edited = self.preview_edited()
         self.show_input_button.setVisible(opened)
-        self.restore_button.setVisible(opened and self.form_changed())
+        self.restore_button.setVisible(opened and (self.form_changed() or edited))
+        self.rebuild_button.setVisible(edited)
 
     def show_input_dialog(self) -> None:
         if self.opened_input is None:
@@ -1415,6 +1452,12 @@ class MainWindow(QMainWindow):
         """Put the form back to what the file said, so Run uses it unchanged."""
         if self.opened_input is None or self.opened_mapping is None:
             return
+        # Whatever he typed in the pane goes with it: this button is the way
+        # back to the file, and the file is what it puts there.
+        self.preview_written = self.input_preview.toPlainText()
+        self._editing = False
+        self.edited_signature = None
+        self._conflict_settled = None
         self._fill_from_mapping(self.opened_mapping)
         if self.opened_input.coord.inline:
             self.set_atoms(list(self.opened_input.coord.atoms),
@@ -1694,6 +1737,65 @@ class MainWindow(QMainWindow):
             comment=f"{kind.label} - {label}",
         )
 
+    def preview_edited(self) -> bool:
+        """True when the input pane holds text the window did not put there."""
+        return self.input_preview.toPlainText() != self.preview_written
+
+    def _write_preview(self, text: str) -> None:
+        """Put the window's own text in the pane, not counting it as an edit."""
+        self._writing_preview = True
+        try:
+            self.input_preview.setPlainText(text)
+        finally:
+            self._writing_preview = False
+        self.preview_written = text
+
+    def _on_preview_edited(self) -> None:
+        """He typed in the input: from here it is his text, and Run writes it."""
+        if self._writing_preview:
+            return
+        if not self.preview_edited():
+            return
+        if not self._editing:
+            # What the form wrote when he started typing, so a change in the
+            # form afterwards can be told apart from no change at all.
+            self._editing = True
+            self.edited_signature = self._signature()
+            self._conflict_settled = None
+        self._refresh_edited_preview()
+
+    def _refresh_edited_preview(self) -> None:
+        """The pane is his own text: say what it is, and judge the text itself."""
+        self._update_opened_controls()
+        self.preview_message.setToolTip("")
+        problem = orca_inp.refusal_for_input_text(self.input_preview.toPlainText())
+        if problem is not None:
+            self._set_preview_message(problem, error=True)
+            self.run_action.setEnabled(False)
+            return
+        if self._signature() != self.edited_signature:
+            self._set_preview_message(
+                "The form has changed since you edited the input, so the two no "
+                "longer agree. Run writes your text as it stands; \"Rebuild from "
+                "the form\" replaces it with the form's version.",
+                error=True,
+            )
+        else:
+            self._set_preview_message(
+                "This is your own text: Run writes it exactly as it stands, and "
+                "the form does not change it. \"Rebuild from the form\" puts the "
+                "form's input back."
+            )
+        self.run_action.setEnabled(not self.runner.is_running())
+
+    def rebuild_from_form(self) -> None:
+        """Throw away what he typed and write the form's input in its place."""
+        self.preview_written = self.input_preview.toPlainText()
+        self._editing = False
+        self.edited_signature = None
+        self._conflict_settled = None
+        self._refresh_preview()
+
     def _refresh_preview(self, *_args) -> None:
         folder, input_path, log_path = self.job_paths()
         self.folder_label.setText(folder)
@@ -1704,10 +1806,15 @@ class MainWindow(QMainWindow):
         self.input_path_label.setText(
             f"Input file: {input_path}   ·   log: {log_path}{note}")
         self.input_path_label.setToolTip(f"{input_path}\n{log_path}")
+        self._update_opened_controls()
+        if self.preview_edited():
+            # Nothing regenerates over text he typed: the pane is the file.
+            self._refresh_edited_preview()
+            return
         if self.opened_input is not None:
             self._update_opened_controls()
             if self.using_opened_input():
-                self.input_preview.setPlainText(self.opened_input.text)
+                self._write_preview(self.opened_input.text)
                 self._set_preview_message(
                     "Run writes your input file out unchanged. Edit anything in "
                     "the form and it is regenerated instead."
@@ -1719,7 +1826,7 @@ class MainWindow(QMainWindow):
             job.validate()
             text = self.build_input_text(job)
         except InputError as error:
-            self.input_preview.setPlainText(f"# This job cannot run yet.\n# {error}\n")
+            self._write_preview(f"# This job cannot run yet.\n# {error}\n")
             message = str(error)
             mapping = self.opened_mapping
             if self.opened_input is not None and mapping is not None \
@@ -1730,7 +1837,7 @@ class MainWindow(QMainWindow):
             self._set_preview_message(message, error=True)
             self.run_action.setEnabled(False)
             return
-        self.input_preview.setPlainText(text)
+        self._write_preview(text)
         self._set_preview_message("")
         if self.opened_input is not None:
             self._say_what_will_not_survive()
@@ -1784,12 +1891,64 @@ class MainWindow(QMainWindow):
         for item in mapping.not_mapped:
             self.log_view.appendPlainText(f"---   not carried: {item}")
 
+    def _settle_edited_conflict(self) -> bool:
+        """Ask once when the form and the edited input no longer agree.
+
+        Nothing is thrown away either way: Run writes his text, and the form's
+        version is one button away. The question is here because a long job on
+        the method he did not mean costs hours and says nothing until it ends.
+        """
+        signature = self._signature()
+        if signature == self.edited_signature:
+            return True
+        text = self.input_preview.toPlainText()
+        if self._conflict_settled == (text, signature):
+            return True
+        box = QMessageBox(self)
+        box.setWindowTitle("The form and the input disagree")
+        box.setIcon(QMessageBox.Question)
+        box.setText(
+            "You edited the input, and the form has changed since. Run writes "
+            "the text in the pane, not the form."
+        )
+        box.setInformativeText(
+            "\"Run my text\" uses what is in the pane. \"Rebuild from the "
+            "form\" replaces it with the form's version and runs nothing."
+        )
+        run_button = box.addButton("Run my text", QMessageBox.AcceptRole)
+        rebuild = box.addButton("Rebuild from the form", QMessageBox.DestructiveRole)
+        cancel = box.addButton(QMessageBox.Cancel)
+        box.setDefaultButton(cancel)
+        box.exec()
+        clicked = box.clickedButton()
+        if clicked is rebuild:
+            self.rebuild_from_form()
+            return False
+        if clicked is run_button:
+            self._conflict_settled = (text, signature)
+            return True
+        return False
+
     def run_job(self) -> None:
         if self.runner.is_running():
             return
         untouched = self.using_opened_input()
+        edited = self.preview_edited()
         job = self.current_job()
-        if not untouched:
+        typed = ""
+        if edited:
+            # His text is the file, so it is judged on what it says: the form's
+            # own refusals are about a job the form would write, not this one.
+            typed = self.input_preview.toPlainText()
+            problem = orca_inp.refusal_for_input_text(typed)
+            if problem is not None:
+                self.show_problem(f"This job cannot run yet: {problem}")
+                self.job_finished.emit()
+                return
+            if not self._settle_edited_conflict():
+                self.job_finished.emit()
+                return
+        elif not untouched:
             try:
                 job.validate()
             except InputError as error:
@@ -1814,6 +1973,11 @@ class MainWindow(QMainWindow):
                 # dropped, because nothing is rewritten at all.
                 with open(input_path, "wb") as handle:
                     handle.write(self.opened_input.raw)
+            elif edited:
+                # What he typed, exactly as it stands: no newline translation
+                # and no line of it rewritten.
+                with open(input_path, "w", encoding="utf-8", newline="") as handle:
+                    handle.write(typed)
             else:
                 with open(input_path, "w", encoding="utf-8") as handle:
                     handle.write(self.build_input_text(job))
@@ -1835,6 +1999,10 @@ class MainWindow(QMainWindow):
         if untouched:
             self.log_view.appendPlainText(
                 f"--- input written to: {input_path} (your file, unchanged)"
+            )
+        elif edited:
+            self.log_view.appendPlainText(
+                f"--- input written to: {input_path} (your own text, as it stands)"
             )
         else:
             self.log_view.appendPlainText(f"--- input written to: {input_path}")
