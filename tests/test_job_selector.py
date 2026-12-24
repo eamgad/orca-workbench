@@ -24,6 +24,7 @@ from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from orca_workbench.app import build_app  # noqa: E402
 from orca_workbench.jobtypes import NOT_GROUNDED, JOB_TYPES  # noqa: E402
+from orca_workbench import __version__  # noqa: E402
 from orca_workbench.main_window import MainWindow  # noqa: E402
 from orca_workbench.settings import Settings  # noqa: E402
 
@@ -157,18 +158,45 @@ class SelectorTests(SelectorTestCase):
 
 
 class AboutMenuTests(SelectorTestCase):
-    def test_about_sits_beside_help_and_opens_the_site(self):
+    def test_about_sits_beside_help(self):
         titles = [action.text().replace("&", "") for action in self.window.menuBar().actions()]
         self.assertIn("About", titles)
         self.assertEqual(titles.index("About"), titles.index("Help") + 1)
-        self.assertEqual(self.window.WEBSITE, "https://eamgad.github.io/?v=f3ac79e")
 
-    def test_the_about_menu_has_the_site_entry_under_his_name(self):
+    def test_the_about_menu_opens_the_page_in_the_window(self):
+        """No entry hands off to a browser: the page is in the program."""
         about = [a for a in self.window.menuBar().actions()
                  if a.text().replace("&", "") == "About"][0]
         entries = [a.text() for a in about.menu().actions()]
         self.assertIn("By Elshafie A.M Gad", entries)
         self.assertFalse(any("eamgad.github.io" in entry for entry in entries), entries)
+        self.assertFalse(hasattr(self.window, "WEBSITE"))
+
+    def test_the_about_page_carries_the_running_version(self):
+        dialog = self.window.about_dialog()
+        self.assertEqual(dialog.version_value.text(), __version__)
+        self.assertIn(f"ORCA Workbench {__version__}", dialog.title_label.text())
+
+    def test_the_about_page_names_the_author_and_the_licence(self):
+        dialog = self.window.about_dialog()
+        self.assertIn("Elshafie", dialog.author_value.text())
+        self.assertIn("No licence terms are stated", dialog.licence_value.text())
+
+    def test_the_links_are_copyable_text_and_not_a_hand_off(self):
+        dialog = self.window.about_dialog()
+        self.assertTrue(dialog.link_edits)
+        for edit in dialog.link_edits:
+            self.assertTrue(edit.isReadOnly())
+            self.assertTrue(edit.text().startswith("https://"))
+        dialog.copy_link(dialog.link_edits[0])
+        self.assertEqual(
+            QApplication.clipboard().text(), dialog.link_edits[0].text()
+        )
+
+    def test_the_about_page_says_which_build_is_running(self):
+        dialog = self.window.about_dialog()
+        self.assertTrue(dialog.running_value.text())
+        self.assertIn("run from source", dialog.build_label.text())
 
 
     def test_the_window_is_bold(self):

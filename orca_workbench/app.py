@@ -331,6 +331,7 @@ def selftest(argv: list[str] | None = None) -> int:
     orca, orca_places = find_orca()
     avogadro, avogadro_places = find_avogadro()
     parts = [
+        f"version={window.about_dialog().version_value.text()}",
         f"window={window.windowTitle()}",
         f"size={window.size().width()}x{window.size().height()}",
         f"atoms={window.atom_model.rowCount()}",

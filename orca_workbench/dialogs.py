@@ -1,12 +1,21 @@
-"""Two small dialogs: pasting a geometry, and pointing the app at ORCA."""
+"""The window's own dialogs: pasting a geometry, pointing the app at ORCA, and
+the About page.
+
+About is a page in the program, not a hand-off to a browser: everything it says
+is in the build itself, so it reads the same with no internet and no browser.
+"""
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
+import platform
+import sys
+
+from PySide6.QtCore import Qt, qVersion
 from PySide6.QtWidgets import (
     QDialog,
     QGroupBox,
     QDialogButtonBox,
     QFileDialog,
+    QFormLayout,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -17,6 +26,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
+from . import __version__
 from .geometry import GeometryError, parse_geometry
 from .settings import (
     DEFAULT_AVOGADRO_SOCKET,
@@ -297,3 +307,153 @@ class TextInputDialog(QDialog):
 
     def set_text(self, text: str) -> None:
         self.edit.setText(text)
+
+
+ABOUT_DESCRIPTION = (
+    "A window for running ORCA 7 jobs on a molecule you already have: it opens "
+    "an .xyz, .mol, .sdf or .pdb geometry, writes the ORCA input for the job "
+    "type you pick, runs the ORCA executable you point it at, streams the output "
+    "into the window, and reads the important numbers back out of it. It draws "
+    "the structure, the spectra and the orbitals itself, so nothing has to be "
+    "installed beside it."
+)
+
+ABOUT_AUTHOR = (
+    "Elshafie A.M. Gad\n"
+    "Professor of Petroleum & Petrochemicals, Egyptian Petroleum Research "
+    "Institute, Cairo."
+)
+
+# No licence terms ship with this program, and none are published with it, so
+# the page says exactly that rather than naming one the author never chose.
+ABOUT_LICENCE = (
+    "No licence terms are stated for this build. Nothing in it grants rights "
+    "beyond what the author gives."
+)
+
+ABOUT_LINKS = (
+    ("Author's site", "https://eamgad.github.io/"),
+    ("Releases", "https://github.com/eamgad/eamgad.github.io/releases"),
+)
+
+
+class AboutDialog(QDialog):
+    """What this build is, in the build, with the links as copyable text."""
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("About ORCA Workbench")
+        self.resize(620, 520)
+
+        layout = QVBoxLayout(self)
+
+        self.title_label = QLabel(f"ORCA Workbench {__version__}")
+        title_font = self.title_label.font()
+        title_font.setPointSize(title_font.pointSize() + 7)
+        title_font.setBold(True)
+        self.title_label.setFont(title_font)
+        self.title_label.setObjectName("aboutTitle")
+        layout.addWidget(self.title_label)
+
+        self.build_label = QLabel(self.build_text())
+        self.build_label.setObjectName("hint")
+        self.build_label.setWordWrap(True)
+        layout.addWidget(self.build_label)
+
+        facts = QFormLayout()
+        facts.setLabelAlignment(Qt.AlignLeft | Qt.AlignTop)
+        facts.setHorizontalSpacing(14)
+        facts.setVerticalSpacing(7)
+        self.version_value = QLabel(__version__)
+        self.version_value.setObjectName("summaryValue")
+        facts.addRow(QLabel("Version"), self.version_value)
+        self.running_value = QLabel(self.running_text())
+        self.running_value.setObjectName("summaryValue")
+        self.running_value.setWordWrap(True)
+        facts.addRow(QLabel("Running"), self.running_value)
+        self.author_value = QLabel(ABOUT_AUTHOR)
+        self.author_value.setObjectName("summaryValue")
+        self.author_value.setWordWrap(True)
+        facts.addRow(QLabel("Author"), self.author_value)
+        self.licence_value = QLabel(ABOUT_LICENCE)
+        self.licence_value.setObjectName("summaryValue")
+        self.licence_value.setWordWrap(True)
+        facts.addRow(QLabel("Licence"), self.licence_value)
+        layout.addLayout(facts)
+
+        description = QLabel(ABOUT_DESCRIPTION)
+        description.setWordWrap(True)
+        description.setObjectName("summaryValue")
+        layout.addWidget(description)
+
+        links_box = QGroupBox("Links")
+        links_layout = QVBoxLayout(links_box)
+        links_layout.addWidget(QLabel(
+            "Select the text and copy it, or use Copy. Nothing is opened for you."
+        ))
+        self.link_edits: list[QLineEdit] = []
+        for title, url in ABOUT_LINKS:
+            row = QHBoxLayout()
+            label = QLabel(title)
+            label.setMinimumWidth(96)
+            edit = QLineEdit(url)
+            edit.setReadOnly(True)
+            edit.setCursorPosition(0)
+            edit.setToolTip("Read-only text: select it, or press Copy.")
+            copy = QPushButton("Copy")
+            copy.clicked.connect(lambda _checked=False, e=edit: self.copy_link(e))
+            row.addWidget(label)
+            row.addWidget(edit, 1)
+            row.addWidget(copy)
+            links_layout.addLayout(row)
+            self.link_edits.append(edit)
+        layout.addWidget(links_box)
+        layout.addStretch(1)
+
+        self.buttons = QDialogButtonBox(QDialogButtonBox.Close, Qt.Horizontal, self)
+        self.buttons.button(QDialogButtonBox.Close).setText("Close")
+        self.buttons.rejected.connect(self.reject)
+        self.buttons.accepted.connect(self.accept)
+        layout.addWidget(self.buttons)
+
+    def build_text(self) -> str:
+        """Which build this is, said plainly, from the running program."""
+        if getattr(sys, "frozen", False):
+            return ("This is the packaged Windows build: the program is the exe "
+                    "itself, with no Python needed beside it.")
+        return ("This is a copy run from source, so its version is whatever "
+                "the orca_workbench package in the folder it was started from "
+                "says.")
+
+    def running_text(self) -> str:
+        parts = [f"Python {platform.python_version()}", f"Qt {qVersion()}"]
+        if getattr(sys, "frozen", False):
+            parts.insert(0, "packaged exe")
+        return ", ".join(parts)
+
+    def copy_link(self, edit: QLineEdit) -> None:
+        clipboard = self.clipboard()
+        if clipboard is not None:
+            clipboard.setText(edit.text())
+
+    def clipboard(self):
+        from PySide6.QtWidgets import QApplication
+
+        return QApplication.clipboard()
+
+    def text(self) -> str:
+        """Everything the page says, as plain text (used by the tests)."""
+        return "\n".join(
+            [
+                self.title_label.text(),
+                self.build_label.text(),
+                "Version: " + self.version_value.text(),
+                "Running: " + self.running_value.text(),
+                "Author: " + self.author_value.text(),
+                "Licence: " + self.licence_value.text(),
+                self.description_text(),
+            ]
+        )
+
+    def description_text(self) -> str:
+        return ABOUT_DESCRIPTION

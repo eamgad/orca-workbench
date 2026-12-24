@@ -1,4 +1,4 @@
-# ORCA Workbench 1.8.15
+# ORCA Workbench 1.8.16
 
 One file. Double-click `ORCAWorkbench.exe`. No Python needed.
 
@@ -36,6 +36,22 @@ A single window for running ORCA 7 jobs on a molecule you already have as an
   the input, and after a job the coordinates ORCA reports are sent over.
 - The window is bold throughout, and it opens at a size that fits the screen it
   launches on, remembering the size and place you leave it at.
+
+## New in 1.8.16: About is a page in the program
+
+Pressing About used to hand you to a browser tab. It now opens a page inside the
+window: the version of the build that is actually running, which build it is
+(the packaged exe or a copy from source), the Python and Qt under it, the
+author, the licence, a short description of what the tool does, and the links as
+read-only text with a Copy button. Nothing is fetched when it opens, so it reads
+the same with no internet and no browser.
+
+The version comes from the running build. The release workflow now refuses to
+build a tag whose name disagrees with the version in the package, and the exe's
+`--selftest` prints `version=` beside `frozen=True`, so a release cannot quietly
+carry an older number.
+
+![the About page](screenshot_about.png)
 
 ## New in 1.8.15: the multiscale layer you tick, and what ORCA can and cannot do about optical rotation
 

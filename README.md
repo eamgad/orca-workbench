@@ -84,6 +84,20 @@ Avogadro search order when no path is set:
    `/usr/local/bin/avogadro2`, `/opt/avogadro*/usr/bin/avogadro2`, and any
    `*Avogadro*.AppImage` in `/opt` or `~/Applications`
 
+## About this build
+
+**Help → About ORCA Workbench** (or the About menu, which carries the version
+this build actually is) opens a page inside the window, not a browser tab:
+version, which build is running (the packaged exe or a copy from source), the
+Python and Qt it runs on, the author, the licence, what the program does, and
+the links as read-only text with a Copy button. Everything on it is in the
+build, so it reads the same with no internet and no browser.
+
+The version it shows is `orca_workbench.__version__` from the build that is
+running, never a string typed somewhere else. The release workflow refuses to
+build a tag whose name disagrees with it, and the exe's own `--selftest` prints
+the same number, so a release cannot quietly carry an older version.
+
 ## Using the window
 
 0. **File > New** (Ctrl+N) empties the window: no geometry, the job form back to

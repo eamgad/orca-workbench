@@ -11,10 +11,9 @@ from PySide6.QtCore import (
     QModelIndex,
     QRect,
     Qt,
-    QUrl,
     Signal,
 )
-from PySide6.QtGui import QAction, QDesktopServices, QFont, QKeySequence
+from PySide6.QtGui import QAction, QFont, QKeySequence
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
@@ -48,6 +47,7 @@ from . import parser as orca_parser
 from .avogadro_bridge import AvogadroBridge
 from .avogadro_pane import AvogadroPane
 from .dialogs import (
+    AboutDialog,
     InputFileDialog,
     PasteGeometryDialog,
     SettingsDialog,
@@ -927,17 +927,25 @@ class MainWindow(QMainWindow):
 
         help_menu = self.menuBar().addMenu("&Help")
         about_action = QAction("&About ORCA Workbench", self)
+        about_action.setToolTip(
+            "What this build is, in the window itself: version, author, licence "
+            "and the links as text you can copy."
+        )
         about_action.triggered.connect(self.show_about)
         help_menu.addAction(about_action)
 
+        # The About menu says which build is running, from the version this
+        # build carries, and opens the same page. Nothing here reaches for a
+        # browser: the page is in the program.
         about_menu = self.menuBar().addMenu("&About")
         version_action = QAction(f"ORCA Workbench {__version__}", self)
+        version_action.setToolTip("Open the About page.")
         version_action.triggered.connect(self.show_about)
         about_menu.addAction(version_action)
-        site_action = QAction("By Elshafie A.M Gad", self)
-        site_action.setToolTip("Open his site in the default browser.")
-        site_action.triggered.connect(self.open_website)
-        about_menu.addAction(site_action)
+        author_action = QAction("By Elshafie A.M Gad", self)
+        author_action.setToolTip("The author, on the same About page.")
+        author_action.triggered.connect(self.show_about)
+        about_menu.addAction(author_action)
 
         toolbar = self.addToolBar("Main")
         toolbar.setMovable(False)
@@ -2534,23 +2542,15 @@ class MainWindow(QMainWindow):
             return
         self.input_path_label.setText(f"Input file: {path}")
 
-    WEBSITE = "https://eamgad.github.io/?v=f3ac79e"
 
-    def open_website(self) -> None:
-        QDesktopServices.openUrl(QUrl(self.WEBSITE))
+    def about_dialog(self) -> AboutDialog:
+        """The About page, built from what is in this build."""
+        return AboutDialog(self)
 
     def show_about(self) -> None:
-        QMessageBox.about(
-            self,
-            "ORCA Workbench",
-            f"ORCA Workbench {__version__}\n\n"
-            "Opens an .xyz geometry, writes a single-point ORCA input, runs the "
-            "ORCA executable you point it at, and reads the numbers back out of "
-            "the output.\n\n"
-            "Nothing is estimated: a number the output does not report is shown "
-            "as 'not reported'.\n\n"
-            f"{self.WEBSITE}",
-        )
+        dialog = self.about_dialog()
+        self._about = dialog
+        dialog.exec()
 
     def closeEvent(self, event) -> None:
         if self.runner.is_running():
