@@ -64,6 +64,13 @@ from .jobtypes import (
     NOT_GROUNDED,
     JobOptions,
     job_type,
+    ESD_CHAIN_SPECTRA,
+    ESD_CHAIN_SPECTRUM_LABELS,
+    ESD_CHAIN_STEP_LABELS,
+    esd_chain_roles,
+    esd_chain_same_level,
+    esd_chain_spectrum_input,
+    esd_chain_step_input,
     logp_inputs,
     logp_same_level,
 )
@@ -97,6 +104,7 @@ from . import window_placement
 from .analysis_view import AnalysisDialog
 from .results import job_rows as job_results
 from .results import logp_report_text as logp_report
+from .results import esd_chain_rows as chain_results
 from .results import logp_rows as logp_results
 from .summary import SummaryPanel
 from .structure_view import StructurePane
@@ -351,6 +359,8 @@ class MainWindow(QMainWindow):
         self._last_result: RunResult | None = None
         # A partition job is two runs; this holds the pair while it is going.
         self._logp: dict | None = None
+        # The ESD chain is two or three runs and then the spectrum.
+        self._chain: dict | None = None
         # The output the analysis views are describing: the file it came from,
         # when it was opened rather than run here.
         self._output_path = ""
@@ -703,6 +713,17 @@ class MainWindow(QMainWindow):
         self.doht_check = QCheckBox("Include the Herzberg-Teller part (DOHT)")
         self.doht_check.setChecked(True)
 
+        # The chain's one real decision: which spectrum it ends with. It decides
+        # which excited-state step the chain runs (S1, or T1, or both).
+        self.esd_spectrum_box = QComboBox()
+        for key, label in ESD_CHAIN_SPECTRUM_LABELS.items():
+            self.esd_spectrum_box.addItem(label, key)
+        self.esd_spectrum_box.setToolTip(
+            "What the chain ends with. Absorption and fluorescence need the S1 "
+            "step, phosphorescence needs the T1 step, and intersystem crossing "
+            "needs both; the chain adds only what the choice needs."
+        )
+
         self._extra_rows: dict[str, QWidget] = {}
         for name, text, widget in (
             ("scan", "Scan coordinate", self.scan_edit),
@@ -723,6 +744,7 @@ class MainWindow(QMainWindow):
             ("dele", "Energy gap (cm**-1)", self.dele_edit),
             ("socme", "SOCME (a.u.)", socme_row),
             ("doht", "Herzberg-Teller", self.doht_check),
+            ("esd_chain", "Spectrum", self.esd_spectrum_box),
         ):
             row = QWidget()
             row_layout = QHBoxLayout(row)
@@ -1032,6 +1054,7 @@ class MainWindow(QMainWindow):
             self.oniom_basis_edit.textChanged,
             self.total_charge_spin.valueChanged,
             self.total_mult_spin.valueChanged,
+            self.esd_spectrum_box.currentIndexChanged,
             self.atom_model.layer_changed,
         ):
             signal.connect(self._refresh_preview)
@@ -1115,6 +1138,7 @@ class MainWindow(QMainWindow):
             self.gs_hessian_edit, self.es_hessian_edit, self.ts_hessian_edit,
             self.isc_i_hessian_edit, self.isc_f_hessian_edit, self.dele_edit,
             self.socme_re_edit, self.socme_im_edit, self.doht_check,
+            self.esd_spectrum_box,
         ]
         state = {}
         for widget in widgets:
@@ -1143,6 +1167,7 @@ class MainWindow(QMainWindow):
             self.gs_hessian_edit, self.es_hessian_edit, self.ts_hessian_edit,
             self.isc_i_hessian_edit, self.isc_f_hessian_edit, self.dele_edit,
             self.socme_re_edit, self.socme_im_edit, self.doht_check,
+            self.esd_spectrum_box,
         ]
         for widget in widgets:
             if id(widget) not in state:
@@ -1857,12 +1882,17 @@ class MainWindow(QMainWindow):
             self._extra_rows["multiscale"].setVisible(True)
             for name in ("qm_atoms", "oniom_level", "oniom_totals"):
                 self._extra_rows[name].setVisible(multiscale)
+            # The chain asks for the same two numbers the ISC entry does, and
+            # only when it ends with ISC.
+            if job.key == "esd_chain" and self.esd_spectrum_box.currentData() == "isc":
+                for name in ("dele", "socme"):
+                    self._extra_rows[name].setVisible(True)
             custom = self.oniom_level_box.currentData() == "custom"
             self.oniom_method_edit.setEnabled(custom)
             self.oniom_basis_edit.setEnabled(custom)
             # A partition job writes two files, so the pane is not the file
             # here: it shows both, and it is not editable.
-            two_files = job.key == "logp"
+            two_files = job.key in ("logp", "esd_chain")
             self.input_preview.setReadOnly(two_files)
             if two_files and self.preview_edited():
                 self.rebuild_from_form()
@@ -1949,6 +1979,38 @@ class MainWindow(QMainWindow):
         # in it must not be able to make the input non-ASCII. The name is still
         # shown in full in the window itself.
         label = ascii_only(self.source_name or "no file")
+        if kind.key == "esd_chain":
+            # The chain's files, in the order they run, with the Hessian paths
+            # the window fills in itself: he never picks one.
+            spectrum = self.esd_spectrum_box.currentData()
+            roles = esd_chain_roles(spectrum)
+            stem = safe_stem(os.path.splitext(self.source_name)[0]) if self.source_name else "job"
+            suffix = self.charge_suffix()
+            options = self.current_options()
+            total = len(roles) + 1
+            hessian_paths: dict[str, str] = {}
+            parts = []
+            for number, role in enumerate(roles, start=1):
+                name = f"{stem}_esd_{number}_{role}{suffix}"
+                hessian_paths[role] = name + ".hess"
+                text = esd_chain_step_input(
+                    role, job.method, job.basis, job.extra_keywords, job.charge,
+                    job.multiplicity, job.atoms, options,
+                    comment=f"{ESD_CHAIN_STEP_LABELS[role]} - {label}",
+                )
+                parts.append(
+                    f"# === step {number} of {total}: {ESD_CHAIN_STEP_LABELS[role]} ===\n{text}"
+                )
+            spectrum_text = esd_chain_spectrum_input(
+                spectrum, job.method, job.basis, job.extra_keywords, job.charge,
+                job.multiplicity, job.atoms, options, hessian_paths,
+                comment=f"{ESD_CHAIN_SPECTRUM_LABELS[spectrum]} - {label}",
+            )
+            parts.append(
+                f"# === step {total} of {total}: "
+                f"{ESD_CHAIN_SPECTRUM_LABELS[spectrum]} ===\n{spectrum_text}"
+            )
+            return "\n".join(parts)
         if kind.key == "logp":
             # Two files, not one: the pane shows both, each with its own header.
             parts = []
@@ -2069,9 +2131,13 @@ class MainWindow(QMainWindow):
         self._write_preview(text)
         if self.current_job_type().key == "logp":
             self._set_preview_message(
-                "Two files: the same molecule in 1-octanol and then in water, "
-                "both written from these settings when you press Run, one after "
-                "the other. The pane is not editable for this job."
+                "Two files, 1-octanol then water, both written from these "
+                "settings when you press Run. Not editable for this job."
+            )
+        elif self.current_job_type().key == "esd_chain":
+            self._set_preview_message(
+                "The chain's files, in order, with the Hessian paths filled in "
+                "from the steps before. Not editable for this job."
             )
         else:
             self._set_preview_message("")
@@ -2170,6 +2236,9 @@ class MainWindow(QMainWindow):
             return
         if self.current_job_type().key == "logp":
             self._run_logp()
+            return
+        if self.current_job_type().key == "esd_chain":
+            self._run_esd_chain()
             return
         untouched = self.using_opened_input()
         edited = self.preview_edited()
@@ -2468,6 +2537,320 @@ class MainWindow(QMainWindow):
         self.log_view.appendPlainText(f"--- {end_line}")
         self.job_finished.emit()
 
+    def _run_esd_chain(self) -> None:
+        """Start the ESD chain: the Hessian steps, then the spectrum.
+
+        Everything is taken from one snapshot of the form here, and every input
+        is written from that snapshot, so a change made while the chain runs
+        cannot reach a later step. The Hessian paths belong to the chain: they
+        are derived from the step files, never picked.
+        """
+        job = self.current_job()
+        spectrum = self.esd_spectrum_box.currentData()
+        options = self.current_options()
+        try:
+            job.validate()
+            roles = esd_chain_roles(spectrum)
+        except InputError as error:
+            self.show_problem(f"This job cannot run yet: {error}")
+            self.job_finished.emit()
+            return
+
+        executable, problem = self._resolve_executable()
+        if executable is None:
+            self.show_problem(problem, state="ORCA not found")
+            self.log_view.clear()
+            self.log_view.appendPlainText("--- nothing was started.")
+            self.log_view.appendPlainText(f"--- {problem}")
+            self.job_finished.emit()
+            return
+
+        folder = self.folder or self.settings.last_directory() or os.getcwd()
+        stem = safe_stem(os.path.splitext(self.source_name)[0]) if self.source_name else "job"
+        if not self.atoms:
+            stem = "job"
+        label = ascii_only(self.source_name or "no file")
+        steps = []
+        hessian_paths: dict[str, str] = {}
+        try:
+            for number, role in enumerate(roles, start=1):
+                base = f"{stem}_esd_{number}_{role}{self.charge_suffix()}"
+                input_name, log_name, _taken = self.free_pair(folder, base)
+                input_path = os.path.join(folder, input_name)
+                hessian = os.path.join(folder, os.path.splitext(input_name)[0] + ".hess")
+                text = esd_chain_step_input(
+                    role, job.method, job.basis, job.extra_keywords, job.charge,
+                    job.multiplicity, job.atoms, options,
+                    comment=f"{ESD_CHAIN_STEP_LABELS[role]} - {label}",
+                )
+                steps.append({
+                    "role": role,
+                    "job": "esd_" + role + "_opt",
+                    "text": text,
+                    "input": input_path,
+                    "log": os.path.join(folder, log_name),
+                    "hessian": hessian,
+                })
+                hessian_paths[role] = hessian
+        except InputError as error:
+            self.show_problem(f"This job cannot run yet: {error}")
+            self.job_finished.emit()
+            return
+
+        self._chain = {
+            "spectrum": spectrum,
+            "steps": steps,
+            "hessian_paths": hessian_paths,
+            "stage": 0,
+            "executable": executable,
+            "folder": folder,
+            "method": job.method.strip(),
+            "basis": job.basis.strip(),
+            "roots": options.roots,
+            "excited_root": options.excited_root,
+            "options": options,
+            "job": job,
+            "molecule": self.source_name or "no file",
+            "atoms": len(self.atoms),
+            "report_base": f"{stem}_esd_chain{self.charge_suffix()}",
+            "stem": stem,
+            "suffix": self.charge_suffix(),
+            "s0_atoms": None,
+            "total": len(roles) + 1,
+        }
+        self.settings.set_value(KEY_METHOD, job.method.strip())
+        self.settings.set_value(KEY_BASIS, job.basis.strip())
+        self.settings.set_value(KEY_CHARGE, job.charge)
+        self.settings.set_value(KEY_MULTIPLICITY, job.multiplicity)
+        self.settings.set_value(KEY_EXTRA, job.extra_keywords)
+        self.settings.sync()
+        self.log_view.clear()
+        self.log_view.appendPlainText(
+            f"--- ESD chain ending with {ESD_CHAIN_SPECTRUM_LABELS[spectrum]}"
+        )
+        self.log_view.appendPlainText(
+            "--- steps: " + ", ".join(ESD_CHAIN_STEP_LABELS[role] for role in roles)
+            + ", then the spectrum"
+        )
+        self.log_view.appendPlainText(f"--- folder: {folder}")
+        self.log_view.appendPlainText("")
+        self._hide_banner()
+        self.summary.show_running()
+        self._chain_start()
+
+    def _chain_start(self) -> None:
+        """Write and start the next run of the chain."""
+        state = self._chain
+        if state is None:
+            return
+        total = state["total"]
+        if state["stage"] < state["total"] - 1:
+            step = state["steps"][state["stage"]]
+            text, input_path, log_path = step["text"], step["input"], step["log"]
+            what = ESD_CHAIN_STEP_LABELS[step["role"]]
+        else:
+            try:
+                text = esd_chain_spectrum_input(
+                    state["spectrum"], state["job"].method, state["job"].basis,
+                    state["job"].extra_keywords, state["job"].charge,
+                    state["job"].multiplicity,
+                    state["s0_atoms"] or state["job"].atoms,
+                    state["options"], state["hessian_paths"],
+                    comment=f"{ESD_CHAIN_SPECTRUM_LABELS[state['spectrum']]} - "
+                            f"{ascii_only(state['molecule'])}",
+                )
+            except InputError as error:
+                self._chain = None
+                self.show_problem(f"The spectrum cannot be written: {error}")
+                self.job_finished.emit()
+                return
+            base = (f"{state['stem']}_esd_{state['total']}_spectrum"
+                    f"{state['suffix']}")
+            input_name, log_name, _taken = self.free_pair(state["folder"], base)
+            input_path = os.path.join(state["folder"], input_name)
+            log_path = os.path.join(state["folder"], log_name)
+            state["steps"].append({
+                "role": "spectrum",
+                "job": ESD_CHAIN_SPECTRA[state["spectrum"]][0],
+                "text": text,
+                "input": input_path,
+                "log": log_path,
+                "hessian": "",
+            })
+            what = ESD_CHAIN_SPECTRUM_LABELS[state["spectrum"]]
+        try:
+            os.makedirs(state["folder"], exist_ok=True)
+            with open(input_path, "w", encoding="utf-8") as handle:
+                handle.write(text)
+        except OSError as error:
+            self._chain = None
+            self.show_problem(f"The input file could not be written to {input_path}: {error}")
+            self.job_finished.emit()
+            return
+        self.log_view.appendPlainText(
+            f"--- step {state['stage'] + 1} of {total}, {what}: {input_path}"
+        )
+        self.log_view.appendPlainText("")
+        self.state_label.setText(f"Running {state['stage'] + 1} of {total} ({what})")
+        self.run_action.setEnabled(False)
+        self.stop_action.setEnabled(True)
+        if not self.runner.start(state["executable"], input_path, state["folder"], log_path):
+            self._chain = None
+
+    def _chain_finished(self, result: RunResult) -> None:
+        """One run of the chain came back: carry on, or report the spectrum."""
+        state = self._chain
+        if state is None:
+            return
+        step = state["steps"][state["stage"]]
+        self._last_result = result
+        self._output_path = result.log_path or ""
+        if result.log_path and os.path.exists(result.log_path):
+            self._remember_output(result.log_path)
+        summary = orca_parser.summarize(result.output_text)
+        end_line = result.describe_end()
+        step["output"] = result.output_text
+        self.run_action.setEnabled(True)
+        self.stop_action.setEnabled(False)
+        self._update_analysis_actions()
+        what = (ESD_CHAIN_STEP_LABELS.get(step["role"])
+                or ESD_CHAIN_SPECTRUM_LABELS[state["spectrum"]])
+
+        problem = ""
+        if result.stopped_by_user:
+            problem = f"The chain was stopped at {what}, so there is no result."
+        elif not summary.terminated_normally:
+            problem = f"{what} did not finish normally, so the chain stopped. {end_line}"
+        elif step["hessian"] and not os.path.exists(step["hessian"]):
+            problem = (
+                f"{what} finished but wrote no Hessian at {step['hessian']}, so "
+                "the chain cannot go on: it will not guess a Hessian for the "
+                "next step."
+            )
+        if problem:
+            self._chain = None
+            self.summary.show_summary(summary, end_line)
+            self.summary.show_job_results([
+                ("Chain", f"stopped at {what}"),
+                ("Why it stopped", problem),
+            ])
+            self.show_banner(problem)
+            self.state_label.setText("Stopped" if result.stopped_by_user else "Failed")
+            self.job_finished.emit()
+            return
+
+        if step["role"] == "s0":
+            # The spectrum run is given the ground state's own geometry, not the
+            # one the form held when the chain started.
+            atoms = orca_parser.parse_cartesian_coordinates(result.output_text)
+            if not atoms:
+                self._chain = None
+                self.summary.show_summary(summary, end_line)
+                self.summary.show_job_results([
+                    ("Chain", "stopped at S0 Opt + Hess"),
+                    ("Why it stopped",
+                     "The ground-state optimisation printed no coordinates, so "
+                     "there is no ground-state geometry to hand to the spectrum."),
+                ])
+                self.state_label.setText("Failed")
+                self.job_finished.emit()
+                return
+            state["s0_atoms"] = list(atoms)
+
+        state["stage"] += 1
+        if state["stage"] < state["total"]:
+            self.summary.show_summary(summary, end_line)
+            self.log_view.appendPlainText(
+                f"--- {what} finished" + (f", Hessian {step['hessian']}"
+                                          if step["hessian"] else "")
+            )
+            self.log_view.appendPlainText("")
+            self._chain_start()
+            return
+
+        # The spectrum is in: the whole chain, in order, then the spectrum's own
+        # numbers, then every file it produced with the step each belongs to.
+        step_outputs = [
+            (ESD_CHAIN_STEP_LABELS.get(run["role"])
+             or ESD_CHAIN_SPECTRUM_LABELS[state["spectrum"]], run.get("output", ""))
+            for run in state["steps"][:-1]
+        ]
+        files = self._chain_files(state)
+        rows, block, block_label = chain_results(
+            step_outputs, step["job"], result.output_text, files
+        )
+        saved = self._write_esd_report(state, step, result, rows)
+        if saved:
+            rows = list(rows) + [("Saved to", saved)]
+        self._chain = None
+        self.summary.show_summary(summary, end_line)
+        self.summary.show_job_results(rows, block, block_label)
+        self.state_label.setText("Finished")
+        self.log_view.appendPlainText("")
+        self.log_view.appendPlainText(f"--- {end_line}")
+        self.job_finished.emit()
+
+    def _chain_files(self, state: dict) -> list[tuple[str, str]]:
+        """Every file the chain wrote, in order, with the step it belongs to."""
+        files: list[tuple[str, str]] = []
+        for number, run in enumerate(state["steps"], start=1):
+            short = (run["role"] if run["role"] != "spectrum" else "spectrum")
+            files.append((f"step {number} {short} input",
+                          os.path.basename(run["input"])))
+            files.append((f"step {number} {short} output",
+                          os.path.basename(run["log"])))
+            if run["hessian"]:
+                files.append((f"step {number} {short} Hessian",
+                              os.path.basename(run["hessian"])))
+        return files
+
+    def _write_esd_report(self, state: dict, step: dict, result: RunResult,
+                          rows) -> str:
+        """The chain's plain-text record, beside the inputs and outputs."""
+        name = self.free_text_name(state["folder"], state["report_base"])
+        path = os.path.join(state["folder"], name)
+        lines = [
+            "ESD chain",
+            "=========",
+            "",
+            f"Spectrum      {ESD_CHAIN_SPECTRUM_LABELS[state['spectrum']]}",
+            f"Molecule      {state['molecule']} ({state['atoms']} atoms)",
+            f"Level         {state['method']} {state['basis']}",
+            f"Excited states NRoots {state['roots']}, state {state['excited_root']} "
+            "optimised",
+            "",
+            "Steps, in order",
+        ]
+        for index, run in enumerate(state["steps"], start=1):
+            label = (ESD_CHAIN_STEP_LABELS.get(run["role"])
+                     or ESD_CHAIN_SPECTRUM_LABELS[state["spectrum"]])
+            lines.append(f"  {index}. {label}")
+            lines.append(f"     input  {os.path.basename(run['input'])}")
+            lines.append(f"     output {os.path.basename(run['log'])}")
+            if run["hessian"]:
+                lines.append(f"     Hessian {os.path.basename(run['hessian'])}")
+        lines.extend(["", "Hessians used by the spectrum"])
+        for role, hessian in state["hessian_paths"].items():
+            lines.append(f"  {ESD_CHAIN_STEP_LABELS[role]:16s} {os.path.basename(hessian)}")
+        lines.extend(["", "Results, as ORCA printed them"])
+        for title, value in rows:
+            lines.append(f"  {title:24s} {'not reported' if value is None else value}")
+        lines.extend([
+            "",
+            f"Written {time.strftime('%Y-%m-%d %H:%M')} by ORCA Workbench {__version__}.",
+            "",
+        ])
+        try:
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write("\n".join(lines) + "\n")
+        except OSError as error:
+            self.log_view.appendPlainText(
+                f"--- the chain record could not be written to {path}: {error}"
+            )
+            return ""
+        self.log_view.appendPlainText(f"--- chain record written to: {path}")
+        return path
+
     def _write_logp_report(self, state: dict, octanol_run: dict,
                            water_run: dict) -> str:
         """The plain-text result beside the two .out files, or "" on failure."""
@@ -2541,6 +2924,9 @@ class MainWindow(QMainWindow):
     def _on_finished(self, result: RunResult) -> None:
         if self._logp is not None:
             self._logp_finished(result)
+            return
+        if self._chain is not None:
+            self._chain_finished(result)
             return
         self._last_result = result
         self._output_path = result.log_path or ""

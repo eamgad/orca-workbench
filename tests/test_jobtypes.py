@@ -24,6 +24,10 @@ from orca_workbench.jobtypes import (  # noqa: E402
     input_text,
     job_type,
     keyword_line,
+    esd_chain_roles,
+    esd_chain_same_level,
+    esd_chain_spectrum_input,
+    esd_chain_step_input,
     logp_inputs,
     logp_same_level,
     qm_atom_expression,
@@ -250,7 +254,7 @@ class BlockTests(unittest.TestCase):
             else:
                 self.assertEqual(job.status, "not-grounded", job.label)
                 self.assertTrue(job.reason, job.label)
-        self.assertEqual(len(JOB_TYPES), 27)
+        self.assertEqual(len(JOB_TYPES), 28)
 
     def test_optical_rotation_is_listed_and_refused(self):
         """ORCA 7 has no optical rotation, so the window will not write one."""
@@ -560,6 +564,84 @@ class LogpInputTests(unittest.TestCase):
         with self.assertRaises(InputError) as caught:
             logp_inputs("B3LYP", "def2-SVP", 0, 1, [])
         self.assertIn("no geometry", str(caught.exception))
+
+
+class EsdChainInputTests(unittest.TestCase):
+    """The chain's steps, and the Hessian paths it owns."""
+
+    options = JobOptions(roots=7, excited_root=2, doht=True)
+
+    def step(self, role):
+        return esd_chain_step_input(role, "B3LYP", "def2-SVP", "", 0, 1, WATER,
+                                    self.options)
+
+    def spectrum(self, kind, paths=None):
+        return esd_chain_spectrum_input(
+            kind, "B3LYP", "def2-SVP", "", 0, 1, WATER, self.options,
+            paths if paths is not None else {"s0": "a.hess", "s1": "b.hess",
+                                             "t1": "c.hess"},
+        )
+
+    def test_each_spectrum_asks_for_the_steps_it_needs(self):
+        self.assertEqual(esd_chain_roles("absorption"), ("s0", "s1"))
+        self.assertEqual(esd_chain_roles("fluorescence"), ("s0", "s1"))
+        self.assertEqual(esd_chain_roles("phosphorescence"), ("s0", "t1"))
+        self.assertEqual(esd_chain_roles("isc"), ("s1", "t1"))
+
+    def test_an_unknown_spectrum_is_refused(self):
+        with self.assertRaises(InputError) as caught:
+            esd_chain_roles("raman")
+        self.assertIn("raman", str(caught.exception))
+
+    def test_the_ground_state_step_takes_an_analytic_hessian(self):
+        # Opt Freq is the analytic Hessian; the file it writes is the one the
+        # spectrum run is given.
+        text = self.step("s0")
+        self.assertTrue(text.startswith("! B3LYP def2-SVP Opt Freq"))
+        self.assertNotIn("NumFreq", text)
+
+    def test_the_excited_state_steps_take_a_numerical_one(self):
+        for role in ("s1", "t1"):
+            text = self.step(role)
+            self.assertIn("Opt NumFreq", text)
+            self.assertIn("NRoots 7", text)
+        self.assertIn("IRoot 2", self.step("s1"))
+        self.assertIn("IRootMult TRIPLET", self.step("t1"))
+
+    def test_the_spectrum_gets_the_hessian_paths_and_the_same_roots(self):
+        text = self.spectrum("absorption")
+        self.assertIn("ESD(ABS)", text)
+        self.assertIn('GSHESSIAN "a.hess"', text)
+        self.assertIn('ESHESSIAN "b.hess"', text)
+        self.assertIn("NRoots 7", text)
+        self.assertIn("DOHT true", text)
+
+    def test_phosphorescence_uses_the_triplet_hessian(self):
+        text = self.spectrum("phosphorescence")
+        self.assertIn("ESD(PHOSP)", text)
+        self.assertIn('TSHESSIAN "c.hess"', text)
+
+    def test_isc_uses_the_two_excited_hessians(self):
+        self.options.dele = "11548"
+        self.options.socme_re = "0.0"
+        self.options.socme_im = "1.45e-5"
+        text = self.spectrum("isc")
+        self.assertIn("ESD(ISC)", text)
+        self.assertIn('ISCISHESSIAN "b.hess"', text)
+        self.assertIn('ISCFSHESSIAN "c.hess"', text)
+        self.assertIn("DELE 11548", text)
+
+    def test_a_missing_hessian_is_refused_rather_than_picked(self):
+        with self.assertRaises(InputError) as caught:
+            self.spectrum("absorption", {"s0": "a.hess"})
+        self.assertIn("has not written", str(caught.exception))
+
+    def test_the_steps_are_all_at_the_same_level(self):
+        texts = [self.step("s0"), self.step("s1"), self.spectrum("absorption")]
+        self.assertTrue(esd_chain_same_level(texts))
+        other = esd_chain_step_input("s1", "PBE0", "def2-SVP", "", 0, 1, WATER,
+                                     self.options)
+        self.assertFalse(esd_chain_same_level([texts[0], other]))
 
 
 class WholeInputTests(unittest.TestCase):

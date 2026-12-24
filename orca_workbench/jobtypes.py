@@ -9,7 +9,7 @@ No Qt in this module, so it can be tested on its own.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from .geometry import ATOMIC_NUMBER
 from .orca_input import InputError, check_method_and_basis, require_ascii
@@ -184,6 +184,23 @@ JOB_TYPES: tuple[JobType, ...] = (
             "frequencies taken in 1-octanol, then in water, both with SMD. The "
             "number is the difference of the two Gibbs energies, so both runs "
             "are written from the settings on this form when you press Run."
+        ),
+    ),
+    JobType(
+        # The whole ESD chain in one entry: the ground state optimised with its
+        # analytic Hessian, then the S1 (or T1) optimisation with its numerical
+        # Hessian, then the spectrum, whose Hessian paths the chain fills in
+        # from the files the earlier steps wrote. Nothing here asks for a file.
+        "esd_chain", "ESD chain: Opt + Hess + spectrum", (),
+        needs=("esd_chain",),
+        source="5.6 Excited State Dynamics (5.6.1 to 5.6.4)",
+        note=(
+            "One chain, from the settings on this form: the ground state "
+            "optimised and its Hessian taken, then the excited state optimised "
+            "and its numerical Hessian taken, then the spectrum, with the "
+            "Hessian paths filled in from the files those steps wrote. Choose "
+            "which spectrum it ends with below; the T1 step is added only when "
+            "that spectrum needs it."
         ),
     ),
     JobType(
@@ -386,6 +403,106 @@ def logp_same_level(first: str, second: str) -> bool:
 
     return (keyword_line_of(first) == keyword_line_of(second)
             and coordinates(first) == coordinates(second))
+
+
+# 5.6: which Hessians the chosen spectrum needs, and the job type it runs as.
+# The chain runs exactly these, in this order, and nothing else.
+ESD_CHAIN_SPECTRA: dict[str, tuple[str, tuple[str, ...]]] = {
+    "absorption": ("esd_absorption", ("s0", "s1")),
+    "fluorescence": ("esd_fluorescence", ("s0", "s1")),
+    "phosphorescence": ("esd_phosphorescence", ("s0", "t1")),
+    "isc": ("esd_isc", ("s1", "t1")),
+}
+
+ESD_CHAIN_STEP_LABELS = {
+    "s0": "S0 Opt + Hess",
+    "s1": "S1 Opt + Hess",
+    "t1": "T1 Opt + Hess",
+}
+
+ESD_CHAIN_SPECTRUM_LABELS = {
+    "absorption": "ESD Absorption (FC/HT)",
+    "fluorescence": "ESD Fluorescence (FC/HT)",
+    "phosphorescence": "ESD Phosphorescence (FC/HT + SOC)",
+    "isc": "ESD Intersystem Crossing (ISC)",
+}
+
+
+def esd_chain_roles(spectrum: str) -> tuple[str, ...]:
+    """The optimisation steps the chosen spectrum needs, in order."""
+    if spectrum not in ESD_CHAIN_SPECTRA:
+        raise InputError(
+            f"The chain can end with {', '.join(ESD_CHAIN_SPECTRA)}, not "
+            f"{spectrum!r}."
+        )
+    return ESD_CHAIN_SPECTRA[spectrum][1]
+
+
+def esd_chain_step_input(role: str, method: str, basis: str, extra: str,
+                         charge: int, multiplicity: int, atoms,
+                         options: JobOptions, comment: str = "") -> str:
+    """One optimisation step of the chain, with its own Hessian."""
+    if role not in ESD_CHAIN_STEP_LABELS:
+        raise InputError(f"{role!r} is not a step of the chain.")
+    job = job_type("esd_" + role + "_opt")
+    return input_text(job, method, basis, extra, charge, multiplicity, atoms,
+                      options, comment=comment)
+
+
+def esd_chain_spectrum_input(spectrum: str, method: str, basis: str, extra: str,
+                             charge: int, multiplicity: int, atoms,
+                             options: JobOptions, hessian_paths: dict[str, str],
+                             comment: str = "") -> str:
+    """The last step: the spectrum, with the Hessian paths the chain owns.
+
+    ``hessian_paths`` maps the step that wrote each Hessian ("s0", "s1", "t1")
+    to its file. Every path the chosen spectrum needs has to be there: the chain
+    never falls back to a picker.
+    """
+    if spectrum not in ESD_CHAIN_SPECTRA:
+        raise InputError(
+            f"The chain can end with {', '.join(ESD_CHAIN_SPECTRA)}, not "
+            f"{spectrum!r}."
+        )
+    job_key, roles = ESD_CHAIN_SPECTRA[spectrum]
+    missing = [role for role in roles if not hessian_paths.get(role)]
+    if missing:
+        raise InputError(
+            "The spectrum needs a Hessian from "
+            + ", ".join(ESD_CHAIN_STEP_LABELS[role] for role in missing)
+            + ", which this chain has not written."
+        )
+    filled = replace(options)
+    if spectrum in ("absorption", "fluorescence"):
+        filled.gs_hessian = hessian_paths["s0"]
+        filled.es_hessian = hessian_paths["s1"]
+    elif spectrum == "phosphorescence":
+        filled.gs_hessian = hessian_paths["s0"]
+        filled.ts_hessian = hessian_paths["t1"]
+    else:  # isc
+        filled.isc_i_hessian = hessian_paths["s1"]
+        filled.isc_f_hessian = hessian_paths["t1"]
+    return input_text(job_type(job_key), method, basis, extra, charge,
+                      multiplicity, atoms, filled, comment=comment)
+
+
+def esd_chain_same_level(inputs) -> bool:
+    """True when every step runs at the same functional and basis.
+
+    The grid travels in the extra keywords, so it is covered by the same
+    comparison. The geometry is not compared: the spectrum run is deliberately
+    given the ground-state geometry the first step produced.
+    """
+    heads = []
+    for text in inputs:
+        for line in text.splitlines():
+            if line.startswith("!"):
+                words = line[1:].split()
+                heads.append(words[:2])
+                break
+        else:
+            return False
+    return all(head == heads[0] for head in heads)
 
 
 def _irc_block(options: JobOptions) -> list[str]:

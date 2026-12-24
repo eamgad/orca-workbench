@@ -236,6 +236,176 @@ class LogpJobTests(WindowTestCase):
             self.assertIn("! B3LYP def2-SVP Opt NumFreq D4", handle.read())
 
 
+class EsdChainTests(WindowTestCase):
+    """The ESD chain: Hessian steps, then the spectrum, from one snapshot."""
+
+    def start_chain(self, spectrum: str = "absorption"):
+        self.load_water()
+        self.settings.set_orca_path(make_stub_executable())
+        self.window.job_box.setCurrentIndex(
+            self.window.job_box.findData("esd_chain")
+        )
+        self.window._update_job_fields()
+        index = self.window.esd_spectrum_box.findData(spectrum)
+        self.window.esd_spectrum_box.setCurrentIndex(index)
+        self.window._update_job_fields()
+        return self.run_and_wait()
+
+    def read(self, name: str) -> str:
+        with open(os.path.join(self.folder, name), encoding="utf-8") as handle:
+            return handle.read()
+
+    def inputs(self):
+        return sorted(n for n in os.listdir(self.folder) if n.endswith(".inp"))
+
+    def test_absorption_runs_the_two_hessian_steps_and_the_spectrum(self):
+        self.assertTrue(self.start_chain("absorption"))
+        self.assertEqual(
+            self.inputs(),
+            ["water_esd_1_s0.inp", "water_esd_2_s1.inp",
+             "water_esd_3_spectrum.inp"],
+        )
+        spectrum = self.read("water_esd_3_spectrum.inp")
+        self.assertIn('GSHESSIAN "', spectrum)
+        self.assertIn("water_esd_1_s0.hess", spectrum)
+        self.assertIn("water_esd_2_s1.hess", spectrum)
+        self.assertIn("ESD(ABS)", spectrum)
+        # The S1 step carries the roots and the state the spectrum run repeats.
+        s1 = self.read("water_esd_2_s1.inp")
+        self.assertIn("NRoots 10", s1)
+        self.assertIn("IRoot 1", s1)
+        self.assertIn("NRoots 10", spectrum)
+
+    def test_phosphorescence_adds_the_triplet_step_only(self):
+        self.assertTrue(self.start_chain("phosphorescence"))
+        self.assertEqual(
+            self.inputs(),
+            ["water_esd_1_s0.inp", "water_esd_2_t1.inp",
+             "water_esd_3_spectrum.inp"],
+        )
+        spectrum = self.read("water_esd_3_spectrum.inp")
+        self.assertIn("ESD(PHOSP)", spectrum)
+        self.assertIn("water_esd_2_t1.hess", spectrum)
+        self.assertIn("TSHESSIAN", spectrum)
+
+    def test_isc_runs_the_two_excited_steps_and_asks_for_its_numbers(self):
+        self.load_water()
+        self.settings.set_orca_path(make_stub_executable())
+        self.window.job_box.setCurrentIndex(
+            self.window.job_box.findData("esd_chain")
+        )
+        self.window.esd_spectrum_box.setCurrentIndex(
+            self.window.esd_spectrum_box.findData("isc")
+        )
+        self.window._update_job_fields()
+        # The ISC chain asks for the gap and the coupling, and only then.
+        self.assertFalse(self.window._extra_rows["dele"].isHidden())
+        self.assertFalse(self.window._extra_rows["socme"].isHidden())
+        self.window.dele_edit.setText("11548")
+        self.window.socme_re_edit.setText("0.0")
+        self.window.socme_im_edit.setText("1.45e-5")
+        self.assertTrue(self.run_and_wait())
+        self.assertEqual(
+            self.inputs(),
+            ["water_esd_1_s1.inp", "water_esd_2_t1.inp",
+             "water_esd_3_spectrum.inp"],
+        )
+        spectrum = self.read("water_esd_3_spectrum.inp")
+        self.assertIn("ESD(ISC)", spectrum)
+        self.assertIn("ISCISHESSIAN", spectrum)
+        self.assertIn("ISCFSHESSIAN", spectrum)
+        self.assertIn("DELE 11548", spectrum)
+
+    def test_the_spectrum_gets_the_ground_state_geometry(self):
+        self.assertTrue(self.start_chain("absorption"))
+        # The stub prints the same water coordinates, so the check is that the
+        # spectrum input's block is the one the S0 run printed, not the form's.
+        spectrum = self.read("water_esd_3_spectrum.inp")
+        s0 = self.read("water_esd_1_s0.out")
+        block = spectrum.split("* xyz")[1].split("*")[0].splitlines()
+        coordinates = [line for line in block[1:] if line.strip()]
+        self.assertEqual(len(coordinates), 3)
+        for line in coordinates:
+            symbol, x, y, z = line.split()
+            self.assertIn(f"{float(x):.6f}", s0)
+
+    def test_the_summary_lays_the_chain_out_in_order(self):
+        self.assertTrue(self.start_chain("absorption"))
+        rows = self.window.summary.job_rows()
+        titles = [title for title, _ in rows]
+        self.assertEqual(titles[0], "1. S0 Opt + Hess")
+        self.assertEqual(titles[1], "2. S1 Opt + Hess")
+        self.assertIn("Band maximum", titles)
+        self.assertIn("Fluorescence rate constant", titles)
+        # Each step reports its own energy, not only the last step's.
+        self.assertIn("Eh", rows[0][1])
+        self.assertIn("Eh", rows[1][1])
+        # And the files are listed in order, each with its step.
+        block = self.window.summary.geometry_text()
+        self.assertIn("Files, in the order the chain wrote them", block)
+        self.assertIn("step 1 s0 input", block)
+        self.assertIn("water_esd_1_s0.inp", block)
+        self.assertIn("water_esd_2_s1.hess", block)
+        self.assertIn("water_esd_3_spectrum.inp", block)
+
+    def test_the_chain_writes_its_record_beside_the_outputs(self):
+        self.assertTrue(self.start_chain("absorption"))
+        reports = [n for n in os.listdir(self.folder) if n.endswith(".txt")]
+        self.assertEqual(reports, ["water_esd_chain.txt"])
+        text = self.read("water_esd_chain.txt")
+        for wanted in (
+            "ESD chain",
+            "ESD Absorption (FC/HT)",
+            "water_esd_1_s0.inp", "water_esd_2_s1.inp",
+            "water_esd_3_spectrum.inp",
+            "water_esd_1_s0.hess", "water_esd_2_s1.hess",
+            "Hessians used by the spectrum",
+            "ORCA Workbench",
+        ):
+            self.assertIn(wanted, text)
+
+    def test_a_step_without_a_hessian_stops_the_chain(self):
+        self.load_water()
+        self.settings.set_orca_path(make_stub_executable())
+        self.window.job_box.setCurrentIndex(
+            self.window.job_box.findData("esd_chain")
+        )
+        self.window._update_job_fields()
+        os.environ["STUB_ORCA_MODE"] = "nohess"
+        try:
+            self.assertTrue(self.run_and_wait())
+        finally:
+            os.environ.pop("STUB_ORCA_MODE", None)
+        rows = dict(self.window.summary.job_rows())
+        self.assertIn("no Hessian", rows["Why it stopped"])
+        # Only the first step ran: the chain did not guess a Hessian.
+        self.assertEqual(self.inputs(), ["water_esd_1_s0.inp"])
+
+    def test_a_change_to_the_form_does_not_reach_a_later_step(self):
+        self.load_water()
+        self.settings.set_orca_path(make_stub_executable())
+        self.window.job_box.setCurrentIndex(
+            self.window.job_box.findData("esd_chain")
+        )
+        self.window._update_job_fields()
+        done = {"d": False}
+        loop = QEventLoop()
+
+        def on_done():
+            done["d"] = True
+            loop.quit()
+
+        self.window.job_finished.connect(on_done)
+        self.window.run_job()
+        self.window.method_box.setEditText("PBE0")
+        QTimer.singleShot(60000, loop.quit)
+        loop.exec()
+        self.window.job_finished.disconnect(on_done)
+        self.assertTrue(done["d"])
+        for name in self.inputs():
+            self.assertIn("! B3LYP def2-SVP", self.read(name), name)
+
+
 class FinishedJobTests(WindowTestCase):
     def test_finished_job_fills_the_summary_panel(self):
         self.load_water()

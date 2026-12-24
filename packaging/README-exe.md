@@ -1,4 +1,4 @@
-# ORCA Workbench 1.8.19
+# ORCA Workbench 1.8.20
 
 One file. Double-click `ORCAWorkbench.exe`. No Python needed.
 
@@ -36,6 +36,28 @@ A single window for running ORCA 7 jobs on a molecule you already have as an
   the input, and after a job the coordinates ORCA reports are sent over.
 - The window is bold throughout, and it opens at a size that fits the screen it
   launches on, remembering the size and place you leave it at.
+
+## New in 1.8.20: the ESD chain in one entry
+
+One job type runs the whole ESD chain from one form snapshot: the ground-state
+optimisation with its analytic Hessian, then the S1 (or T1, or both) optimisation
+with its numerical Hessian, then the spectrum, with the Hessian paths filled in
+by the window from the files those steps wrote. Nothing asks for a Hessian file,
+and a step that finishes without writing one stops the chain with a reason
+instead of falling back to a picker.
+
+Choose what the chain ends with: absorption or fluorescence (S0 and S1),
+phosphorescence (S0 and T1), or intersystem crossing (S1 and T1). Every step is
+written from the same snapshot, so the functional, basis, grid, NRoots and
+optimised state cannot drift, and the spectrum run is given the ground-state
+geometry the first step printed.
+
+The summary lays the chain out in order: each step's energy, lowest mode and
+imaginary modes, the lowest excitation from the excited-state step, the
+spectrum's numbers with its band maximum and the rotatory strengths when ORCA
+prints its CD table, then every file with the step it belongs to. Files carry the
+step in their names (`<name>_esd_1_s0.inp`, `_esd_2_s1.inp`,
+`_esd_3_spectrum.inp`), and `<name>_esd_chain.txt` records the whole chain.
 
 ## New in 1.8.19: the logP result is saved beside the outputs
 

@@ -542,6 +542,15 @@ def main() -> int:
     emit()
 
     keywords = requested_job(input_path)
+    # A frequency run writes its Hessian next to the output, as ORCA does; the
+    # ESD chain hands that file to the step after it.
+    if "FREQ" in keywords.upper() and MODE != "nohess":
+        hessian = os.path.splitext(os.path.abspath(input_path))[0] + ".hess"
+        try:
+            with open(hessian, "w", encoding="utf-8") as handle:
+                handle.write("$hessian\n  (the stand-in's Hessian)\n$end\n")
+        except OSError:
+            pass
     if "OPT" in keywords.upper() and "IRC" not in keywords.upper():
         emit_optimization()
     if "FREQ" in keywords.upper():

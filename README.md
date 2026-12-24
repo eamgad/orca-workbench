@@ -277,6 +277,7 @@ the file when a needed field is empty rather than writing half an input:
 | ESD ISC | the two Hessian files, the energy gap in cm**-1 and the SOC matrix element as real and imaginary parts in atomic units |
 | ONIOM2 | the high-level atoms, ticked in the QM column of the table; the low-level method; and the charge and multiplicity of the whole system |
 | Octanol/water logP | nothing extra: the two runs are written from the form's own settings, one per solvent |
+| ESD chain | which spectrum it ends with; the Hessian paths are the chain's own |
 
 Each Hessian picker says which job type produces that file, in its placeholder
 and its tooltip: the ground-state Hessian comes from ESD: S0 Opt + Hess, the S1
@@ -335,6 +336,42 @@ two input file names. An earlier result is never replaced (the next one is
 `<name>_logp_2.txt`), and a chain that stopped early writes no file at all. It refuses to show a number when either run did
 not finish with thermochemistry, or when the two inputs disagree on method,
 basis or geometry.
+
+### ESD chain: Opt + Hess + spectrum
+
+One entry for the whole ESD chain, instead of picking Hessian files by hand
+between runs. From one snapshot of the form it runs, in order:
+
+1. the ground-state optimisation with its analytic Hessian (`! <method> <basis> Opt Freq`),
+2. the excited-state optimisation with its numerical Hessian (`Opt NumFreq`),
+   S1 or T1 or both, depending on the spectrum chosen,
+3. the spectrum, with both Hessian paths filled in by the window from the files
+   the earlier steps wrote.
+
+Nothing in this entry asks for a Hessian file. The chain owns those paths, and
+it stops with a plain reason if a step finishes without writing one rather than
+falling back to a picker. The spectrum choice is the one real decision:
+absorption or fluorescence (S0 and S1 steps), phosphorescence (S0 and T1), or
+intersystem crossing (S1 and T1, and then it asks for the same gap and coupling
+the ISC entry does).
+
+The physics is enforced rather than assumed: every step is written from the same
+snapshot, so the functional, basis, grid (in the extra keywords), NRoots and
+optimised state cannot drift between steps; a change made to the form while the
+chain is running reaches none of them, and the spectrum input is given the
+ground-state geometry the first step printed, not the form's geometry and not
+the S1 one.
+
+At the end the summary is the chain in order, not just the last step: each step's
+energy, its lowest mode and how many imaginary ones, the lowest excitation from
+the excited-state step, then the spectrum's own numbers with its band maximum
+(and the rotatory strengths when ORCA printed its CD table), then every file the
+chain wrote with the step it belongs to. The files carry the step in their name
+(`<name>_esd_1_s0.inp`, `_esd_2_s1.inp`, `_esd_3_spectrum.inp`, and each
+Hessian beside its step), and `<name>_esd_chain.txt` records the whole chain in
+the same order.
+
+The individual ESD entries stay in the list for when one step is all he wants.
 
 ### Multiscale QM/XTB (ONIOM2)
 

@@ -187,6 +187,71 @@ def logp_report_text(g_octanol: float, g_water: float, octanol_out: str,
     return "\n".join(lines) + "\n"
 
 
+def _step_summary(role: str, text: str) -> str | None:
+    """The few numbers one chain step reports, in one line."""
+    energy = orca_parser.parse_final_energy_eh(text)
+    parts = []
+    if energy is not None:
+        parts.append(f"E = {energy:.8f} Eh")
+    frequencies = orca_parser.parse_frequencies(text)
+    if frequencies is not None:
+        real = frequencies.real_modes
+        if real:
+            parts.append(f"lowest mode {min(real):.2f} cm**-1")
+        parts.append(f"{len(frequencies.imaginary)} imaginary")
+    if role == "s1" or role == "t1":
+        states = orca_parser.parse_tddft_states(text)
+        if states:
+            lowest = min(states, key=lambda state: state.energy_cm)
+            parts.append(
+                f"lowest excitation {lowest.energy_cm:.1f} cm**-1 "
+                f"({lowest.wavelength_nm:.1f} nm)"
+            )
+    return ", ".join(parts) if parts else None
+
+
+def esd_chain_rows(step_outputs, spectrum_key: str, spectrum_text: str,
+                   files=()) -> tuple[list[tuple[str, str | None]], str, str]:
+    """The whole chain in order: each step's numbers, then the spectrum.
+
+    ``step_outputs`` is [(label, output text)] in the order the chain ran them.
+    """
+    rows: list[tuple[str, str | None]] = []
+    for index, (label, text) in enumerate(step_outputs, start=1):
+        rows.append((f"{index}. {label}", _step_summary(
+            label.split()[0].lower(), text
+        )))
+    spectrum_rows, spectrum_block, _label = job_rows(spectrum_key, spectrum_text)
+    rows.extend(spectrum_rows)
+    # The spectrum's own band maximum, from the absorption table the run prints,
+    # and the rotatory strengths when ORCA printed its CD table as well.
+    states = orca_parser.parse_tddft_states(spectrum_text)
+    if states:
+        strongest = max(states, key=lambda state: state.fosc)
+        rows.append((
+            "Band maximum",
+            f"{strongest.wavelength_nm:.1f} nm (state {strongest.state}, "
+            f"f = {strongest.fosc:.6f})",
+        ))
+    cd = orca_parser.parse_cd_spectrum(spectrum_text)
+    if cd:
+        largest = max(cd, key=lambda row: abs(row.rotatory))
+        rows.append((
+            "Rotatory strengths",
+            f"{len(cd)} in the CD spectrum; largest |R| = {largest.rotatory:.5f} "
+            f"(1e-40 cgs) at {largest.wavelength_nm:.1f} nm",
+        ))
+    block_lines = []
+    if files:
+        block_lines.append("Files, in the order the chain wrote them")
+        for index, (label, name) in enumerate(files, start=1):
+            block_lines.append(f"  {index}. {label:26s} {name}")
+    if spectrum_block:
+        block_lines.append("")
+        block_lines.append(spectrum_block)
+    return rows, "\n".join(block_lines), "Files and the spectrum table"
+
+
 def job_rows(key: str, text: str) -> tuple[list[tuple[str, str | None]], str, str]:
     """The rows this job type reports, and the text block that goes with them.
 
