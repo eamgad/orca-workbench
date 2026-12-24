@@ -174,6 +174,19 @@ JOB_TYPES: tuple[JobType, ...] = (
         ),
     ),
     JobType(
+        # His own method, from his slide: the geometry optimised and the
+        # frequencies (and so the thermochemistry) computed in each solvent,
+        # one run per solvent, SMD.
+        "logp", "Octanol/Water logP (SMD)", ("Opt", "NumFreq", "D4"),
+        source="2.14 Implicit Solvation (CPCM/SMD); 4.7 Vibrational Frequencies",
+        note=(
+            "Two runs, one after the other: the same molecule optimised and its "
+            "frequencies taken in 1-octanol, then in water, both with SMD. The "
+            "number is the difference of the two Gibbs energies, so both runs "
+            "are written from the settings on this form when you press Run."
+        ),
+    ),
+    JobType(
         "optical_rotation", "Optical Rotation / ORD", (),
         status=NOT_GROUNDED,
         reason=(
@@ -304,6 +317,75 @@ def keyword_line(job: JobType, method: str, basis: str, extra: str = "",
     if tail:
         parts.append(tail)
     return "! " + " ".join(part for part in parts if part)
+
+
+# 2.14 Implicit Solvation: SMD takes the solvent by name, and ORCA's solvent
+# table lists "1-octanol / octanol" and water. A partition job needs exactly
+# these two; any other name is refused rather than written and hoped for.
+LOGP_SOLVENTS = ("1-octanol", "water")
+LOGP_KEYWORDS = ("Opt", "NumFreq", "D4")
+
+
+def logp_inputs(method: str, basis: str, charge: int, multiplicity: int, atoms,
+                extra: str = "", comment: str = "",
+                solvents=LOGP_SOLVENTS) -> list[tuple[str, str]]:
+    """The two inputs for a partition job, one per solvent.
+
+    Both are written here, from one set of arguments, so the two runs cannot
+    differ in method, basis, charge, multiplicity or geometry: the pairing is
+    this function, not a promise. The second input is never rebuilt from the
+    form, which may have moved on by the time the first run ends.
+    """
+    if not atoms:
+        raise InputError("There is no geometry loaded, so there is nothing to run.")
+    check_method_and_basis(method, basis)
+    tail = " ".join((extra or "").split())
+    inputs: list[tuple[str, str]] = []
+    for solvent in solvents:
+        if solvent not in LOGP_SOLVENTS:
+            raise InputError(
+                f"{solvent!r} is not one of the solvents this job knows "
+                f"({', '.join(LOGP_SOLVENTS)})."
+            )
+        head = "! " + " ".join(
+            part for part in (method.strip(), basis.strip(), *LOGP_KEYWORDS, tail) if part
+        )
+        lines = [head, "", "%cpcm", "  smd true", f'  smdSolvent "{solvent}"', "end", ""]
+        if comment:
+            for part in comment.splitlines():
+                lines.append("# " + part.strip())
+            lines.append("")
+        lines.append(f"* xyz {charge} {multiplicity}")
+        lines.extend(atom.as_xyz_line() for atom in atoms)
+        lines.append("*")
+        text = "\n".join(lines) + "\n"
+        require_ascii(text)
+        inputs.append((solvent, text))
+    return inputs
+
+
+def logp_same_level(first: str, second: str) -> bool:
+    """True when two partition inputs say the same method, basis and geometry."""
+    def keyword_line_of(text: str) -> str:
+        for line in text.splitlines():
+            if line.startswith("!"):
+                return " ".join(line.split())
+        return ""
+
+    def coordinates(text: str) -> list[str]:
+        lines = text.splitlines()
+        for index, line in enumerate(lines):
+            if line.startswith("* xyz"):
+                block = [line]
+                for following in lines[index + 1:]:
+                    block.append(" ".join(following.split()))
+                    if following.strip() == "*":
+                        break
+                return block
+        return []
+
+    return (keyword_line_of(first) == keyword_line_of(second)
+            and coordinates(first) == coordinates(second))
 
 
 def _irc_block(options: JobOptions) -> list[str]:

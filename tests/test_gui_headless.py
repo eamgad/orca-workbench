@@ -95,6 +95,102 @@ class WindowTestCase(unittest.TestCase):
             time.sleep(0.01)
 
 
+class LogpJobTests(WindowTestCase):
+    """The partition job: two runs, one per solvent, and the arithmetic."""
+
+    def start_logp(self):
+        self.load_water()
+        self.settings.set_orca_path(make_stub_executable())
+        self.window.job_box.setCurrentIndex(self.window.job_box.findData("logp"))
+        self.window._update_job_fields()
+        return self.run_and_wait()
+
+    def test_the_preview_shows_both_inputs(self):
+        self.load_water()
+        self.window.job_box.setCurrentIndex(self.window.job_box.findData("logp"))
+        self.window._update_job_fields()
+        text = self.window.input_preview.toPlainText()
+        self.assertIn('smdSolvent "1-octanol"', text)
+        self.assertIn('smdSolvent "water"', text)
+        self.assertEqual(text.count("! B3LYP def2-SVP Opt NumFreq D4"), 2)
+        # The pane is not the file for this job, so it is not editable.
+        self.assertTrue(self.window.input_preview.isReadOnly())
+
+    def test_both_runs_happen_and_the_summary_shows_logp(self):
+        self.assertTrue(self.start_logp())
+        rows = dict(self.window.summary.job_rows())
+        self.assertIn("Gibbs energy, 1-octanol", rows)
+        self.assertIn("Gibbs energy, water", rows)
+        self.assertIn("logP (computed estimate)", rows)
+        self.assertIn("computed estimate", rows["What it rests on"])
+        # -0.00241137 Eh x 627.5095 / 1.3643 = -1.109
+        self.assertIn("-1.11", rows["logP (computed estimate)"])
+        self.assertIn("1-octanol", self.window.summary.geometry_text()
+                      or "1-octanol")
+
+    def test_the_two_inputs_are_written_as_two_files(self):
+        self.assertTrue(self.start_logp())
+        names = sorted(
+            name for name in os.listdir(self.folder)
+            if name.endswith(".inp") or name.endswith(".out")
+        )
+        self.assertEqual(len([n for n in names if n.endswith(".inp")]), 2, names)
+        octanol = [n for n in names if "logp_1-octanol" in n and n.endswith(".inp")][0]
+        water = [n for n in names if "logp_water" in n and n.endswith(".inp")][0]
+        with open(os.path.join(self.folder, octanol), encoding="utf-8") as handle:
+            oct_text = handle.read()
+        with open(os.path.join(self.folder, water), encoding="utf-8") as handle:
+            water_text = handle.read()
+        # Same level in both, and each in its own solvent.
+        self.assertEqual(oct_text.splitlines()[0], water_text.splitlines()[0])
+        self.assertIn('smdSolvent "1-octanol"', oct_text)
+        self.assertIn('smdSolvent "water"', water_text)
+
+    def test_a_failed_first_run_stops_the_pair_and_says_why(self):
+        self.load_water()
+        self.settings.set_orca_path(make_stub_executable())
+        os.environ["STUB_ORCA_MODE"] = "fail"
+        try:
+            self.window.job_box.setCurrentIndex(self.window.job_box.findData("logp"))
+            self.window._update_job_fields()
+            self.assertTrue(self.run_and_wait())
+        finally:
+            os.environ.pop("STUB_ORCA_MODE", None)
+        rows = dict(self.window.summary.job_rows())
+        self.assertEqual(rows["logP (computed estimate)"], "not reported")
+        self.assertIn("did not finish", rows["Why no logP"])
+        written = [name for name in os.listdir(self.folder) if name.endswith(".inp")]
+        # Only the first of the two was written: half a pair is not a number.
+        self.assertEqual(len(written), 1, written)
+
+    def test_the_second_input_does_not_follow_the_form(self):
+        """The form is changed while the first run is going; the water input
+        still carries the settings the job started with."""
+        self.load_water()
+        self.settings.set_orca_path(make_stub_executable())
+        self.window.job_box.setCurrentIndex(self.window.job_box.findData("logp"))
+        self.window._update_job_fields()
+        started = {"done": False}
+        loop = QEventLoop()
+
+        def on_done() -> None:
+            started["done"] = True
+            loop.quit()
+
+        self.window.job_finished.connect(on_done)
+        self.window.run_job()
+        # While run 1 is in flight, the form moves on.
+        self.window.method_box.setEditText("PBE0")
+        QTimer.singleShot(60000, loop.quit)
+        loop.exec()
+        self.window.job_finished.disconnect(on_done)
+        self.assertTrue(started["done"])
+        water = [n for n in os.listdir(self.folder)
+                 if "logp_water" in n and n.endswith(".inp")][0]
+        with open(os.path.join(self.folder, water), encoding="utf-8") as handle:
+            self.assertIn("! B3LYP def2-SVP Opt NumFreq D4", handle.read())
+
+
 class FinishedJobTests(WindowTestCase):
     def test_finished_job_fills_the_summary_panel(self):
         self.load_water()

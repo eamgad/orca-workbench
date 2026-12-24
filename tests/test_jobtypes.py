@@ -24,6 +24,8 @@ from orca_workbench.jobtypes import (  # noqa: E402
     input_text,
     job_type,
     keyword_line,
+    logp_inputs,
+    logp_same_level,
     qm_atom_expression,
 )
 from orca_workbench.orca_input import InputError  # noqa: E402
@@ -248,7 +250,7 @@ class BlockTests(unittest.TestCase):
             else:
                 self.assertEqual(job.status, "not-grounded", job.label)
                 self.assertTrue(job.reason, job.label)
-        self.assertEqual(len(JOB_TYPES), 26)
+        self.assertEqual(len(JOB_TYPES), 27)
 
     def test_optical_rotation_is_listed_and_refused(self):
         """ORCA 7 has no optical rotation, so the window will not write one."""
@@ -505,6 +507,59 @@ class NewJobTypeInputTests(unittest.TestCase):
         self.assertEqual(qm_atom_expression([2, 3, 6, 7, 8]), "{2:3 6:8}")
         self.assertEqual(qm_atom_expression([0, 1, 2, 27, 28]), "{0:2 27:28}")
         self.assertEqual(qm_atom_expression([4]), "{4}")
+
+
+class LogpInputTests(unittest.TestCase):
+    """The partition job: two inputs, one per solvent, at one level."""
+
+    def inputs(self, **kwargs):
+        return logp_inputs("B3LYP", "def2-SVP", 0, 1, WATER, **kwargs)
+
+    def test_both_solvents_are_written(self):
+        inputs = self.inputs()
+        self.assertEqual([solvent for solvent, _ in inputs], ["1-octanol", "water"])
+        for solvent, text in inputs:
+            self.assertTrue(text.startswith("! B3LYP def2-SVP Opt NumFreq D4"))
+            self.assertIn("%cpcm", text)
+            self.assertIn("  smd true", text)
+            self.assertIn(f'  smdSolvent "{solvent}"', text)
+            self.assertIn("end", text)
+            self.assertIn("* xyz 0 1", text)
+
+    def test_the_block_is_his_slide(self):
+        octanol = dict(self.inputs())["1-octanol"]
+        lines = octanol.splitlines()
+        start = lines.index("%cpcm")
+        self.assertEqual(
+            lines[start:start + 5],
+            ["%cpcm", "  smd true", '  smdSolvent "1-octanol"', "end", ""],
+        )
+
+    def test_the_two_inputs_are_at_the_same_level(self):
+        first, second = self.inputs()
+        self.assertTrue(logp_same_level(first[1], second[1]))
+
+    def test_a_changed_method_is_caught(self):
+        first = self.inputs()[0][1]
+        other = logp_inputs("PBE0", "def2-SVP", 0, 1, WATER)[0][1]
+        self.assertFalse(logp_same_level(first, other))
+
+    def test_a_changed_geometry_is_caught(self):
+        first = self.inputs()[0][1]
+        moved = [Atom("O", 0.0, 0.0, 0.2), WATER[1], WATER[2]]
+        other = logp_inputs("B3LYP", "def2-SVP", 0, 1, moved)[0][1]
+        self.assertFalse(logp_same_level(first, other))
+
+    def test_a_solvent_that_is_not_in_the_table_is_refused(self):
+        with self.assertRaises(InputError) as caught:
+            logp_inputs("B3LYP", "def2-SVP", 0, 1, WATER,
+                        solvents=("1-octanol", "toluene"))
+        self.assertIn("toluene", str(caught.exception))
+
+    def test_no_geometry_is_refused(self):
+        with self.assertRaises(InputError) as caught:
+            logp_inputs("B3LYP", "def2-SVP", 0, 1, [])
+        self.assertIn("no geometry", str(caught.exception))
 
 
 class WholeInputTests(unittest.TestCase):

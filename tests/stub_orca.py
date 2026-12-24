@@ -123,6 +123,24 @@ OPT_CYCLE = """          Item                value                   Tolerance  
           -------------------------------------------------------------------------"""
 
 
+# The Gibbs energy the stub prints. A partition job needs the two solvents to
+# differ, so the 1-octanol run is shifted by a fixed amount: it is a made-up
+# number, and only ever used by the window's own tests.
+GIBBS_BASE = -76.31830629
+GIBBS_OCTANOL_SHIFT = 0.00241137
+
+
+def gibbs_energy(path: str) -> float:
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as handle:
+            text = handle.read()
+    except OSError:
+        return GIBBS_BASE
+    if 'smdSolvent "1-octanol"' in text:
+        return GIBBS_BASE + GIBBS_OCTANOL_SHIFT
+    return GIBBS_BASE
+
+
 def requested_job(path: str) -> str:
     """Which sections to print, from the keywords on the input's ! line."""
     try:
@@ -232,7 +250,7 @@ def emit_frequency() -> None:
     emit("Total enthalpy                    ...    -76.29686222 Eh ")
     emit("Total entropy correction          ...     -0.02144406 Eh    -13.46 kcal/mol")
     emit("-----------------------------------------------------------------------")
-    emit("Final Gibbs free energy         ...    -76.31830629 Eh")
+    emit("Final Gibbs free energy         ...    %.8f Eh" % GIBBS)
     emit()
 
 
@@ -374,6 +392,9 @@ def emit_tddft() -> None:
     emit()
 
 
+GIBBS = GIBBS_BASE
+
+
 def main() -> int:
     if len(sys.argv) < 2:
         sys.stderr.write("orca: no input file given\n")
@@ -382,6 +403,9 @@ def main() -> int:
     if not os.path.isfile(input_path):
         sys.stderr.write(f"orca: cannot open input file {input_path}\n")
         return 1
+
+    global GIBBS
+    GIBBS = gibbs_energy(input_path)
 
     header()
     echo_input(input_path)

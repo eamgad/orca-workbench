@@ -58,7 +58,15 @@ from .molfiles import MolRecord, read_mol_file
 from .pdb import PdbModel, read_pdb_file
 from . import orca_inp
 from . import pubchem
-from .jobtypes import JOB_TYPES, MULTISCALE_LEVELS, NOT_GROUNDED, JobOptions, job_type
+from .jobtypes import (
+    JOB_TYPES,
+    MULTISCALE_LEVELS,
+    NOT_GROUNDED,
+    JobOptions,
+    job_type,
+    logp_inputs,
+    logp_same_level,
+)
 from . import descriptors as descriptors_module
 from . import stereo as stereo_module
 from .descriptors_view import DescriptorsDialog
@@ -88,6 +96,7 @@ from . import analysis
 from . import window_placement
 from .analysis_view import AnalysisDialog
 from .results import job_rows as job_results
+from .results import logp_rows as logp_results
 from .summary import SummaryPanel
 from .structure_view import StructurePane
 
@@ -339,6 +348,8 @@ class MainWindow(QMainWindow):
         self._conflict_settled = None
         self.runner = OrcaRunner(self)
         self._last_result: RunResult | None = None
+        # A partition job is two runs; this holds the pair while it is going.
+        self._logp: dict | None = None
         # The output the analysis views are describing: the file it came from,
         # when it was opened rather than run here.
         self._output_path = ""
@@ -1848,6 +1859,12 @@ class MainWindow(QMainWindow):
             custom = self.oniom_level_box.currentData() == "custom"
             self.oniom_method_edit.setEnabled(custom)
             self.oniom_basis_edit.setEnabled(custom)
+            # A partition job writes two files, so the pane is not the file
+            # here: it shows both, and it is not editable.
+            two_files = job.key == "logp"
+            self.input_preview.setReadOnly(two_files)
+            if two_files and self.preview_edited():
+                self.rebuild_from_form()
         finally:
             self._updating_fields = False
         self._update_layer_label()
@@ -1922,6 +1939,17 @@ class MainWindow(QMainWindow):
         # in it must not be able to make the input non-ASCII. The name is still
         # shown in full in the window itself.
         label = ascii_only(self.source_name or "no file")
+        if kind.key == "logp":
+            # Two files, not one: the pane shows both, each with its own header.
+            parts = []
+            for solvent, text in logp_inputs(
+                job.method, job.basis, job.charge, job.multiplicity, job.atoms,
+                job.extra_keywords, comment=f"{kind.label} - {label}",
+            ):
+                parts.append(
+                    f"# === {solvent}: this file is written and run on its own ===\n{text}"
+                )
+            return "\n".join(parts)
         return job_input_text(
             kind, job.method, job.basis, job.extra_keywords, job.charge,
             job.multiplicity, job.atoms, self.current_options(),
@@ -2029,7 +2057,14 @@ class MainWindow(QMainWindow):
             self.run_action.setEnabled(False)
             return
         self._write_preview(text)
-        self._set_preview_message("")
+        if self.current_job_type().key == "logp":
+            self._set_preview_message(
+                "Two files: the same molecule in 1-octanol and then in water, "
+                "both written from these settings when you press Run, one after "
+                "the other. The pane is not editable for this job."
+            )
+        else:
+            self._set_preview_message("")
         if self.opened_input is not None:
             self._say_what_will_not_survive()
         self.run_action.setEnabled(not self.runner.is_running())
@@ -2123,6 +2158,9 @@ class MainWindow(QMainWindow):
     def run_job(self) -> None:
         if self.runner.is_running():
             return
+        if self.current_job_type().key == "logp":
+            self._run_logp()
+            return
         untouched = self.using_opened_input()
         edited = self.preview_edited()
         job = self.current_job()
@@ -2212,6 +2250,204 @@ class MainWindow(QMainWindow):
             # failed_to_start has already reported the reason.
             return
 
+    def _run_logp(self) -> None:
+        """Start the partition job: two runs, one per solvent.
+
+        The settings are read once, here, and both inputs are written from that
+        snapshot before the first run starts, so the second run cannot pick up a
+        change made to the form while the first one was going.
+        """
+        job = self.current_job()
+        try:
+            job.validate()
+            inputs = logp_inputs(
+                job.method, job.basis, job.charge, job.multiplicity, job.atoms,
+                job.extra_keywords,
+                comment=f"Octanol/water logP - {ascii_only(self.source_name or 'no file')}",
+            )
+        except InputError as error:
+            self.show_problem(f"This job cannot run yet: {error}")
+            self.job_finished.emit()
+            return
+
+        executable, problem = self._resolve_executable()
+        if executable is None:
+            self.show_problem(problem, state="ORCA not found")
+            self.log_view.clear()
+            self.log_view.appendPlainText("--- nothing was started.")
+            self.log_view.appendPlainText(f"--- {problem}")
+            self.job_finished.emit()
+            return
+
+        folder = self.folder or self.settings.last_directory() or os.getcwd()
+        stem = safe_stem(os.path.splitext(self.source_name)[0]) if self.source_name else "job"
+        if not self.atoms:
+            stem = "job"
+        paths = {}
+        for solvent, text in inputs:
+            base = f"{stem}_logp_{safe_stem(solvent)}{self.charge_suffix()}"
+            input_name, log_name, _taken = self.free_pair(folder, base)
+            paths[solvent] = (
+                os.path.join(folder, input_name),
+                os.path.join(folder, log_name),
+                text,
+            )
+        self._logp = {
+            "order": [solvent for solvent, _ in inputs],
+            "stage": 0,
+            "runs": {},
+            "paths": paths,
+            "inputs": {solvent: text for solvent, text in inputs},
+            "executable": executable,
+            "folder": folder,
+            "method": job.method.strip(),
+            "basis": job.basis.strip(),
+        }
+        self.settings.set_value(KEY_METHOD, job.method.strip())
+        self.settings.set_value(KEY_BASIS, job.basis.strip())
+        self.settings.set_value(KEY_CHARGE, job.charge)
+        self.settings.set_value(KEY_MULTIPLICITY, job.multiplicity)
+        self.settings.set_value(KEY_EXTRA, job.extra_keywords)
+        self.settings.sync()
+        self.log_view.clear()
+        self.log_view.appendPlainText(
+            f"--- octanol/water logP: two runs, {self._logp['method']}/"
+            f"{self._logp['basis']} Opt NumFreq D4, SMD"
+        )
+        self.log_view.appendPlainText(f"--- folder: {folder}")
+        self.log_view.appendPlainText("")
+        self._hide_banner()
+        self.summary.show_running()
+        self._logp_start()
+
+    def _logp_start(self) -> None:
+        """Write and start the next of the two runs."""
+        state = self._logp
+        if state is None:
+            return
+        solvent = state["order"][state["stage"]]
+        input_path, log_path, text = state["paths"][solvent]
+        try:
+            os.makedirs(state["folder"], exist_ok=True)
+            with open(input_path, "w", encoding="utf-8") as handle:
+                handle.write(text)
+        except OSError as error:
+            self._logp = None
+            self.show_problem(
+                f"The input file could not be written to {input_path}: {error}"
+            )
+            self.job_finished.emit()
+            return
+        state["runs"][solvent] = {"input": input_path, "log": log_path}
+        self.log_view.appendPlainText(
+            f"--- run {state['stage'] + 1} of 2, in {solvent}: {input_path}"
+        )
+        self.log_view.appendPlainText("")
+        self.state_label.setText(f"Running {state['stage'] + 1} of 2 ({solvent})")
+        self.run_action.setEnabled(False)
+        self.stop_action.setEnabled(True)
+        if not self.runner.start(
+            state["executable"], input_path, state["folder"], log_path
+        ):
+            self._logp = None
+
+    def _logp_finished(self, result: RunResult) -> None:
+        """One of the two runs came back: carry on, or do the arithmetic."""
+        state = self._logp
+        if state is None:
+            return
+        solvent = state["order"][state["stage"]]
+        self._last_result = result
+        self._output_path = result.log_path or ""
+        if result.log_path and os.path.exists(result.log_path):
+            self._remember_output(result.log_path)
+        summary = orca_parser.summarize(result.output_text)
+        thermochemistry = orca_parser.parse_thermochemistry(result.output_text)
+        state["runs"][solvent]["gibbs"] = thermochemistry.gibbs
+        state["runs"][solvent]["text"] = result.output_text
+        end_line = result.describe_end()
+        self.run_action.setEnabled(True)
+        self.stop_action.setEnabled(False)
+        self._update_analysis_actions()
+
+        problem = ""
+        if result.stopped_by_user:
+            problem = f"The {solvent} run was stopped, so there is no logP."
+        elif not summary.terminated_normally:
+            problem = (
+                f"The {solvent} run did not finish normally, so there is no logP. "
+                f"{end_line}"
+            )
+        elif thermochemistry.gibbs is None:
+            problem = (
+                f"The {solvent} run reported no Gibbs free energy, so there is "
+                "no logP. A partition job needs Opt NumFreq in both solvents: "
+                "without the frequencies ORCA prints no thermochemistry."
+            )
+        if problem:
+            self._logp = None
+            self.summary.show_summary(summary, end_line)
+            self.summary.show_job_results(
+                [
+                    (f"Gibbs energy, {solvent}",
+                     None if thermochemistry.gibbs is None
+                     else f"{thermochemistry.gibbs:.8f} Eh"),
+                    ("logP (computed estimate)", None),
+                    ("Why no logP", problem),
+                ]
+            )
+            self.show_banner(problem)
+            self.state_label.setText("Stopped" if result.stopped_by_user else "Failed")
+            self.job_finished.emit()
+            return
+
+        if state["stage"] == 0:
+            state["stage"] = 1
+            self.summary.show_summary(summary, end_line)
+            self.log_view.appendPlainText(
+                f"--- {solvent}: Gibbs energy {thermochemistry.gibbs:.8f} Eh"
+            )
+            self.log_view.appendPlainText("")
+            self._logp_start()
+            return
+
+        # Both runs are in. They have to be at the same level, or the difference
+        # between them is not a transfer free energy at all.
+        first_text = state["inputs"][state["order"][0]]
+        second_text = state["inputs"][state["order"][1]]
+        if not logp_same_level(first_text, second_text):
+            self._logp = None
+            self.summary.show_summary(summary, end_line)
+            self.summary.show_job_results(
+                [
+                    ("Gibbs energy, 1-octanol", None),
+                    ("Gibbs energy, water", None),
+                    ("logP (computed estimate)", None),
+                    (
+                        "Why no logP",
+                        "The two inputs do not agree on method, basis or "
+                        "geometry, so their difference is not a transfer free "
+                        "energy.",
+                    ),
+                ]
+            )
+            self.state_label.setText("Refused")
+            self.job_finished.emit()
+            return
+
+        rows, block, label = logp_results(
+            state["runs"][state["order"][0]]["text"],
+            state["runs"][state["order"][1]]["text"],
+            state["method"], state["basis"],
+        )
+        self._logp = None
+        self.summary.show_summary(summary, end_line)
+        self.summary.show_job_results(rows, block, label)
+        self.state_label.setText("Finished")
+        self.log_view.appendPlainText("")
+        self.log_view.appendPlainText(f"--- {end_line}")
+        self.job_finished.emit()
+
     def stop_job(self) -> None:
         if self.runner.is_running():
             self.state_label.setText("Stopping")
@@ -2253,6 +2489,9 @@ class MainWindow(QMainWindow):
         self.log_view.ensureCursorVisible()
 
     def _on_finished(self, result: RunResult) -> None:
+        if self._logp is not None:
+            self._logp_finished(result)
+            return
         self._last_result = result
         self._output_path = result.log_path or ""
         if result.log_path and os.path.exists(result.log_path):

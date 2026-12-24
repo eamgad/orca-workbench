@@ -6,7 +6,17 @@ means the output did not contain that number, and the panel prints
 """
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 from . import parser as orca_parser
+
+# The partition coefficient, from the two solvated Gibbs energies. The constants
+# are on screen as well as here, so the arithmetic can be checked by hand:
+# 627.5095 kcal/mol per Hartree, and 2.303RT = 1.3643 kcal/mol at 298.15 K.
+LOGP_KCAL_PER_EH = 627.5095
+LOGP_2_303_RT = 1.3643
+LOGP_TEMPERATURE_K = 298.15
+LOGP_SOLVENTS = ("1-octanol", "water")
 
 OPTIMISATION_JOBS = frozenset({
     "optimization", "opt_freq", "optts_freq",
@@ -28,6 +38,98 @@ def _geometry_text(atoms) -> str:
         f"{atom.symbol:2s} {atom.x:10.6f} {atom.y:10.6f} {atom.z:10.6f}"
         for atom in atoms
     )
+
+
+@dataclass(frozen=True)
+class LogpResult:
+    """logP from two solvated Gibbs energies, and the reason when it cannot be."""
+
+    g_octanol: float | None
+    g_water: float | None
+    delta_eh: float | None = None
+    delta_kcal: float | None = None
+    logp: float | None = None
+    reason: str = ""
+
+
+def logp_from_gibbs(g_octanol: float | None,
+                    g_water: float | None) -> LogpResult:
+    """logP = -dG / (2.303 RT), with dG = G(octanol) - G(water).
+
+    dG is the free energy of moving the molecule from water into octanol, so a
+    molecule that is happier in octanol has dG < 0 and logP > 0. Both energies
+    are the ones ORCA printed for the two solvated runs; nothing is estimated
+    here.
+    """
+    if g_octanol is None and g_water is None:
+        return LogpResult(None, None, reason=(
+            "Neither run reported a Gibbs free energy, so there is no logP to "
+            "compute."
+        ))
+    if g_octanol is None:
+        return LogpResult(g_octanol, g_water, reason=(
+            "The 1-octanol run did not report a Gibbs free energy, so there is "
+            "no logP to compute."
+        ))
+    if g_water is None:
+        return LogpResult(g_octanol, g_water, reason=(
+            "The water run did not report a Gibbs free energy, so there is no "
+            "logP to compute."
+        ))
+    delta_eh = g_octanol - g_water
+    delta_kcal = delta_eh * LOGP_KCAL_PER_EH
+    return LogpResult(
+        g_octanol=g_octanol,
+        g_water=g_water,
+        delta_eh=delta_eh,
+        delta_kcal=delta_kcal,
+        logp=-delta_kcal / LOGP_2_303_RT,
+    )
+
+
+def logp_rows(octanol_text: str, water_text: str, method: str = "",
+              basis: str = "") -> tuple[list[tuple[str, str | None]], str, str]:
+    """The summary rows for a partition job: both energies, the gap, and logP."""
+    octanol = orca_parser.parse_thermochemistry(octanol_text)
+    water = orca_parser.parse_thermochemistry(water_text)
+    result = logp_from_gibbs(octanol.gibbs, water.gibbs)
+    rows: list[tuple[str, str | None]] = [
+        ("Gibbs energy, 1-octanol",
+         None if result.g_octanol is None else f"{result.g_octanol:.8f} Eh"),
+        ("Gibbs energy, water",
+         None if result.g_water is None else f"{result.g_water:.8f} Eh"),
+    ]
+    block = ""
+    if result.logp is None:
+        rows.append(("Transfer dG (octanol - water)", None))
+        rows.append(("logP (computed estimate)", None))
+        rows.append(("Why no logP", result.reason))
+    else:
+        rows.append((
+            "Transfer dG (octanol - water)",
+            f"{result.delta_eh:+.8f} Eh = {result.delta_kcal:+.4f} kcal/mol",
+        ))
+        rows.append(("logP (computed estimate)", f"{result.logp:+.2f}"))
+        level = f"{method}/{basis} " if method or basis else ""
+        rows.append((
+            "What it rests on",
+            f"SMD solvation, {level}Opt NumFreq D4, "
+            f"{LOGP_TEMPERATURE_K:.2f} K, 2.303RT = {LOGP_2_303_RT} kcal/mol. "
+            "A computed estimate, not a measured partition coefficient.",
+        ))
+        block = "\n".join(
+            [
+                f"Gibbs energy, 1-octanol   {result.g_octanol:18.8f} Eh",
+                f"Gibbs energy, water       {result.g_water:18.8f} Eh",
+                f"dG = G(octanol) - G(water) = {result.delta_eh:+.8f} Eh",
+                f"   = {result.delta_eh:+.8f} x {LOGP_KCAL_PER_EH} "
+                f"= {result.delta_kcal:+.4f} kcal/mol",
+                f"logP = -dG / (2.303 RT) = -({result.delta_kcal:+.4f}) / "
+                f"{LOGP_2_303_RT} = {result.logp:+.2f}",
+                f"T = {LOGP_TEMPERATURE_K:.2f} K",
+            ]
+        )
+    return rows, block, "The arithmetic, from the two runs"
 
 
 def job_rows(key: str, text: str) -> tuple[list[tuple[str, str | None]], str, str]:

@@ -1,4 +1,4 @@
-# ORCA Workbench 1.8.17
+# ORCA Workbench 1.8.18
 
 One file. Double-click `ORCAWorkbench.exe`. No Python needed.
 
@@ -36,6 +36,31 @@ A single window for running ORCA 7 jobs on a molecule you already have as an
   the input, and after a job the coordinates ORCA reports are sent over.
 - The window is bold throughout, and it opens at a size that fits the screen it
   launches on, remembering the size and place you leave it at.
+
+## New in 1.8.18: octanol/water logP, from two SMD runs
+
+One job type runs the molecule twice, optimised with its frequencies in
+1-octanol and then in water, both with SMD, and computes logP from the two Gibbs
+energies:
+
+```
+! B3LYP def2-SVP Opt NumFreq D4
+
+%cpcm
+  smd true
+  smdSolvent "1-octanol"
+end
+```
+
+Both inputs are written from one snapshot of the form when Run is pressed, so
+the second run cannot pick up a change made while the first one was going.
+
+logP = -dG / (2.303 RT), dG = G(1-octanol) - G(water), 627.5095 kcal/mol per
+Hartree, 2.303RT = 1.3643 kcal/mol at 298.15 K. The summary shows both Gibbs
+energies, the transfer free energy and logP, with the arithmetic underneath, and
+says it is a computed estimate from SMD solvation, not a measured partition
+coefficient. It shows no number when either run did not finish with
+thermochemistry, or when the two inputs disagree on method, basis or geometry.
 
 ## New in 1.8.17: his portrait on the About page
 

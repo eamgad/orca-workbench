@@ -276,6 +276,7 @@ the file when a needed field is empty rather than writing half an input:
 | ESD Phosphorescence | how many states, the ground-state and the T1 Hessian files, and the Herzberg-Teller part |
 | ESD ISC | the two Hessian files, the energy gap in cm**-1 and the SOC matrix element as real and imaginary parts in atomic units |
 | ONIOM2 | the high-level atoms, ticked in the QM column of the table; the low-level method; and the charge and multiplicity of the whole system |
+| Octanol/water logP | nothing extra: the two runs are written from the form's own settings, one per solvent |
 
 Each Hessian picker says which job type produces that file, in its placeholder
 and its tooltip: the ground-state Hessian comes from ESD: S0 Opt + Hess, the S1
@@ -298,6 +299,35 @@ Two things about provenance, kept in the window rather than in a changelog:
   **TDDFT Absorption** now reads that CD spectrum table and shows each state's
   R beside its oscillator strength. The window does not turn R into a specific
   rotation: that would be a number ORCA never computed.
+
+### Octanol/water logP (SMD)
+
+One job type, two runs. The molecule is optimised and its frequencies taken in
+1-octanol, then the same in water, both with SMD, and the number is the
+difference of the two Gibbs energies ORCA prints. The inputs are the method and
+basis on the form plus his own keywords:
+
+```
+! B3LYP def2-SVP Opt NumFreq D4
+
+%cpcm
+  smd true
+  smdSolvent "1-octanol"
+end
+```
+
+and the same with `"water"`. Both files are written from one snapshot of the
+form when Run is pressed, so the second run cannot pick up a change made while
+the first one was going; the input pane shows both and is not editable for this
+job type.
+
+logP = -dG / (2.303 RT), with dG = G(1-octanol) - G(water), 627.5095 kcal/mol per
+Hartree and 2.303RT = 1.3643 kcal/mol at 298.15 K. The summary shows both Gibbs
+energies, the transfer free energy in Eh and kcal/mol, logP, and the arithmetic
+underneath, labelled as a computed estimate from SMD solvation and not a
+measured partition coefficient. It refuses to show a number when either run did
+not finish with thermochemistry, or when the two inputs disagree on method,
+basis or geometry.
 
 ### Multiscale QM/XTB (ONIOM2)
 

@@ -203,6 +203,46 @@ class NmrTests(unittest.TestCase):
         self.assertIn("C0", block)
 
 
+class LogpTests(unittest.TestCase):
+    """logP from the two Gibbs energies, with the arithmetic checked by hand."""
+
+    def test_a_molecule_that_prefers_octanol_has_a_positive_logp(self):
+        result = results.logp_from_gibbs(-400.10000000, -400.09800000)
+        # dG = -0.002 Eh = -1.2550 kcal/mol, so logP = +0.92
+        self.assertAlmostEqual(result.delta_eh, -0.002, places=9)
+        self.assertAlmostEqual(result.delta_kcal, -1.255019, places=5)
+        self.assertAlmostEqual(result.logp, 0.919899, places=5)
+
+    def test_a_molecule_that_prefers_water_has_a_negative_logp(self):
+        result = results.logp_from_gibbs(-400.09800000, -400.10000000)
+        self.assertAlmostEqual(result.logp, -0.919899, places=5)
+
+    def test_the_constants_are_the_ones_on_screen(self):
+        self.assertEqual(results.LOGP_KCAL_PER_EH, 627.5095)
+        self.assertEqual(results.LOGP_2_303_RT, 1.3643)
+        self.assertEqual(results.LOGP_TEMPERATURE_K, 298.15)
+
+    def test_a_missing_gibbs_is_not_reported_and_says_why(self):
+        result = results.logp_from_gibbs(-400.1, None)
+        self.assertIsNone(result.logp)
+        self.assertIn("water run", result.reason)
+
+    def test_the_rows_show_both_energies_the_gap_and_the_arithmetic(self):
+        octanol = "Final Gibbs free energy         ...    -400.10000000 Eh\n"
+        water = "Final Gibbs free energy         ...    -400.09800000 Eh\n"
+        rows, block, label = results.logp_rows(octanol, water, "B3LYP", "def2-SVP")
+        values = dict(rows)
+        self.assertEqual(values["Gibbs energy, 1-octanol"], "-400.10000000 Eh")
+        self.assertEqual(values["Gibbs energy, water"], "-400.09800000 Eh")
+        self.assertIn("-0.00200000 Eh", values["Transfer dG (octanol - water)"])
+        self.assertIn("-1.2550 kcal/mol", values["Transfer dG (octanol - water)"])
+        self.assertEqual(values["logP (computed estimate)"], "+0.92")
+        self.assertIn("not a measured", values["What it rests on"])
+        self.assertIn("627.5095", block)
+        self.assertIn("1.3643", block)
+        self.assertIn("298.15", block)
+
+
 class TddftTests(unittest.TestCase):
     def test_manual_absorption_table(self):
         states = orca_parser.parse_tddft_states(TDDFT_EXAMPLE)
