@@ -124,6 +124,26 @@ def job_rows(key: str, text: str) -> tuple[list[tuple[str, str | None]], str, st
 
     if key in TDDFT_JOBS:
         states = orca_parser.parse_tddft_states(text)
+        # The CD spectrum is the table ORCA prints beside the absorption one,
+        # and its R column is the rotatory strength of each transition. It is
+        # not an optical rotation, and the window never presents it as one.
+        cd = orca_parser.parse_cd_spectrum(text)
+
+        def rotatory_for(wavelength_nm: float) -> float | None:
+            """The R of the CD row at this wavelength, when there is one.
+
+            The two tables list the same transitions, and their wavelengths
+            agree to the printed precision; anything further apart is a
+            different transition and is left alone.
+            """
+            best = None
+            for row in cd or []:
+                if abs(row.wavelength_nm - wavelength_nm) <= 0.6:
+                    if best is None or abs(row.wavelength_nm - wavelength_nm) < abs(
+                        best.wavelength_nm - wavelength_nm
+                    ):
+                        best = row
+            return None if best is None else best.rotatory
         if states is None:
             rows.append(("Excited states", None))
         else:
@@ -137,9 +157,25 @@ def job_rows(key: str, text: str) -> tuple[list[tuple[str, str | None]], str, st
             geometry = "\n".join(
                 f"state {state.state:>3d}  {state.energy_cm:10.1f} cm**-1"
                 f"  {state.wavelength_nm:8.1f} nm  f = {state.fosc:.6f}"
+                + (
+                    f"  R = {rotatory_for(state.wavelength_nm):.5f}"
+                    if rotatory_for(state.wavelength_nm) is not None else ""
+                )
                 for state in states
             )
             block_label = "Absorption table"
+        if cd is None:
+            rows.append(("Rotatory strengths", None))
+        else:
+            largest = max(cd, key=lambda row: abs(row.rotatory))
+            rows.append(("Rotatory strengths", f"{len(cd)} in the CD spectrum"))
+            rows.append((
+                "Largest |R|",
+                f"{largest.transition}: R = {largest.rotatory:.5f} "
+                f"(1e-40 cgs) at {largest.wavelength_nm:.1f} nm",
+            ))
+            if geometry:
+                block_label = "Absorption table, with R from the CD spectrum"
 
     esd = orca_parser.parse_esd(text)
     if esd.rate is not None or esd.spectrum is not None:

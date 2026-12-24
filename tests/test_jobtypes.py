@@ -16,6 +16,7 @@ if ROOT not in sys.path:
 from orca_workbench.geometry import Atom  # noqa: E402
 from orca_workbench.jobtypes import (  # noqa: E402
     JOB_TYPES,
+    MULTISCALE_LEVELS,
     NOT_GROUNDED,
     READY,
     JobOptions,
@@ -23,6 +24,7 @@ from orca_workbench.jobtypes import (  # noqa: E402
     input_text,
     job_type,
     keyword_line,
+    qm_atom_expression,
 )
 from orca_workbench.orca_input import InputError  # noqa: E402
 
@@ -55,7 +57,7 @@ class BlockOrderTests(unittest.TestCase):
             options.socme_im = "1.45e-5"
             options.dele = "2500"
         if key == "oniom2":
-            options.qm_atoms = "{0:3}"
+            options.qm_atoms = [0, 1]
         return options
 
     def nmr_input(self) -> str:
@@ -236,12 +238,27 @@ class BlockTests(unittest.TestCase):
         blocks = blocks_for(job_type("nmr"), JobOptions(nuclei=["13 C { shift }"]))
         self.assertIn("  Nuclei = 13 C { shift }", blocks)
 
-    def test_every_job_type_now_writes_input(self):
-        """Nothing is greyed any more: each type has a keyword and a source."""
+    def test_every_job_type_says_where_it_comes_from(self):
+        """Each entry names its manual section, and any that cannot be written
+        says why rather than pretending to be ready."""
         for job in JOB_TYPES:
-            self.assertEqual(job.status, "ready", job.label)
             self.assertTrue(job.source, job.label)
-        self.assertEqual(len(JOB_TYPES), 25)
+            if job.status == "ready":
+                self.assertEqual(job.reason, "", job.label)
+            else:
+                self.assertEqual(job.status, "not-grounded", job.label)
+                self.assertTrue(job.reason, job.label)
+        self.assertEqual(len(JOB_TYPES), 26)
+
+    def test_optical_rotation_is_listed_and_refused(self):
+        """ORCA 7 has no optical rotation, so the window will not write one."""
+        job = job_type("optical_rotation")
+        self.assertEqual(job.label, "Optical Rotation / ORD")
+        self.assertEqual(job.status, NOT_GROUNDED)
+        self.assertIn("no optical-rotation", job.reason)
+        with self.assertRaises(InputError) as caught:
+            input_text(job, "B3LYP", "def2-SVP", "", 0, 1, WATER, JobOptions())
+        self.assertIn("ORCA 7 cannot compute optical rotation", str(caught.exception))
 
     def test_the_unrelaxed_scan_carries_its_provenance(self):
         note = job_type("unrelaxed_scan").note
@@ -287,18 +304,28 @@ class BlockTests(unittest.TestCase):
             blocks_for(job_type("oniom2"), JobOptions())
         self.assertIn("high-level atoms", str(caught.exception))
 
-    def test_oniom2_refuses_a_layer_that_is_not_in_braces(self):
+    def test_oniom2_refuses_an_atom_the_geometry_does_not_have(self):
         with self.assertRaises(InputError) as caught:
-            blocks_for(job_type("oniom2"), JobOptions(qm_atoms="0:3"))
-        self.assertIn("braces", str(caught.exception))
+            blocks_for(
+                job_type("oniom2"), JobOptions(qm_atoms=[0, 1, 7]), atom_count=3
+            )
+        self.assertIn("atom 8", str(caught.exception))
 
     def test_oniom2_custom_low_level_needs_its_keywords(self):
         with self.assertRaises(InputError) as caught:
             blocks_for(
                 job_type("oniom2"),
-                JobOptions(qm_atoms="{0:3}", oniom_low_level="custom"),
+                JobOptions(qm_atoms=[0, 1, 2, 3], oniom_low_level="custom"),
             )
         self.assertIn("low-level method", str(caught.exception))
+
+    def test_oniom2_refuses_a_low_level_that_is_not_in_the_table(self):
+        with self.assertRaises(InputError) as caught:
+            blocks_for(
+                job_type("oniom2"),
+                JobOptions(qm_atoms=[0], oniom_low_level="MNDO"),
+            )
+        self.assertIn("low level", str(caught.exception))
 
 
 class FrequencyKeywordTests(unittest.TestCase):
@@ -422,25 +449,62 @@ class NewJobTypeInputTests(unittest.TestCase):
 
     def test_oniom2_with_xtb(self):
         text = self.text_for(
-            "oniom2", JobOptions(qm_atoms="{0:3}"), method="BP86", basis="def2-TZVP",
-            extra="def2/J",
+            "oniom2", JobOptions(qm_atoms=[0, 1]), method="BP86",
+            basis="def2-TZVP", extra="def2/J",
         )
         self.assertTrue(text.startswith("! QM/XTB BP86 def2-TZVP def2/J"))
-        self.assertIn("QMAtoms {0:3} end", text)
+        self.assertIn("QMAtoms {0:1} end", text)
         self.assertIn("Charge_Total 0", text)
         self.assertIn("Mult_Total 1", text)
 
     def test_oniom2_with_a_custom_low_level(self):
         text = self.text_for(
             "oniom2",
-            JobOptions(qm_atoms="{2:3} {6:13}", oniom_low_level="custom",
-                       oniom_custom_method="PBE D3BJ DEF2-SVP", total_charge=1,
+            JobOptions(qm_atoms=[0, 1], oniom_low_level="custom",
+                       oniom_custom_method="PBE D3BJ",
+                       oniom_custom_basis="def2-SVP def2/J", total_charge=1,
                        total_multiplicity=2),
         )
         self.assertTrue(text.startswith("! QM/QM2"))
-        self.assertIn('QM2CustomMethod "PBE D3BJ DEF2-SVP"', text)
+        self.assertIn('QM2CustomMethod "PBE D3BJ"', text)
+        self.assertIn('QM2CustomBasis "def2-SVP def2/J"', text)
         self.assertIn("Charge_Total 1", text)
         self.assertIn("Mult_Total 2", text)
+
+    def test_the_linked_partition_runs_any_job_type(self):
+        """The partition and the run type are independent in ORCA: 6.2.3's own
+        example runs a NEB on a QM/XTB potential."""
+        text = self.text_for(
+            "optimization", JobOptions(multiscale=True, qm_atoms=[0, 1])
+        )
+        self.assertTrue(text.startswith("! QM/XTB B3LYP def2-SVP Opt"))
+        self.assertIn("QMAtoms {0:1} end", text)
+
+    def test_a_linked_partition_leaves_a_plain_job_alone(self):
+        text = self.text_for("optimization")
+        self.assertTrue(text.startswith("! B3LYP def2-SVP Opt"))
+        self.assertNotIn("%qmmm", text)
+
+    def test_every_low_level_writes_its_own_run_type(self):
+        for key, run_type, _ in MULTISCALE_LEVELS:
+            options = JobOptions(qm_atoms=[0], oniom_low_level=key)
+            if key == "custom":
+                options.oniom_custom_method = "PBE D3BJ"
+            text = self.text_for("oniom2", options)
+            self.assertTrue(
+                text.startswith(f"! {run_type} "), f"{key}: {text.splitlines()[0]}"
+            )
+
+    def test_a_contiguous_layer_is_written_as_a_range(self):
+        text = self.text_for("oniom2", JobOptions(qm_atoms=[2, 0, 1]))
+        self.assertIn("QMAtoms {0:2} end", text)
+
+    def test_a_scattered_layer_is_written_as_a_list(self):
+        # 6.2.1 writes a scattered layer as a list of atoms, "{0 1 2 27 28}";
+        # consecutive atoms are folded into the inclusive range 6.2.3 uses.
+        self.assertEqual(qm_atom_expression([2, 3, 6, 7, 8]), "{2:3 6:8}")
+        self.assertEqual(qm_atom_expression([0, 1, 2, 27, 28]), "{0:2 27:28}")
+        self.assertEqual(qm_atom_expression([4]), "{4}")
 
 
 class WholeInputTests(unittest.TestCase):

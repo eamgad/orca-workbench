@@ -157,11 +157,58 @@ JOB_TYPES: tuple[JobType, ...] = (
         source="5.6.4 ESD Intersystem Crossing",
     ),
     JobType(
-        "oniom2", "Multiscale QM/XTB (ONIOM2)", ("QM/XTB",),
+        # The multiscale partition is not a run type of its own: the manual's
+        # own example is "!QM/XTB BP86 def2-TZVP def2/J" with a normal run type
+        # after it ("!Fast-NEB-TS NumFreq"), so the partition is a switch over
+        # whichever job type is chosen. This entry is the single point on that
+        # potential, and the switch is on for it.
+        "oniom2", "Multiscale QM/XTB (ONIOM2)", (),
         needs=("qm_atoms", "oniom_level", "oniom_totals"),
         source="6.2.3 Subtractive QM/QM2 Method (ONIOM2)",
+        note=(
+            "The high-level atoms are the ones ticked in the QM column of the "
+            "geometry table; everything else is left to the low level. The "
+            "partition is linked to the job, not to this entry: tick Multiscale "
+            "on any other job type to run that job on the same potential, for "
+            "example Opt or NumFreq."
+        ),
+    ),
+    JobType(
+        "optical_rotation", "Optical Rotation / ORD", (),
+        status=NOT_GROUNDED,
+        reason=(
+            "ORCA 7 cannot compute optical rotation or an ORD curve: the "
+            "manual's electrical-properties block (5.21), its TD-DFT chapter "
+            "(5.7) and the manual's own index name no optical-rotation, specific-"
+            "rotation or ORD keyword, and its tutorials cover ECD and VCD only. "
+            "What ORCA does print is the rotatory strength of every TD-DFT "
+            "transition, and TDDFT Absorption shows those."
+        ),
+        source="5.7 Excited States via RPA, CIS, TD-DFT (the CD spectrum it prints)",
     ),
 )
+
+# ORCA 7.0, section 6.2.2.1 and Table 6.8, "Options for QM2 for QM/QM2 and
+# QM/QM2/MM methods available via simple keywords": the low-level method is
+# carried by the run type itself, and the custom pair is QM/QM2 with the method
+# and basis named in the %qmmm block.
+MULTISCALE_LEVELS: tuple[tuple[str, str, str], ...] = (
+    # key, the run type it writes, the words the form shows
+    ("xtb", "QM/XTB", "XTB2 (GFN2-xTB)"),
+    ("xtb1", "QM/XTB1", "XTB1 (GFN1-xTB)"),
+    ("xtb0", "QM/XTB0", "XTB0 (GFN0-xTB)"),
+    ("gxtb", "QM/g-XTB", "g-XTB"),
+    ("gfnff", "QM/GFN-FF", "GFN-FF"),
+    ("hf3c", "QM/HF-3C", "HF-3c"),
+    ("pbeh3c", "QM/PBEH-3C", "PBEh-3c"),
+    ("r2scan3c", "QM/R2SCAN-3C", "r2SCAN-3c"),
+    ("pm3", "QM/PM3", "PM3"),
+    ("am1", "QM/AM1", "AM1"),
+    ("custom", "QM/QM2", "another method (QM/QM2)"),
+)
+
+MULTISCALE_RUN_TYPES = {key: run_type for key, run_type, _ in MULTISCALE_LEVELS}
+MULTISCALE_LABELS = {key: label for key, _, label in MULTISCALE_LEVELS}
 
 BY_KEY = {job.key: job for job in JOB_TYPES}
 
@@ -173,7 +220,7 @@ NEEDS_TEXT = {
     "roots": "how many excited states to compute",
     "excited_root": "which excited state to optimise (1 = S1)",
     "nuclei": "which nuclei to shield, for example 'all H { shift }'",
-    "qm_atoms": "the high-level atoms, for example '{0:3}'",
+    "qm_atoms": "the high-level atoms, ticked in the QM column of the table",
     "oniom_level": "the low-level method for the rest of the system",
     "oniom_totals": "the charge and multiplicity of the whole system",
     "gs_hessian": "the ground-state Hessian file",
@@ -197,10 +244,12 @@ class JobOptions:
     excited_root: int = 1
     nuclei: list[str] = field(default_factory=lambda: ["all H { shift }", "all C { shift }"])
     hessian: bool = True
-    # ONIOM2
-    qm_atoms: str = ""
-    oniom_low_level: str = "XTB"
+    # ONIOM2: the partition, and whether this job runs on it
+    multiscale: bool = False
+    qm_atoms: list[int] = field(default_factory=list)
+    oniom_low_level: str = "xtb"
     oniom_custom_method: str = ""
+    oniom_custom_basis: str = ""
     total_charge: int = 0
     total_multiplicity: int = 1
     # ESD
@@ -222,20 +271,34 @@ def job_type(key: str) -> JobType:
         raise InputError(f"Unknown job type {key!r}.") from error
 
 
+def multiscale_on(job: JobType, options: "JobOptions | None" = None) -> bool:
+    """True when this job runs on a QM/XTB (ONIOM2) multiscale potential."""
+    options = options or JobOptions()
+    return job.key == "oniom2" or bool(options.multiscale)
+
+
+def _multiscale_run_type(options: JobOptions) -> str:
+    """The run type for the chosen low level, from the manual's Table 6.8."""
+    run_type = MULTISCALE_RUN_TYPES.get(options.oniom_low_level or "xtb")
+    if run_type is None:
+        raise InputError(
+            "The low level of a multiscale job has to be one of "
+            + ", ".join(MULTISCALE_RUN_TYPES)
+            + f", not {options.oniom_low_level!r}."
+        )
+    return run_type
+
+
 def keyword_line(job: JobType, method: str, basis: str, extra: str = "",
                  options: "JobOptions | None" = None) -> str:
     """The ! line for a job type, without the coordinates."""
-    if job.key == "oniom2":
-        # ONIOM2 names its run type first, then the high-level method and
-        # basis: "!QM/XTB BP86 def2-TZVP def2/J" or "!QM/QM2 <method> <basis>".
-        options = options or JobOptions()
-        run_type = "QM/QM2" if options.oniom_low_level == "custom" else "QM/XTB"
-        parts = [run_type, method.strip(), basis.strip()]
-        tail = " ".join(extra.split())
-        if tail:
-            parts.append(tail)
-        return "! " + " ".join(part for part in parts if part)
+    options = options or JobOptions()
     parts = [method.strip(), basis.strip()]
+    if multiscale_on(job, options):
+        # 6.2.3: the run type comes first, then the high-level method and
+        # basis, then whatever else the job type asks for:
+        # "!QM/XTB BP86 def2-TZVP def2/J Fast-NEB-TS NumFreq".
+        parts.insert(0, _multiscale_run_type(options))
     parts.extend(job.keywords)
     tail = " ".join(extra.split())
     if tail:
@@ -303,26 +366,61 @@ def _quoted(path: str, what: str) -> str:
     return '"' + name.replace('"', "") + '"'
 
 
-def _qmmm_block(options: JobOptions) -> list[str]:
-    atoms = " ".join((options.qm_atoms or "").split())
-    if not atoms:
+def qm_atom_expression(indices, atom_count: int = 0) -> str:
+    """The brace expression QMAtoms takes, from the marked atoms.
+
+    6.2.3 writes it as a list of atoms or of inclusive ranges, counting from
+    zero: "{0:3}" is atoms 0 to 3, and "{0 1 2 27 28}" is the list form the
+    additive example uses. Consecutive atoms are folded into a range so the
+    line stays readable; both forms are the manual's own.
+    """
+    values = sorted({int(index) for index in indices})
+    if not values:
         raise InputError(
-            "ONIOM2 needs the high-level atoms, for example '{0:3}' or "
-            "'{2:3} {6:13}' (atom indices counting from zero)."
+            "ONIOM2 needs the high-level atoms. Tick them in the QM column of "
+            "the geometry table; everything left unticked is treated at the "
+            "low level."
         )
-    if "{" not in atoms or "}" not in atoms:
+    if values[0] < 0:
         raise InputError(
-            "The high-level atoms are written in braces, for example '{0:3}'."
+            f"A QM layer cannot name atom {values[0] + 1}: atoms count from 1 "
+            "in the table."
         )
+    if atom_count and values[-1] >= atom_count:
+        raise InputError(
+            f"The QM layer names atom {values[-1] + 1}, and the geometry has "
+            f"{atom_count} atom(s)."
+        )
+    runs: list[tuple[int, int]] = []
+    start = previous = values[0]
+    for value in values[1:]:
+        if value == previous + 1:
+            previous = value
+            continue
+        runs.append((start, previous))
+        start = previous = value
+    runs.append((start, previous))
+    written = [str(a) if a == b else f"{a}:{b}" for a, b in runs]
+    return "{" + " ".join(written) + "}"
+
+
+def _qmmm_block(options: JobOptions, atom_count: int = 0) -> list[str]:
+    _multiscale_run_type(options)
+    atoms = qm_atom_expression(options.qm_atoms, atom_count)
     lines = ["%qmmm", f"  QMAtoms {atoms} end"]
     if options.oniom_low_level == "custom":
+        # 6.2.2.1: the method and the basis are separate keywords, each in
+        # quotes; the basis may carry its auxiliary ("def2-SVP def2/J").
         method = " ".join((options.oniom_custom_method or "").split())
         if not method:
             raise InputError(
-                "A custom low-level method needs its keywords, for example "
-                "'PBE D3BJ DEF2-SVP'."
+                "A custom low-level method needs its method keywords, for "
+                "example 'PBE D3BJ'."
             )
         lines.append(f'  QM2CustomMethod "{method}"')
+        basis = " ".join((options.oniom_custom_basis or "").split())
+        if basis:
+            lines.append(f'  QM2CustomBasis "{basis}"')
     lines.append(f"  Charge_Total {int(options.total_charge)}")
     lines.append(f"  Mult_Total {int(options.total_multiplicity)}")
     lines.append("end")
@@ -406,7 +504,8 @@ def _eprnmr_block(options: JobOptions) -> list[str]:
     return lines
 
 
-def blocks_for(job: JobType, options: JobOptions | None = None) -> list[str]:
+def blocks_for(job: JobType, options: JobOptions | None = None,
+               atom_count: int = 0) -> list[str]:
     """The %blocks a job type needs, in order, or [] for none."""
     if job.status == NOT_GROUNDED:
         raise InputError(f"{job.label} is not available yet: {job.reason}")
@@ -421,8 +520,8 @@ def blocks_for(job: JobType, options: JobOptions | None = None) -> list[str]:
         lines.extend(_irc_block(options))
     if "roots" in job.needs:
         lines.extend(_tddft_block(job, options))
-    if "qm_atoms" in job.needs:
-        lines.extend(_qmmm_block(options))
+    if multiscale_on(job, options):
+        lines.extend(_qmmm_block(options, atom_count))
     if any(name.endswith("hessian") and name != "hessian" for name in job.needs) \
             or "socme" in job.needs:
         lines.extend(_esd_block(job, options))
@@ -485,7 +584,7 @@ def input_text(job: JobType, method: str, basis: str, extra: str, charge: int,
     if not atoms:
         raise InputError("There is no geometry loaded, so there is nothing to run.")
     check_frequency_keywords(job, extra)
-    before, after = split_blocks(blocks_for(job, options))
+    before, after = split_blocks(blocks_for(job, options, len(atoms)))
     lines = [keyword_line(job, method, basis, extra, options)]
     if before:
         lines.append("")

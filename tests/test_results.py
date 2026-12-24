@@ -152,6 +152,22 @@ State   Energy    Wavelength   fosc         T2          TX        TY        TZ
    3   26309.7    380.1   1.402883697    17.55424    2.84893    3.07209   -0.01073
 """
 
+# ORCA's CD spectrum table, which it prints beside the absorption table. The
+# first row is the one the ORCA 6.0 manual prints for its MR-CI example; the
+# second is written in the same column layout, so the parser is tested on a
+# layer that is not symmetry-forbidden:
+# https://www.faccts.de/docs/orca/6.0/manual/contents/typical/mrci.html
+CD_EXAMPLE = """-----------------------------------------------------------------------------
+                     CD SPECTRUM VIA TRANSITION ELECTRIC DIPOLE MOMENTS
+-----------------------------------------------------------------------------
+Transition      Energy     Energy  Wavelength    R        MX       MY       MZ
+                  (eV)      (cm-1)      (nm)  (1e40*cgs)  (au)     (au)     (au)
+-----------------------------------------------------------------------------
+0-1A1 -> 0-1A2  4.040866  32591.8   306.8   -0.00000  -0.00000 -0.00000  0.59348
+0-1A1 -> 1-1B2  5.123456  41325.0   242.0   12.34567   0.10000  0.20000 -0.30000
+-----------------------------------------------------------------------------
+"""
+
 # The end of an ESD(FLUOR) run, from the ORCA 6.0 manual, "Rates and Examples":
 # https://www.faccts.de/docs/orca/6.0/manual/contents/typical/esd.html
 ESD_EXAMPLE = """Calculating correlation function: ...done
@@ -199,6 +215,41 @@ class TddftTests(unittest.TestCase):
 
     def test_no_absorption_table(self):
         self.assertIsNone(orca_parser.parse_tddft_states("! SP\n"))
+
+    def test_cd_table_is_read(self):
+        rows = orca_parser.parse_cd_spectrum(CD_EXAMPLE)
+        self.assertIsNotNone(rows)
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(rows[1].transition, "0-1A1 -> 1-1B2")
+        self.assertAlmostEqual(rows[1].energy_ev, 5.123456)
+        self.assertAlmostEqual(rows[1].energy_cm, 41325.0)
+        self.assertAlmostEqual(rows[1].wavelength_nm, 242.0)
+        self.assertAlmostEqual(rows[1].rotatory, 12.34567)
+
+    def test_no_cd_table(self):
+        self.assertIsNone(orca_parser.parse_cd_spectrum(TDDFT_EXAMPLE))
+
+    def test_tddft_without_a_cd_table_says_not_reported(self):
+        rows, _, _ = results.job_rows("tddft_absorption", TDDFT_EXAMPLE)
+        self.assertIsNone(dict(rows)["Rotatory strengths"])
+
+    def test_tddft_with_a_cd_table_reports_the_rotatory_strengths(self):
+        rows, block, label = results.job_rows(
+            "tddft_absorption", TDDFT_EXAMPLE + CD_EXAMPLE
+        )
+        values = dict(rows)
+        self.assertEqual(values["Rotatory strengths"], "2 in the CD spectrum")
+        self.assertIn("12.34567", values["Largest |R|"])
+        self.assertIn("242.0 nm", values["Largest |R|"])
+        self.assertIn("CD spectrum", label)
+
+    def test_a_cd_row_lands_on_the_state_it_belongs_to(self):
+        # The two tables print the same transitions, so a row at the same
+        # wavelength carries its R into the listing of that state.
+        cd = CD_EXAMPLE.replace("306.8", "589.5").replace("242.0", "388.3")
+        rows, block, _ = results.job_rows("tddft_absorption", TDDFT_EXAMPLE + cd)
+        self.assertIn("589.5 nm  f = 0.000084  R = -0.00000", block)
+        self.assertIn("388.3 nm  f = 1.245683  R = 12.34567", block)
 
     def test_job_rows_for_tddft(self):
         rows, block, label = results.job_rows("tddft_absorption", TDDFT_EXAMPLE)

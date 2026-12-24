@@ -1,4 +1,4 @@
-# ORCA Workbench 1.8.14
+# ORCA Workbench 1.8.15
 
 One file. Double-click `ORCAWorkbench.exe`. No Python needed.
 
@@ -12,7 +12,7 @@ A single window for running ORCA 7 jobs on a molecule you already have as an
 
 - Open or paste a geometry: .xyz, .mol and .sdf all work, and the atoms and
   coordinates appear in a table.
-- Pick a job type from the list of 25, set method, basis, charge, multiplicity
+- Pick a job type from the list of 26, set method, basis, charge, multiplicity
   and any extra keywords. The ORCA input pane shows the exact file that will be
   written, `%`-blocks included, and you can type in it: what is there is what
   runs.
@@ -36,6 +36,44 @@ A single window for running ORCA 7 jobs on a molecule you already have as an
   the input, and after a job the coordinates ORCA reports are sent over.
 - The window is bold throughout, and it opens at a size that fits the screen it
   launches on, remembering the size and place you leave it at.
+
+## New in 1.8.15: the multiscale layer you tick, and what ORCA can and cannot do about optical rotation
+
+**Multiscale QM/XTB (ONIOM2), linked to the job.** The last column of the
+geometry table is `QM`: tick the atoms ORCA should treat at the high level, and
+everything left unticked goes to the low level. `All` and `None` beside the
+switch mark the whole system or clear it. Consecutive atoms are written as the
+manual's inclusive range (`{0:3}`), scattered ones as its list (`{0:2 27:28}`),
+and a new geometry starts with nothing marked.
+
+The partition belongs to the system rather than to a run type, so it is a switch
+over whichever job type you picked: ORCA's own example (6.2.3) runs a NEB on a
+QM/XTB potential. Tick it on Optimization and the input is `! QM/XTB B3LYP
+def2-SVP Opt` with the `%qmmm` block; the "Multiscale QM/XTB (ONIOM2)" entry in
+the list is the single point on that potential and turns the switch on for you.
+
+The low level is the manual's Table 6.8: XTB2 (GFN2-xTB), XTB1, XTB0, g-XTB,
+GFN-FF, HF-3c, PBEh-3c, r2SCAN-3C, PM3 and AM1, each carrying its own run type,
+or "another method" for `! QM/QM2` with `QM2CustomMethod "PBE D3BJ"` and
+`QM2CustomBasis "def2-SVP def2/J"` as the two separate keywords 6.2.2.1 names.
+The charge and multiplicity on the form are the QM region's, as 6.2.3.1 says;
+the row under the switch is the whole system's (`Charge_Total`, `Mult_Total`).
+The job refuses to be written without a layer, with an atom the geometry does
+not have, or with a low level that is not one of the manual's.
+
+![the multiscale job, with its layer ticked in the table](screenshot_multiscale.png)
+
+**Optical Rotation / ORD is greyed, with the reason under it.** ORCA 7 cannot
+compute optical rotation or an ORD curve: its electrical-properties block (5.21),
+its TD-DFT chapter (5.7) and the manual's own index name no optical-rotation,
+specific-rotation or ORD keyword, and its tutorials cover ECD and VCD only. The
+window will not write an input that claims to compute one. What ORCA does print
+is the rotatory strength of every TD-DFT transition, so **TDDFT Absorption** now
+reads the CD spectrum table beside the absorption table and shows each state's R
+next to its oscillator strength, with the largest |R| in the summary. It does not
+convert R into a specific rotation.
+
+![the TDDFT summary with the rotatory strengths](screenshot_ord_results.png)
 
 ## New in 1.8.14: the structure in 3D, in this window
 
@@ -961,7 +999,7 @@ With no run loaded the five entries are disabled and the submenu says why. When
 the loaded run has no such section, the view says exactly that and names the job
 type that would produce it, rather than showing an empty table.
 
-## All 25 job types write input, but they are not equally proved
+## The job types that write input, and the one that cannot
 
 **Fifteen types are proved against the manual and exercised in the test suite**
 against a stand-in ORCA that prints what the manual documents:
@@ -985,7 +1023,10 @@ works:
   `ESD(PHOSP)`, with the Hessian files named in `%esd`.
 - **ESD Intersystem Crossing**: `ESD(ISC)` with two Hessian files, the energy
   gap (`DELE`) and the spin-orbit coupling matrix element.
-- **Multiscale QM/XTB (ONIOM2)**: `!QM/XTB` or `!QM/QM2` with a `%qmmm` block.
+- **Multiscale QM/XTB (ONIOM2)**: `!QM/XTB` (or the run type of the low level
+  you picked) with a `%qmmm` block whose `QMAtoms` is the layer you ticked in
+  the table. 6.2.2.1 and Table 6.8 are the source for the levels, 6.2.3 for the
+  block and the two charge pairs.
 
 **The ESD spectroscopy jobs need Hessian files first.** Absorption and
 fluorescence want the ground-state Hessian and the S1 Hessian; phosphorescence

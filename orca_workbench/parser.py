@@ -705,6 +705,14 @@ _RE_SHIELDING_ROW = re.compile(
 _RE_ABSORPTION_ROW = re.compile(
     r"^\s*(\d+)\s+(\d+\.\d+)\s+(\d+\.\d+)\s+(\d+\.\d+)\s+", re.M
 )
+# One CD spectrum row: "0-1A1 -> 0-1A2  4.040866  32591.8  306.8  -0.00000 ...".
+# The four numbers after the arrow are the energy in eV, the energy in cm**-1,
+# the wavelength in nm and the rotatory strength R.
+_RE_CD_ROW = re.compile(
+    r"^\s*(\S+)\s*->\s*(\S+)\s+"
+    r"(-?\d+\.\d+)\s+(-?\d+\.\d+)\s+(-?\d+\.\d+)\s+(-?\d+\.\d+)",
+    re.M,
+)
 _RE_ESD_RATE = re.compile(
     r"The calculated\s+(\w+)\s+rate constant is\s+(-?[\d.]+(?:[eE][-+]?\d+)?)\s+s-1"
 )
@@ -839,6 +847,21 @@ class ExcitedState:
 
 
 @dataclass(frozen=True)
+class CdTransition:
+    """One row of ORCA's CD spectrum: the rotatory strength of a transition.
+
+    ORCA prints R in 1e-40 cgs (esu**2 cm**2), the unit its own column header
+    names, and that is the number kept here.
+    """
+
+    transition: str
+    energy_ev: float
+    energy_cm: float
+    wavelength_nm: float
+    rotatory: float
+
+
+@dataclass(frozen=True)
 class EsdResult:
     kind: str | None
     rate: float | None
@@ -883,6 +906,35 @@ def parse_tddft_states(text: str) -> list[ExcitedState] | None:
             )
         )
     return states or None
+
+
+def parse_cd_spectrum(text: str) -> list[CdTransition] | None:
+    """ORCA's CD spectrum table: the rotatory strength of each transition.
+
+    The table is the one ORCA prints under "CD SPECTRUM VIA TRANSITION
+    ELECTRIC DIPOLE MOMENTS"; it is not an optical rotation, which ORCA does
+    not compute, but its R column is the quantity optical rotation is built
+    from. Returns None when the output has no such table.
+    """
+    start = text.find("CD SPECTRUM VIA TRANSITION ELECTRIC DIPOLE MOMENTS")
+    if start == -1:
+        return None
+    block = text[start:]
+    end = block.find("CD SPECTRUM VIA TRANSITION VELOCITY DIPOLE MOMENTS")
+    if end != -1:
+        block = block[:end]
+    rows = []
+    for match in _RE_CD_ROW.finditer(block):
+        rows.append(
+            CdTransition(
+                transition=f"{match.group(1)} -> {match.group(2)}",
+                energy_ev=float(match.group(3)),
+                energy_cm=float(match.group(4)),
+                wavelength_nm=float(match.group(5)),
+                rotatory=float(match.group(6)),
+            )
+        )
+    return rows or None
 
 
 def parse_esd(text: str) -> EsdResult:

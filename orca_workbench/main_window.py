@@ -58,7 +58,7 @@ from .molfiles import MolRecord, read_mol_file
 from .pdb import PdbModel, read_pdb_file
 from . import orca_inp
 from . import pubchem
-from .jobtypes import JOB_TYPES, NOT_GROUNDED, JobOptions, job_type
+from .jobtypes import JOB_TYPES, MULTISCALE_LEVELS, NOT_GROUNDED, JobOptions, job_type
 from . import descriptors as descriptors_module
 from . import stereo as stereo_module
 from .descriptors_view import DescriptorsDialog
@@ -91,7 +91,10 @@ from .results import job_rows as job_results
 from .summary import SummaryPanel
 from .structure_view import StructurePane
 
-COLUMNS = ("Element", "Z", "x", "y", "z")
+COLUMNS = ("Element", "Z", "x", "y", "z", "QM")
+# The multiscale QM layer: one tick per atom, which is what the %qmmm block's
+# QMAtoms line is built from.
+QM_COLUMN = len(COLUMNS) - 1
 
 SP_MediaPlay = QStyle.StandardPixmap.SP_MediaPlay
 SP_MediaStop = QStyle.StandardPixmap.SP_MediaStop
@@ -191,16 +194,48 @@ def _formula_text(symbols: list[str]) -> str:
 
 
 class AtomTableModel(QAbstractTableModel):
-    """The atoms of the loaded geometry, one row each."""
+    """The atoms of the loaded geometry, one row each.
+
+    The last column is the multiscale QM layer. It is a tick in the table he
+    already has rather than a text box of indices, so the layer is chosen by
+    looking at the atoms that go into it.
+    """
+
+    layer_changed = Signal()
 
     def __init__(self, atoms: list[Atom] | None = None, parent=None) -> None:
         super().__init__(parent)
         self._atoms: list[Atom] = list(atoms or [])
+        self._qm: set[int] = set()
 
     def set_atoms(self, atoms: list[Atom]) -> None:
         self.beginResetModel()
         self._atoms = list(atoms)
+        # A new geometry has no layer marked: the marks belonged to the atoms
+        # that were there before.
+        self._qm = set()
         self.endResetModel()
+        self.layer_changed.emit()
+
+    def qm_indices(self) -> list[int]:
+        return sorted(self._qm)
+
+    def set_qm(self, indices) -> None:
+        self._qm = {
+            int(index) for index in indices if 0 <= int(index) < len(self._atoms)
+        }
+        if self._atoms:
+            self.dataChanged.emit(
+                self.index(0, QM_COLUMN), self.index(len(self._atoms) - 1, QM_COLUMN),
+                [Qt.CheckStateRole],
+            )
+        self.layer_changed.emit()
+
+    def mark_all(self) -> None:
+        self.set_qm(range(len(self._atoms)))
+
+    def mark_none(self) -> None:
+        self.set_qm(())
 
     def rowCount(self, parent=QModelIndex()) -> int:
         return 0 if parent.isValid() else len(self._atoms)
@@ -208,11 +243,41 @@ class AtomTableModel(QAbstractTableModel):
     def columnCount(self, parent=QModelIndex()) -> int:
         return 0 if parent.isValid() else len(COLUMNS)
 
+    def flags(self, index: QModelIndex):
+        base = super().flags(index)
+        if index.isValid() and index.column() == QM_COLUMN:
+            return base | Qt.ItemIsUserCheckable
+        return base
+
+    def setData(self, index: QModelIndex, value, role=Qt.EditRole) -> bool:
+        if role != Qt.CheckStateRole or not index.isValid() \
+                or index.column() != QM_COLUMN:
+            return False
+        row = index.row()
+        if value == Qt.Checked:
+            self._qm.add(row)
+        else:
+            self._qm.discard(row)
+        self.dataChanged.emit(index, index, [Qt.CheckStateRole])
+        self.layer_changed.emit()
+        return True
+
     def data(self, index: QModelIndex, role=Qt.DisplayRole):
         if not index.isValid():
             return None
         atom = self._atoms[index.row()]
         column = index.column()
+        if column == QM_COLUMN:
+            if role == Qt.CheckStateRole:
+                return Qt.Checked if index.row() in self._qm else Qt.Unchecked
+            if role == Qt.ToolTipRole:
+                return (
+                    "Tick this atom into the QM layer; every atom left unticked "
+                    "is treated at the low level."
+                )
+            if role == Qt.TextAlignmentRole:
+                return int(Qt.AlignCenter)
+            return None
         if role == Qt.DisplayRole:
             if column == 0:
                 return atom.symbol
@@ -228,11 +293,14 @@ class AtomTableModel(QAbstractTableModel):
         return None
 
     def headerData(self, section: int, orientation, role=Qt.DisplayRole):
-        if role != Qt.DisplayRole:
-            return None
-        if orientation == Qt.Horizontal:
-            return COLUMNS[section]
-        return section + 1
+        if role == Qt.DisplayRole:
+            if orientation == Qt.Horizontal:
+                return COLUMNS[section]
+            return section + 1
+        if role == Qt.ToolTipRole and orientation == Qt.Horizontal \
+                and section == QM_COLUMN:
+            return "The multiscale QM layer: tick the atoms ORCA treats at the high level."
+        return None
 
 
 class MainWindow(QMainWindow):
@@ -287,6 +355,7 @@ class MainWindow(QMainWindow):
         self._connect_runner()
         self._connect_avogadro()
         self._restore_form()
+        self._update_job_fields()
         self._fresh_form = self.form_state()
         self._update_orca_label()
         self._refresh_preview()
@@ -373,6 +442,7 @@ class MainWindow(QMainWindow):
         header.setSectionResizeMode(1, QHeaderView.ResizeToContents)
         for column in (2, 3, 4):
             header.setSectionResizeMode(column, QHeaderView.Stretch)
+        header.setSectionResizeMode(QM_COLUMN, QHeaderView.ResizeToContents)
         header.setMinimumSectionSize(78)
         self.atoms_table.setMinimumWidth(400)
         self.atoms_table.setMinimumHeight(110)
@@ -502,31 +572,65 @@ class MainWindow(QMainWindow):
         self.hessian_check = QCheckBox("Calculate the Hessian for the transition state")
         self.hessian_check.setChecked(True)
 
-        # ONIOM2
-        self.qm_atoms_edit = QLineEdit()
-        self.qm_atoms_edit.setPlaceholderText("{0:3}   or   {2:3} {6:13}")
-        self.qm_atoms_edit.setToolTip(
-            "The high-level atoms, in braces, counting from zero. Everything "
-            "else is treated at the low level."
+        # Multiscale (ONIOM2). The partition belongs to the system, not to a
+        # run type, so it is a switch over whichever job type is chosen: the
+        # manual's own example runs a NEB on it. The "Multiscale QM/XTB
+        # (ONIOM2)" entry in the job list is the single point on that potential
+        # and turns this on.
+        self.multiscale_check = QCheckBox(
+            "Run this job on a QM/XTB (ONIOM2) multiscale potential"
         )
+        self.multiscale_check.setToolTip(
+            "The atoms ticked in the QM column of the table are the high level, "
+            "and everything left unticked is treated at the low level. The "
+            "charge and multiplicity on the form above then describe the QM "
+            "region; the row below is the whole system."
+        )
+        self.qm_layer_label = QLabel("no atoms marked")
+        self.qm_layer_label.setObjectName("hint")
+        self.qm_layer_label.setToolTip(
+            "The atoms in the QM layer, ticked in the QM column of the table."
+        )
+        self.qm_all_button = QPushButton("All")
+        self.qm_all_button.setToolTip("Put every atom in the QM layer.")
+        self.qm_all_button.clicked.connect(self.atom_model.mark_all)
+        self.qm_none_button = QPushButton("None")
+        self.qm_none_button.setToolTip("Clear the QM layer, to mark atoms again.")
+        self.qm_none_button.clicked.connect(self.atom_model.mark_none)
+        qm_row = QWidget()
+        qm_layout = QHBoxLayout(qm_row)
+        qm_layout.setContentsMargins(0, 0, 0, 0)
+        qm_layout.addWidget(self.qm_layer_label, 1)
+        qm_layout.addWidget(self.qm_all_button)
+        qm_layout.addWidget(self.qm_none_button)
+
         self.oniom_level_box = QComboBox()
-        self.oniom_level_box.addItem("XTB (QM/XTB)", "xtb")
-        self.oniom_level_box.addItem("another method (QM/QM2)", "custom")
+        for key, run_type, label in MULTISCALE_LEVELS:
+            self.oniom_level_box.addItem(f"{label}  ({run_type})", key)
         self.oniom_level_box.setToolTip(
-            "XTB keeps the run type QM/XTB. Choosing another method switches to "
-            "QM/QM2 and takes its keywords on the right."
+            "The low level for everything outside the QM layer, from the "
+            "manual's Table 6.8. XTB2 (GFN2-xTB) is the method ORCA writes as "
+            "XTB; the others each have their own run type."
         )
         self.oniom_method_edit = QLineEdit()
-        self.oniom_method_edit.setPlaceholderText("PBE D3BJ DEF2-SVP")
+        self.oniom_method_edit.setPlaceholderText("PBE D3BJ")
         self.oniom_method_edit.setToolTip(
-            "The low-level method and basis, as ORCA writes them, for example "
-            "'PBE D3BJ DEF2-SVP'."
+            "The low-level method, written as QM2CustomMethod: method keywords "
+            "only, for example 'PBE D3BJ'. Used when the low level is another "
+            "method."
+        )
+        self.oniom_basis_edit = QLineEdit()
+        self.oniom_basis_edit.setPlaceholderText("def2-SVP def2/J")
+        self.oniom_basis_edit.setToolTip(
+            "The low-level basis, written as QM2CustomBasis, for example "
+            "'def2-SVP def2/J'."
         )
         oniom_level_row = QWidget()
         oniom_level_layout = QHBoxLayout(oniom_level_row)
         oniom_level_layout.setContentsMargins(0, 0, 0, 0)
-        oniom_level_layout.addWidget(self.oniom_level_box)
+        oniom_level_layout.addWidget(self.oniom_level_box, 2)
         oniom_level_layout.addWidget(self.oniom_method_edit, 1)
+        oniom_level_layout.addWidget(self.oniom_basis_edit, 1)
         self.total_charge_spin = QSpinBox()
         self.total_charge_spin.setRange(-9, 9)
         self.total_mult_spin = QSpinBox()
@@ -595,7 +699,8 @@ class MainWindow(QMainWindow):
             ("excited_root", "Optimise state", self.root_spin),
             ("nuclei", "Nuclei", self.nuclei_edit),
             ("hessian", "Hessian", self.hessian_check),
-            ("qm_atoms", "High-level atoms", self.qm_atoms_edit),
+            ("multiscale", "", self.multiscale_check),
+            ("qm_atoms", "QM layer", qm_row),
             ("oniom_level", "Low level", oniom_level_row),
             ("oniom_totals", "Whole system", oniom_totals_row),
             ("gs_hessian", "Ground Hessian", gs_row),
@@ -903,8 +1008,18 @@ class MainWindow(QMainWindow):
             self.root_spin.valueChanged,
             self.nuclei_edit.textChanged,
             self.hessian_check.toggled,
+            self.oniom_method_edit.textChanged,
+            self.oniom_basis_edit.textChanged,
+            self.total_charge_spin.valueChanged,
+            self.total_mult_spin.valueChanged,
+            self.atom_model.layer_changed,
         ):
             signal.connect(self._refresh_preview)
+        # These two change which rows the form shows, so they re-run the row
+        # logic rather than only the preview.
+        self.multiscale_check.toggled.connect(self._update_job_fields)
+        self.oniom_level_box.currentIndexChanged.connect(self._update_job_fields)
+        self.atom_model.layer_changed.connect(self._update_layer_label)
 
     def _connect_avogadro(self) -> None:
         self.avogadro.open_requested.connect(self.avogadro_bridge.start)
@@ -974,8 +1089,9 @@ class MainWindow(QMainWindow):
             self.job_box, self.method_box, self.basis_box, self.extra_edit,
             self.charge_spin, self.mult_spin, self.scan_edit, self.irc_box,
             self.roots_spin, self.root_spin, self.nuclei_edit,
-            self.hessian_check, self.qm_atoms_edit, self.oniom_level_box,
-            self.oniom_method_edit, self.total_charge_spin, self.total_mult_spin,
+            self.hessian_check, self.multiscale_check, self.oniom_level_box,
+            self.oniom_method_edit, self.oniom_basis_edit,
+            self.total_charge_spin, self.total_mult_spin,
             self.gs_hessian_edit, self.es_hessian_edit, self.ts_hessian_edit,
             self.isc_i_hessian_edit, self.isc_f_hessian_edit, self.dele_edit,
             self.socme_re_edit, self.socme_im_edit, self.doht_check,
@@ -991,6 +1107,9 @@ class MainWindow(QMainWindow):
                 state[id(widget)] = widget.text()
             elif isinstance(widget, QCheckBox):
                 state[id(widget)] = widget.isChecked()
+        # The QM layer is part of the job: two states that differ only in it do
+        # not describe the same input.
+        state["qm_layer"] = tuple(self.atom_model.qm_indices())
         return state
 
     def set_form_state(self, state: dict) -> None:
@@ -998,8 +1117,9 @@ class MainWindow(QMainWindow):
             self.job_box, self.method_box, self.basis_box, self.extra_edit,
             self.charge_spin, self.mult_spin, self.scan_edit, self.irc_box,
             self.roots_spin, self.root_spin, self.nuclei_edit,
-            self.hessian_check, self.qm_atoms_edit, self.oniom_level_box,
-            self.oniom_method_edit, self.total_charge_spin, self.total_mult_spin,
+            self.hessian_check, self.multiscale_check, self.oniom_level_box,
+            self.oniom_method_edit, self.oniom_basis_edit,
+            self.total_charge_spin, self.total_mult_spin,
             self.gs_hessian_edit, self.es_hessian_edit, self.ts_hessian_edit,
             self.isc_i_hessian_edit, self.isc_f_hessian_edit, self.dele_edit,
             self.socme_re_edit, self.socme_im_edit, self.doht_check,
@@ -1019,6 +1139,8 @@ class MainWindow(QMainWindow):
                 widget.setText(str(value))
             elif isinstance(widget, QCheckBox):
                 widget.setChecked(bool(value))
+        if "qm_layer" in state:
+            self.atom_model.set_qm(state["qm_layer"])
 
     def new_job(self) -> None:
         """File > New: an empty window with nothing left from the last one."""
@@ -1660,9 +1782,11 @@ class MainWindow(QMainWindow):
             excited_root=self.root_spin.value(),
             nuclei=[part for part in nuclei if part],
             hessian=self.hessian_check.isChecked(),
-            qm_atoms=self.qm_atoms_edit.text(),
+            multiscale=self.multiscale_on(),
+            qm_atoms=self.atom_model.qm_indices(),
             oniom_low_level=self.oniom_level_box.currentData(),
             oniom_custom_method=self.oniom_method_edit.text(),
+            oniom_custom_basis=self.oniom_basis_edit.text(),
             total_charge=self.total_charge_spin.value(),
             total_multiplicity=self.total_mult_spin.value(),
             gs_hessian=self.gs_hessian_edit.text(),
@@ -1676,13 +1800,49 @@ class MainWindow(QMainWindow):
             doht=self.doht_check.isChecked(),
         )
 
+    def multiscale_on(self) -> bool:
+        """True when this job runs on the QM/XTB (ONIOM2) potential."""
+        return (self.multiscale_check.isChecked()
+                or self.current_job_type().key == "oniom2")
+
+    def _update_layer_label(self) -> None:
+        marked = len(self.atom_model.qm_indices())
+        total = len(self.atoms)
+        if not total:
+            text = "no geometry loaded"
+        elif not marked:
+            text = f"none of {total} atoms marked"
+        elif marked == total:
+            text = f"all {total} atoms, nothing left to the low level"
+        else:
+            text = f"{marked} of {total} atoms"
+        self.qm_layer_label.setText(text)
+
     def _update_job_fields(self, *_args) -> None:
-        job = self.current_job_type()
-        for name, row in self._extra_rows.items():
-            row.setVisible(name in job.needs)
-        self.oniom_method_edit.setEnabled(
-            self.oniom_level_box.currentData() == "custom"
-        )
+        if getattr(self, "_updating_fields", False):
+            return
+        self._updating_fields = True
+        try:
+            job = self.current_job_type()
+            # The multiscale switch is offered for every job type, because the
+            # partition and the run type are independent in ORCA.
+            multiscale = job.key == "oniom2" or self.multiscale_check.isChecked()
+            if job.key == "oniom2" and not self.multiscale_check.isChecked():
+                self.multiscale_check.setChecked(True)
+            self.multiscale_check.setEnabled(job.key != "oniom2")
+            for name, row in self._extra_rows.items():
+                if name in ("multiscale", "qm_atoms", "oniom_level", "oniom_totals"):
+                    continue
+                row.setVisible(name in job.needs)
+            self._extra_rows["multiscale"].setVisible(True)
+            for name in ("qm_atoms", "oniom_level", "oniom_totals"):
+                self._extra_rows[name].setVisible(multiscale)
+            custom = self.oniom_level_box.currentData() == "custom"
+            self.oniom_method_edit.setEnabled(custom)
+            self.oniom_basis_edit.setEnabled(custom)
+        finally:
+            self._updating_fields = False
+        self._update_layer_label()
         note = job.note or ""
         self.job_note.setText(note)
         self.job_note.setVisible(bool(note))

@@ -23,10 +23,10 @@ ROOT = os.path.dirname(HERE)
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
-from PySide6.QtCore import QEventLoop, QSettings, QTimer  # noqa: E402
+from PySide6.QtCore import QEventLoop, QSettings, Qt, QTimer  # noqa: E402
 
 from orca_workbench.app import build_app  # noqa: E402
-from orca_workbench.main_window import MainWindow  # noqa: E402
+from orca_workbench.main_window import QM_COLUMN, MainWindow  # noqa: E402
 from orca_workbench.settings import Settings, find_orca  # noqa: E402
 
 STUB = os.path.join(HERE, "stub_orca.py")
@@ -274,9 +274,63 @@ class FormTests(WindowTestCase):
             "pasted geometry",
         )
         self.assertEqual(self.window.atom_model.rowCount(), 1)
-        self.assertEqual(self.window.atom_model.columnCount(), 5)
+        self.assertEqual(self.window.atom_model.columnCount(), 6)
         index = self.window.atom_model.index(0, 0)
         self.assertEqual(self.window.atom_model.data(index), "O")
+
+    def test_the_qm_layer_is_ticked_in_the_table(self):
+        """The multiscale layer is chosen by looking at the atoms, not by
+        typing a list of indices."""
+        self.load_water()
+        model = self.window.atom_model
+        self.assertEqual(model.qm_indices(), [])
+        check = model.index(0, QM_COLUMN)
+        self.assertTrue(model.flags(check) & Qt.ItemIsUserCheckable)
+        self.assertEqual(model.data(check, Qt.CheckStateRole), Qt.Unchecked)
+        model.setData(check, Qt.Checked, Qt.CheckStateRole)
+        self.assertEqual(model.qm_indices(), [0])
+        self.assertEqual(model.data(check, Qt.CheckStateRole), Qt.Checked)
+        self.assertIn("1 of 3 atoms", self.window.qm_layer_label.text())
+        model.setData(check, Qt.Unchecked, Qt.CheckStateRole)
+        self.assertEqual(model.qm_indices(), [])
+
+    def test_the_layer_belongs_to_the_geometry_it_was_marked_on(self):
+        self.load_water()
+        self.window.atom_model.mark_all()
+        self.assertEqual(len(self.window.atom_model.qm_indices()), 3)
+        self.load_water()  # a new geometry: the old marks are not carried over
+        self.assertEqual(self.window.atom_model.qm_indices(), [])
+
+    def test_the_multiscale_rows_follow_the_switch(self):
+        self.load_water()
+        self.assertTrue(self.window._extra_rows["multiscale"].isHidden() is False)
+        self.assertTrue(self.window._extra_rows["qm_atoms"].isHidden())
+        self.window.multiscale_check.setChecked(True)
+        self.assertFalse(self.window._extra_rows["qm_atoms"].isHidden())
+        self.assertFalse(self.window._extra_rows["oniom_level"].isHidden())
+        self.assertFalse(self.window._extra_rows["oniom_totals"].isHidden())
+
+    def test_the_oniom2_entry_turns_the_switch_on_and_locks_it(self):
+        self.load_water()
+        self.window.job_box.setCurrentIndex(self.window.job_box.findData("oniom2"))
+        self.assertTrue(self.window.multiscale_check.isChecked())
+        self.assertFalse(self.window.multiscale_check.isEnabled())
+        self.window.job_box.setCurrentIndex(
+            self.window.job_box.findData("optimization")
+        )
+        self.assertTrue(self.window.multiscale_check.isEnabled())
+
+    def test_a_multiscale_job_needs_its_layer(self):
+        self.load_water()
+        self.window.job_box.setCurrentIndex(self.window.job_box.findData("oniom2"))
+        self.assertFalse(self.window.run_action.isEnabled())
+        self.assertIn("QM column", self.window.preview_message.text())
+        self.window.atom_model.set_qm([0, 1])
+        self.assertTrue(self.window.run_action.isEnabled())
+        self.assertTrue(
+            self.window.input_preview.toPlainText().startswith("! QM/XTB")
+        )
+        self.assertIn("QMAtoms {0:1} end", self.window.input_preview.toPlainText())
 
     def test_bad_multiplicity_disables_the_run(self):
         self.load_water()

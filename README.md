@@ -229,15 +229,17 @@ Each case gets a red line in the pane saying what is wrong and what to do:
 
 ## Job types
 
-All 25 entries write real ORCA 7 input, each with the `%`-blocks and keywords
-that job needs:
+All 26 entries name the manual section they were written from. Every one that
+can be written correctly writes real ORCA 7 input, with the `%`-blocks and
+keywords that job needs; the one that cannot says so and is greyed:
 
 Single Point · Optimization · Frequency · Opt + Freq · OptTS + Freq · IRC ·
 Freq + IRC · OptTS + IRC · OptTS + Freq + IRC · NumFreq + Raman ·
 Relaxed Scan · Unrelaxed Scan · ScanTS · ScanTS + Freq · NMR Shielding ·
 TDDFT Absorption · TDDFT Fluorescence / S1 Opt · ESD: S0 / S1 / T1 Opt + Hess ·
 ESD Absorption · ESD Fluorescence · ESD Phosphorescence · ESD Intersystem
-Crossing · Multiscale QM/XTB (ONIOM2)
+Crossing · Multiscale QM/XTB (ONIOM2) · Optical Rotation / ORD (greyed, with the
+reason under it)
 
 A type asks for the extra field it needs and only then, and it refuses to write
 the file when a needed field is empty rather than writing half an input:
@@ -252,7 +254,7 @@ the file when a needed field is empty rather than writing half an input:
 | ESD Absorption / Fluorescence | how many states, the ground-state and the S1 Hessian files, and whether to include the Herzberg-Teller part |
 | ESD Phosphorescence | how many states, the ground-state and the T1 Hessian files, and the Herzberg-Teller part |
 | ESD ISC | the two Hessian files, the energy gap in cm**-1 and the SOC matrix element as real and imaginary parts in atomic units |
-| ONIOM2 | the high-level atoms in braces, the low-level method, and the charge and multiplicity of the whole system |
+| ONIOM2 | the high-level atoms, ticked in the QM column of the table; the low-level method; and the charge and multiplicity of the whole system |
 
 Each Hessian picker says which job type produces that file, in its placeholder
 and its tooltip: the ground-state Hessian comes from ESD: S0 Opt + Hess, the S1
@@ -267,6 +269,51 @@ Two things about provenance, kept in the window rather than in a changelog:
 - **ESD ISC** takes the energy gap because ORCA does not compute it for ISC,
   and the SOCME as one complex number because that is the form the manual's
   input takes. Several transitions mean several runs.
+- **Optical Rotation / ORD** is greyed with its reason: ORCA 7 cannot compute
+  optical rotation or an ORD curve. Its electrical-properties block (5.21), its
+  TD-DFT chapter (5.7) and the manual's own index name no optical-rotation,
+  specific-rotation or ORD keyword, and its tutorials cover ECD and VCD only.
+  What ORCA does print is the rotatory strength of every TD-DFT transition, so
+  **TDDFT Absorption** now reads that CD spectrum table and shows each state's
+  R beside its oscillator strength. The window does not turn R into a specific
+  rotation: that would be a number ORCA never computed.
+
+### Multiscale QM/XTB (ONIOM2)
+
+The partition belongs to the system, not to a run type: ORCA's own example
+(6.2.3) runs a NEB on a QM/XTB potential. So it is a switch over whichever job
+type is chosen. Tick **Run this job on a QM/XTB (ONIOM2) multiscale potential**
+and the run type stays what you picked, with the partition written in front of
+it:
+
+```
+! QM/XTB B3LYP def2-SVP Opt
+%qmmm
+  QMAtoms {0:1} end
+  Charge_Total 0
+  Mult_Total 1
+end
+```
+
+- **The QM layer is ticked in the geometry table.** The last column of the atom
+  table is `QM`: tick an atom and it is in the high level; everything left
+  unticked is treated at the low level. **All** and **None** beside the switch
+  mark the whole system or clear it. Consecutive atoms are written as the
+  manual's inclusive range (`{0:3}`), scattered ones as its list (`{0:2 27:28}`).
+  A new geometry starts with no atoms marked, because the marks belonged to the
+  atoms that were there before.
+- **The low level** is the manual's Table 6.8: XTB2 (GFN2-xTB), XTB1, XTB0,
+  g-XTB, GFN-FF, HF-3c, PBEh-3c, r2SCAN-3C, PM3 and AM1 each carry their own run
+  type (`!QM/XTB`, `!QM/XTB1`, `!QM/XTB0`, `!QM/g-XTB`, `!QM/GFN-FF`,
+  `!QM/HF-3C`, `!QM/PBEH-3C`, `!QM/R2SCAN-3C`, `!QM/PM3`, `!QM/AM1`). **Another
+  method** switches to `!QM/QM2` and writes the method and the basis as the two
+  separate keywords 6.2.2.1 names, `QM2CustomMethod "PBE D3BJ"` and
+  `QM2CustomBasis "def2-SVP def2/J"`.
+- **Two charges, two multiplicities.** The coordinate section carries the charge
+  and multiplicity of the QM region, as 6.2.3.1 says; the row under the switch
+  carries the whole system's (`Charge_Total`, `Mult_Total`).
+- The job refuses to be written without a layer, with an atom the geometry does
+  not have, or with a low level that is not one of the manual's.
 
 ## Method and basis lists
 
