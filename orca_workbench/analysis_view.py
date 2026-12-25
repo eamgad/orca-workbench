@@ -82,7 +82,7 @@ class AnalysisDialog(QDialog):
     def __init__(self, section: AnalysisSection, parent=None, *,
                  output_path: str | None = None, orca_paths=(),
                  bridge=None, output_text: str = "",
-                 load_geometry=None) -> None:
+                 load_geometry=None, orbital_output_path: str | None = None) -> None:
         super().__init__(parent)
         # A callable the conformer view uses to put one conformer's atoms into
         # the window, since GOAT writes the geometries to a file beside the log.
@@ -94,6 +94,11 @@ class AnalysisDialog(QDialog):
         self.note_label = None
         self.temperature_spin = None
         self.output_path = output_path
+        # Orbital data belongs to a run, never to a record: a chain record is
+        # assembled from several runs and no run writes a .gbw named after it,
+        # so the window is handed the step whose own .gbw sits beside its own
+        # output instead of the record's path.
+        self.orbital_output_path = orbital_output_path or output_path
         self.orca_paths = list(orca_paths or [])
         self.output_text = output_text or ""
         self.bridge = bridge
@@ -331,7 +336,7 @@ class AnalysisDialog(QDialog):
             return None
         homo, lumo = payload
         return OrbitalWindow(
-            homo, lumo, self.output_path, self.orca_paths,
+            homo, lumo, self.orbital_output_path, self.orca_paths,
             bridge=self.bridge, parent=self,
             atoms=orca_parser.parse_cartesian_coordinates(self.output_text) or [],
             output_text=self.output_text,

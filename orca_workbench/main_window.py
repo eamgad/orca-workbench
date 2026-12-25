@@ -44,6 +44,7 @@ from PySide6.QtWidgets import (
 )
 
 from . import __version__
+from . import orbitals
 from . import parser as orca_parser
 from .avogadro_bridge import AvogadroBridge
 from .avogadro_pane import AvogadroPane
@@ -4168,7 +4169,36 @@ class MainWindow(QMainWindow):
             bridge=self.avogadro_bridge,
             output_text=text or "",
             load_geometry=self._load_geometry_from_view,
+            orbital_output_path=self.orbital_output_path(),
         ).exec()
+
+    def orbital_output_path(self) -> str | None:
+        """The run whose orbitals these are, not the record that names it.
+
+        Orbital data lives in a run's .gbw, written beside that run's own
+        output. A chain record is assembled from several runs and no run writes
+        a .gbw named after the chain, so asking for one beside the record finds
+        nothing while the step's own file sits in the same folder. The record
+        resolves to its steps: the first step whose .gbw is there wins, and when
+        none is, the first step is named, so the message points at a path a run
+        could actually have written.
+        """
+        result = getattr(self, "_last_result", None)
+        path = getattr(result, "log_path", None)
+        if not path:
+            return None
+        if orbitals.gbw_path(path):
+            return path
+        others = [entry.get("path") or "" for entry in
+                  getattr(self, "_file_entries", [])]
+        others = [candidate for candidate in others
+                  if candidate and os.path.abspath(candidate) != os.path.abspath(path)]
+        for candidate in others:
+            if orbitals.gbw_path(candidate):
+                return candidate
+        if others:
+            return others[0]
+        return path
 
     def _load_geometry_from_view(self, atoms, label: str) -> None:
         """A geometry handed over by an analysis view, such as one conformer."""
