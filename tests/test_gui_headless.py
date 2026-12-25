@@ -767,6 +767,66 @@ class ChainSummaryFixTests(WindowTestCase):
         self.assertIn("42204.2 cm**-1", peak)
 
 
+class FinalGeometryTests(WindowTestCase):
+    """The 3D pane draws the run's final geometry, or says why it cannot."""
+
+    BENZENE = (
+        "C 0.0000 1.3960 0.0000\nC 1.2090 0.6980 0.0000\n"
+        "C 1.2090 -0.6980 0.0000\nC 0.0000 -1.3960 0.0000\n"
+        "C -1.2090 -0.6980 0.0000\nC -1.2090 0.6980 0.0000\n"
+        "H 0.0000 2.4790 0.0000\nH 2.1470 1.2395 0.0000\n"
+        "H 2.1470 -1.2395 0.0000\nH 0.0000 -2.4790 0.0000\n"
+        "H -2.1470 -1.2395 0.0000\nH -2.1470 1.2395 0.0000\n"
+    )
+
+    def block(self, atoms: str) -> str:
+        lines = ["CARTESIAN COORDINATES (ANGSTROEM)",
+                 "----------------------------------"]
+        for line in atoms.strip().splitlines():
+            parts = line.split()
+            lines.append(f"  {parts[0]:<2s} {float(parts[1]):12.6f} "
+                         f"{float(parts[2]):12.6f} {float(parts[3]):12.6f}")
+        return "\n".join(lines) + "\n\n"
+
+    def load_benzene(self) -> None:
+        path = os.path.join(self.folder, "benzene.xyz")
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write("12\nbenzene\n" + self.BENZENE)
+        self.assertTrue(self.window.load_xyz_file(path))
+
+    def write_output(self, name: str, blocks: str) -> str:
+        path = os.path.join(self.folder, name)
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(
+                "* O   R   C   A *\n\nORCA TERMINATED NORMALLY\n\n"
+                + blocks
+                + "TOTAL RUN TIME: 0 days 0 hours 0 minutes 1 seconds 2 msec\n"
+            )
+        return path
+
+    def test_a_trailing_fragment_does_not_replace_the_twelve_atoms(self):
+        self.load_benzene()
+        path = self.write_output(
+            "Benzene_esd_3_spectrum_2.out",
+            self.block(self.BENZENE) + self.block("C 0.0 1.4 0.01"),
+        )
+        self.assertTrue(self.window.load_output_file(path))
+        canvas = self.window.structure.canvas
+        self.assertEqual(len(canvas.atoms), 12)
+        self.assertEqual(canvas.bond_count(), 12)
+        self.assertIn("12 atoms, 12 bonds", self.window.structure.status.text())
+
+    def test_a_file_with_only_a_fragment_says_so_and_draws_no_partial(self):
+        self.load_benzene()
+        path = self.write_output("fragment.out", self.block("C 0.0 0.0 0.0"))
+        self.assertTrue(self.window.load_output_file(path))
+        status = self.window.structure.status.text()
+        self.assertIn("do not match the geometry the run started from", status)
+        self.assertIn("1 atom where the run had 12", status)
+        # The twelve atoms of the loaded geometry are still what is drawn.
+        self.assertEqual(len(self.window.structure.canvas.atoms), 12)
+
+
 class ChainRecordTests(WindowTestCase):
     """A finished chain, opened again from the record it wrote."""
 

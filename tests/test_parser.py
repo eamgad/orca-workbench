@@ -224,6 +224,43 @@ class OrbitalTests(unittest.TestCase):
         self.assertIn("per spin", summary.gap_reason)
 
 
+class FinalGeometryTests(unittest.TestCase):
+    """The final geometry is matched to the geometry the run started from."""
+
+    FULL = ("CARTESIAN COORDINATES (ANGSTROEM)\n"
+            "----------------------------------\n"
+            "  C      0.000000     1.396000     0.000000\n"
+            "  C      1.209000     0.698000     0.000000\n"
+            "  H      0.000000     2.479000     0.000000\n\n")
+    FRAGMENT = ("CARTESIAN COORDINATES (ANGSTROEM)\n"
+                "----------------------------------\n"
+                "  C      0.000000     1.400000     0.010000\n\n")
+
+    def test_the_last_matching_block_is_the_one_chosen(self):
+        text = self.FULL + "a section\n" + self.FRAGMENT
+        atoms, problem = parser.pick_run_geometry(text, ["C", "C", "H"])
+        self.assertEqual(problem, "")
+        self.assertEqual([atom.symbol for atom in atoms], ["C", "C", "H"])
+        self.assertAlmostEqual(atoms[0].y, 1.396, places=3)
+
+    def test_a_block_of_another_molecule_is_refused_with_a_reason(self):
+        text = self.FULL + self.FRAGMENT
+        atoms, problem = parser.pick_run_geometry(text, ["C"] * 6 + ["H"] * 6)
+        self.assertIsNone(atoms)
+        self.assertIn("do not match the geometry the run started from", problem)
+        self.assertIn("1 atom where the run had 12", problem)
+
+    def test_without_a_reference_the_last_block_is_used(self):
+        text = self.FULL + self.FRAGMENT
+        atoms, problem = parser.pick_run_geometry(text)
+        self.assertEqual(problem, "")
+        self.assertEqual(len(atoms), 1)
+
+    def test_every_block_is_listed_in_order(self):
+        blocks = parser.parse_geometry_blocks(self.FULL + self.FRAGMENT)
+        self.assertEqual([len(block) for block in blocks], [3, 1])
+
+
 class RealOrbitalTableTests(unittest.TestCase):
     """The three real outputs: what the table says is what the parser says."""
 

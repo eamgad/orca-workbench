@@ -659,17 +659,10 @@ def read_esd_spectrum(path: str) -> EsdSpectrum | None:
                        note="Read from ORCA's own spectrum file.")
 
 
-def parse_cartesian_coordinates(text: str) -> list[Atom] | None:
-    """The last CARTESIAN COORDINATES (ANGSTROEM) block ORCA printed.
-
-    That is the geometry ORCA says it used, so it is what a viewer should show
-    after a job. Returns None when the block is not there.
-    """
-    matches = list(_RE_CARTESIANS.finditer(text))
-    if not matches:
-        return None
+def _read_cartesian_block(text: str, start: int) -> list[Atom]:
+    """The atoms of the block whose heading ends at ``start``."""
     atoms: list[Atom] = []
-    for line in text[matches[-1].end():].splitlines():
+    for line in text[start:].splitlines():
         parts = line.split()
         if len(parts) < 4:
             if atoms:
@@ -681,7 +674,62 @@ def parse_cartesian_coordinates(text: str) -> list[Atom] | None:
         except (GeometryError, ValueError):
             break
         atoms.append(Atom(symbol, x, y, z))
-    return atoms or None
+    return atoms
+
+
+def parse_geometry_blocks(text: str) -> list[list[Atom]]:
+    """Every CARTESIAN COORDINATES (ANGSTROEM) block in the file, in order."""
+    blocks = []
+    for match in _RE_CARTESIANS.finditer(text or ""):
+        atoms = _read_cartesian_block(text, match.end())
+        if atoms:
+            blocks.append(atoms)
+    return blocks
+
+
+def pick_run_geometry(
+    text: str, expected: list[str] | None = None
+) -> tuple[list[Atom] | None, str]:
+    """The geometry the run ended with, and why it was refused when it was.
+
+    ``expected`` is the element sequence of the geometry the run started from.
+    A block that does not match it is not this run's geometry: an ESD output
+    prints other coordinate blocks too (a fragment, a reference geometry), and
+    drawing one of those would show a different molecule. The last block that
+    does match is the run's final geometry, which is the one after the
+    optimisation converged.
+    """
+    blocks = parse_geometry_blocks(text)
+    if not blocks:
+        return None, ""
+    if expected:
+        wanted = [symbol.capitalize() for symbol in expected]
+        matches = [
+            block for block in blocks
+            if [atom.symbol.capitalize() for atom in block] == wanted
+        ]
+        if matches:
+            return matches[-1], ""
+        last = blocks[-1]
+        return None, (
+            f"The coordinate blocks in this file do not match the geometry the "
+            f"run started from: the last one has {len(last)} atom"
+            f"{'' if len(last) == 1 else 's'} where the run had {len(wanted)}, "
+            "so no final geometry is drawn."
+        )
+    return blocks[-1], ""
+
+
+def parse_cartesian_coordinates(text: str) -> list[Atom] | None:
+    """The last CARTESIAN COORDINATES (ANGSTROEM) block ORCA printed.
+
+    That is the geometry ORCA says it used, so it is what a viewer should show
+    after a job. Returns None when the block is not there. Callers that know
+    which molecule the run was for should use pick_run_geometry, which refuses
+    a block that belongs to a different one.
+    """
+    blocks = parse_geometry_blocks(text)
+    return blocks[-1] if blocks else None
 
 
 _RE_OPT_CONVERGED = re.compile(r"THE OPTIMIZATION HAS CONVERGED")

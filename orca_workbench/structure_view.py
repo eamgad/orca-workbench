@@ -236,9 +236,9 @@ class StructureCanvas(QWidget):
         self.bonds: tuple[tuple[int, int, int], ...] = ()
         self.bond_source = "none"
         self.hint = "No geometry loaded yet."
-        # Small enough that the pane still fits when the column is dragged to
-        # its minimum width and the geometry split to its minimum height.
-        self.setMinimumSize(180, 100)
+        # The canvas is what gives way when the pane is short: it can be small,
+        # and the buttons and the caption keep their own heights.
+        self.setMinimumSize(180, 60)
         self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.setCursor(Qt.CursorShape.OpenHandCursor)
@@ -714,6 +714,10 @@ class StructurePane(QWidget):
 
     def __init__(self, settings=None, parent=None) -> None:
         super().__init__(parent)
+        # Tall enough for the two button rows, a small canvas and the caption
+        # under it; below that the layout runs out of room and the caption is
+        # drawn over the molecule.
+        self.setMinimumHeight(140)
         self.settings = settings
         self.loaded: tuple[list[Atom], tuple, str] | None = None
         self.run_geometry: tuple[list[Atom], str] | None = None
@@ -786,6 +790,7 @@ class StructurePane(QWidget):
             return
         self.loaded = (atoms, tuple(bonds or ()), label)
         self.run_geometry = None
+        self.run_problem = ""
         self.showing = "loaded"
         self.canvas.set_geometry(atoms, bonds)
         self._update_status()
@@ -795,9 +800,25 @@ class StructurePane(QWidget):
         atoms = list(atoms or [])
         if not atoms:
             return
+        self.run_problem = ""
         self.run_geometry = (atoms, label)
         self.showing = "run"
         self.canvas.set_geometry(atoms, None)
+        self._update_status()
+
+    def set_run_problem(self, text: str) -> None:
+        """The run printed no final geometry this window can trust: say why.
+
+        Nothing partial is drawn: the pane keeps the geometry that was loaded,
+        and the caption carries the reason instead of a molecule that is not
+        the one the run used.
+        """
+        self.run_problem = text
+        self.run_geometry = None
+        if self.loaded is not None:
+            atoms, bonds, _label = self.loaded
+            self.showing = "loaded"
+            self.canvas.set_geometry(atoms, bonds)
         self._update_status()
 
     def show_loaded(self) -> None:
@@ -825,6 +846,7 @@ class StructurePane(QWidget):
     def clear(self) -> None:
         self.loaded = None
         self.run_geometry = None
+        self.run_problem = ""
         self.showing = "loaded"
         self.canvas.clear()
         self._update_status()
@@ -906,6 +928,17 @@ class StructurePane(QWidget):
 
     def _update_status(self) -> None:
         bonds = self.canvas.bond_count()
+        if getattr(self, "run_problem", ""):
+            text = self.run_problem
+            if self.loaded is not None:
+                text += (" The table and the view still hold the geometry you "
+                         "loaded.")
+            self.status.setText(text)
+            self.status.setToolTip(text)
+            self.status.setProperty("tone", "error")
+            self.status.style().unpolish(self.status)
+            self.status.style().polish(self.status)
+            return
         if self.showing == "run" and self.run_geometry is not None:
             atoms, label = self.run_geometry
             where = f" in {label}" if label else ""

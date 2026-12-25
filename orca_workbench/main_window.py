@@ -537,7 +537,7 @@ class MainWindow(QMainWindow):
         # The 3D pane keeps enough height for its two button rows and the
         # caption; the canvas is what gives way first.
         self._track_splitter(KEY_GEOMETRY_SPLIT, split, [150, 340],
-                             minimums=[(0, "height", 80), (1, "height", 160)])
+                             minimums=[(0, "height", 80), (1, "height", 170)])
         layout.addWidget(split, 1)
 
         self.atom_count_label = QLabel("0 atoms")
@@ -1665,6 +1665,24 @@ class MainWindow(QMainWindow):
                 if name:
                     files.append((f"step {step.number} {what}", name))
         return files
+
+    def _show_run_geometry(self, text: str, label: str = ""):
+        """Draw the geometry the run ended with, matched to the one it started from.
+
+        The atom table is the run's own input geometry, so its element sequence
+        is what a final geometry has to agree with. A block that does not is
+        another molecule's (an ESD file prints a fragment too), and drawing it
+        would show one atom where the run had twelve: the pane then says why
+        instead. Returns the atoms drawn, or None.
+        """
+        expected = [atom.symbol for atom in self.atoms] or None
+        atoms, problem = orca_parser.pick_run_geometry(text or "", expected)
+        if atoms:
+            self.structure.set_run_geometry(list(atoms), label)
+            return list(atoms)
+        if problem:
+            self.structure.set_run_problem(problem)
+        return None
 
     def _fill_atoms_from_output(self, text: str, name: str) -> None:
         """Put the run's own geometry in the table, when the table is empty."""
@@ -3395,12 +3413,8 @@ class MainWindow(QMainWindow):
         result = stored.get("result")
         if result is not None:
             self._last_result = result
-            atoms = orca_parser.parse_cartesian_coordinates(result.output_text or "")
-            if atoms:
-                self.structure.set_run_geometry(
-                    list(atoms),
-                    os.path.basename(result.log_path or ""),
-                )
+            self._show_run_geometry(result.output_text or "",
+                                    os.path.basename(result.log_path or ""))
         if stored.get("path"):
             self._output_path = stored["path"]
         self._report_files = list(stored.get("files", []))
@@ -3444,9 +3458,7 @@ class MainWindow(QMainWindow):
             self._report_header = dict(entry["header"])
         # The pictures follow the file: its own geometry goes to the 3D view,
         # and the analysis views read this file's text from here on.
-        atoms = orca_parser.parse_cartesian_coordinates(text)
-        if atoms:
-            self.structure.set_run_geometry(list(atoms), os.path.basename(path))
+        self._show_run_geometry(text, os.path.basename(path))
         self._update_analysis_actions()
         self._refresh_summary_page()
 
@@ -3712,11 +3724,10 @@ class MainWindow(QMainWindow):
         # The geometry ORCA says it used. The window's own 3D view follows the
         # run: after an optimisation the geometry it drew on the way in is not
         # the geometry the run ended on, and the second one is what matters.
-        final_atoms = (orca_parser.parse_cartesian_coordinates(result.output_text)
-                       if summary.terminated_normally else None)
-        if final_atoms:
-            self.structure.set_run_geometry(
-                list(final_atoms),
+        final_atoms = None
+        if summary.terminated_normally:
+            final_atoms = self._show_run_geometry(
+                result.output_text,
                 os.path.basename(result.log_path) if result.log_path else "",
             )
         # Avogadro gets the same geometry, when it is up.
