@@ -229,11 +229,14 @@ class OrbitalChart(Chart):
             y = low + (high - low) * step / 4.0
             painter.drawLine(rect.left(), int(y_px(y)), rect.right(), int(y_px(y)))
         painter.setPen(INK)
-        for step in range(5):
+        y_labels = [f"{low + (high - low) * step / 4.0:.2f}" for step in range(5)]
+        y_metrics = QFontMetrics(self.font())
+        y_width = max(y_metrics.horizontalAdvance(text) for text in y_labels) + 8
+        for step, text in enumerate(y_labels):
             y = low + (high - low) * step / 4.0
-            painter.drawText(QRect(4, int(y_px(y)) - 9, 68, 18),
+            painter.drawText(QRect(2, int(y_px(y)) - 9, min(y_width, rect.left() - 4), 18),
                              Qt.AlignmentFlag.AlignRight
-                             | Qt.AlignmentFlag.AlignVCenter, f"{y:.2f}")
+                             | Qt.AlignmentFlag.AlignVCenter, text)
         painter.setPen(NOTE)
         painter.save()
         painter.translate(12, rect.center().y())
@@ -370,12 +373,40 @@ class SeriesChart(Chart):
         if len(self.columns) < 2 or not self.columns[0]:
             self.message = "This file holds no spectrum to draw."
 
-    def draw(self, painter: QPainter) -> None:
-        rect = self._frame(painter, margin_bottom=44)
+    # A band is a spike against a vibronic grid that runs from 10 800 to
+    # 173 000 cm**-1: the chart frames the strongest feature with this much of
+    # the file's range either side of it, and never narrower than this.
+    WINDOW_FRACTION = 0.05
+    WINDOW_MINIMUM = 2000.0
+
+    def window(self) -> tuple[float, float]:
+        """The x range the chart draws: the band, not the whole grid."""
         xs = self.columns[0]
         low, high = min(xs), max(xs)
         if high - low < 1e-9:
-            low, high = low - 1.0, high + 1.0
+            return low - 1.0, high + 1.0
+        tallest = None
+        peak_index = 0
+        for values in self.columns[1:]:
+            if not values:
+                continue
+            index = max(range(len(values)), key=lambda i: values[i])
+            if tallest is None or values[index] > tallest:
+                tallest = values[index]
+                peak_index = index
+        peak = xs[peak_index] if peak_index < len(xs) else (low + high) / 2.0
+        half = max(self.WINDOW_MINIMUM, self.WINDOW_FRACTION * (high - low))
+        start = max(low, peak - half)
+        stop = min(high, peak + half)
+        if stop - start < 1e-9:
+            return low, high
+        return start, stop
+
+    def draw(self, painter: QPainter) -> None:
+        rect = self._frame(painter, margin_bottom=44)
+        xs = self.columns[0]
+        low, high = self.window()
+        full_low, full_high = min(xs), max(xs)
         top = max((max(values) for values in self.columns[1:] if values), default=1.0)
         top = top * 1.12 if top > 0 else 1.0
 
@@ -390,13 +421,29 @@ class SeriesChart(Chart):
             y = top * step / 4.0
             painter.drawLine(rect.left(), int(y_px(y)), rect.right(), int(y_px(y)))
         painter.setPen(INK)
-        for step in range(5):
+        metrics = QFontMetrics(self.font())
+        labels = [f"{low + (high - low) * step / 4.0:.0f}" for step in range(5)]
+        # Room for the widest label, and the first and last kept inside the
+        # widget: a six-digit tick at the right edge used to lose its last digit.
+        label_width = max(metrics.horizontalAdvance(text) for text in labels) + 10
+        for step, text in enumerate(labels):
             x = low + (high - low) * step / 4.0
-            painter.drawText(QRect(int(x_px(x)) - 30, rect.bottom() + 4, 60, 16),
-                             Qt.AlignmentFlag.AlignHCenter, f"{x:.0f}")
+            centre = int(x_px(x))
+            left = min(max(0, centre - label_width // 2),
+                       max(0, self.width() - label_width))
+            painter.drawText(QRect(left, rect.bottom() + 4, label_width, 16),
+                             Qt.AlignmentFlag.AlignHCenter, text)
         painter.setPen(NOTE)
-        painter.drawText(QRect(rect.left(), rect.bottom() + 22, rect.width(), 18),
-                         Qt.AlignmentFlag.AlignHCenter, "energy (cm**-1)")
+        axis_title = "energy (cm**-1)"
+        if (low, high) != (full_low, full_high):
+            axis_title += (f" - drawn {low:.0f} to {high:.0f} of the file's "
+                           f"{full_low:.0f} to {full_high:.0f}")
+        painter.drawText(
+            QRect(rect.left(), rect.bottom() + 22, rect.width(), 18),
+            Qt.AlignmentFlag.AlignHCenter,
+            metrics.elidedText(axis_title, Qt.TextElideMode.ElideRight,
+                               rect.width()),
+        )
         for index, values in enumerate(self.columns[1:]):
             colour = SERIES_COLOURS[index % len(SERIES_COLOURS)]
             painter.setPen(QPen(colour, 1.6))
