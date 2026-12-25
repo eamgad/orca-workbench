@@ -26,11 +26,25 @@ class RunResult:
     log_path: str | None
 
     def describe_end(self) -> str:
+        """How the process ended, in words that do not contradict each other.
+
+        "NormalExit" is Qt's name for a process that ended on its own rather
+        than being killed; it says nothing about success. Printed next to a
+        negative code - ORCA's -3, which Windows holds as 0xFFFFFFFD - it read
+        as "a normal exit with a bad code", which sends the reader looking in
+        the wrong place.
+        """
         if self.stopped_by_user:
             return "Stopped by you."
         if self.exit_code is None:
             return f"The process ended ({self.exit_status})."
-        return f"The process returned exit code {self.exit_code} ({self.exit_status})."
+        code = int(self.exit_code)
+        unsigned = code & 0xFFFFFFFF
+        if self.exit_status == "normal exit":
+            how = "It ended by itself; this is ORCA's own exit status, not a crash."
+        else:
+            how = "It was killed rather than ending on its own."
+        return f"ORCA ended with exit code {code} (0x{unsigned:08X}). {how}"
 
 
 class OrcaRunner(QObject):

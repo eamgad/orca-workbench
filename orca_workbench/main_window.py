@@ -106,6 +106,7 @@ from .settings import (
 )
 from . import analysis
 from . import spectra
+from . import syncfolders
 from . import window_placement
 from .analysis_view import AnalysisDialog
 from .results import job_key_from_output
@@ -417,6 +418,9 @@ class MainWindow(QMainWindow):
         self._file_entries: list[dict] = []
         self._selected_file = 0
         self._aggregate: dict = {}
+        # The last folder a job ran in to completion: the warning about a
+        # synced folder points at it rather than at nothing.
+        self._last_good_folder = ""
         self.avogadro = AvogadroPane()
         self.avogadro_bridge = AvogadroBridge(self.settings, self)
         # The window's own 3D view, beside the Avogadro pane: Avogadro is a
@@ -2363,6 +2367,8 @@ class MainWindow(QMainWindow):
             self.parent_folder = folder
             self.settings.set_last_directory(folder)
             self._refresh_preview()
+            # Say it while he is choosing, not after the job has died.
+            self.warn_about_run_folder()
 
     # ------------------------------------------------------------------
     # the job
@@ -2846,6 +2852,10 @@ class MainWindow(QMainWindow):
     def run_job(self) -> None:
         if self.runner.is_running():
             return
+        # Before anything is written: a folder a sync client watches is where
+        # ORCA aborts in Startup, and he should hear it now rather than from a
+        # dead job.
+        self.warn_about_run_folder()
         # A new run starts a new report: nothing from the last one carries over.
         self._report_files = []
         if self.current_job_type().key == "logp":
@@ -3960,6 +3970,10 @@ class MainWindow(QMainWindow):
             self.state_label.setText("Stopped")
         elif summary.terminated_normally:
             self.summary.show_summary(summary, end_line)
+            # A job that finished in this folder is the one worth pointing at
+            # next time a folder looks like the reason a job died.
+            if self.folder:
+                self._last_good_folder = self.folder
         else:
             rejection = orca_parser.parse_input_rejection(result.output_text)
             if rejection:
@@ -4173,6 +4187,8 @@ class MainWindow(QMainWindow):
         rejection = orca_parser.parse_input_rejection(result.output_text)
         if rejection:
             return f"{rejection} {result.describe_end()}"
+        if "error termination in startup" in (result.output_text or "").lower():
+            return self._startup_failure(result)
         if summary.error_line:
             return (
                 f"ORCA stopped with an error: {summary.error_line}. "
@@ -4182,6 +4198,34 @@ class MainWindow(QMainWindow):
             "ORCA did not print its normal-termination banner, so this run did not "
             f"finish cleanly. {result.describe_end()}"
         )
+
+    def _startup_failure(self, result: RunResult) -> str:
+        """ORCA aborted before it read the molecule: say where and what to check.
+
+        His own job aborted this way in a Downloads folder and ran in a Desktop
+        folder, same input and same settings, so the folder leads the message.
+        """
+        folder = self.folder or "the run folder"
+        return (
+            "ORCA stopped before it read the molecule: it aborted in its startup "
+            "phase, which is its launcher and its working folder rather than the "
+            f"chemistry. The run folder was {folder}. A folder a sync client "
+            "watches (OneDrive, Dropbox, Google Drive, iCloud) is the usual "
+            "cause: it moves or locks the files while ORCA writes them, and the "
+            "same job in a plain local folder runs. Check too that ORCA can start "
+            "the number of processes asked for, and that the memory per process is "
+            "memory this machine has. The output's first lines name the command it "
+            f"tried. {result.describe_end()}"
+        )
+
+    def warn_about_run_folder(self) -> bool:
+        """Say it before the job aborts, not after. False when there is nothing."""
+        message = syncfolders.folder_warning(self.folder, self._last_good_folder)
+        if not message:
+            return False
+        self.show_banner(message)
+        self.state_label.setText("Run folder")
+        return True
 
     # ------------------------------------------------------------------
     # messages
