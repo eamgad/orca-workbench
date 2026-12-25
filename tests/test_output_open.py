@@ -35,19 +35,28 @@ WATER_XYZ = os.path.join(HERE, "data", "water.xyz")
 
 
 class DialogFilterTests(unittest.TestCase):
-    """The Open output dialog offers the records by default, not behind All files."""
+    """One filter for every Open, and its default entry hides nothing.
 
-    def test_the_first_filter_lists_the_records_and_the_outputs(self):
+    His dialog listed only .GS.hess, .inp, .out, .property.txt and .spectrum,
+    and only All files revealed them: a file the app can read must never need
+    All files.
+    """
+
+    def test_the_first_filter_lists_everything_the_readers_accept(self):
         filters = MainWindow.OUTPUT_DIALOG_FILTER.split(";;")
         first = filters[0]
-        self.assertIn("*.out", first)
-        self.assertIn("*.log", first)
-        self.assertIn("*.txt", first)
+        for pattern in ("*.out", "*.log", "*.txt", "*.inp", "*.xyz", "*.mol",
+                        "*.sdf", "*.pdb", "*.spectrum", "*.cube", "*.hess"):
+            self.assertIn(pattern, first)
         self.assertEqual(filters[-1], "All files (*)")
+
+    def test_every_open_uses_the_same_filter(self):
+        from orca_workbench import main_window
+        self.assertIs(MainWindow.OUTPUT_DIALOG_FILTER, main_window.OPEN_FILTER)
 
     def test_the_records_have_an_entry_of_their_own(self):
         filters = MainWindow.OUTPUT_DIALOG_FILTER.split(";;")
-        self.assertTrue(any("Run records" in entry and "*.txt" in entry
+        self.assertTrue(any("run records" in entry.lower() and "*.txt" in entry
                             for entry in filters), filters)
 
 
@@ -96,9 +105,11 @@ class MenuOpenTests(unittest.TestCase):
             action.trigger()
         self.assertEqual(asked.call_count, 1)
         title, start, filters = asked.call_args[0][1:4]
-        self.assertEqual(title, "Open an ORCA output")
+        self.assertEqual(title, "Open an output")
         self.assertIn("*.out", filters)
         self.assertIn("*.txt", filters)
+        self.assertIn("*.inp", filters)
+        self.assertIn("*.spectrum", filters)
 
     def test_file_open_asks_for_a_geometry(self):
         action = self.menu_action("Open…")
@@ -106,7 +117,9 @@ class MenuOpenTests(unittest.TestCase):
                                return_value=("", "")) as asked:
             action.trigger()
         self.assertEqual(asked.call_count, 1)
+        self.assertEqual(asked.call_args[0][1], "Open a geometry")
         self.assertIn("*.xyz", asked.call_args[0][3])
+        self.assertIn("*.out", asked.call_args[0][3])
 
     def test_file_open_orca_input_asks_for_a_file(self):
         action = self.menu_action("Open ORCA input")
@@ -114,7 +127,9 @@ class MenuOpenTests(unittest.TestCase):
                                return_value=("", "")) as asked:
             action.trigger()
         self.assertEqual(asked.call_count, 1)
+        self.assertEqual(asked.call_args[0][1], "Open ORCA input")
         self.assertIn("*.inp", asked.call_args[0][3])
+        self.assertIn("*.txt", asked.call_args[0][3])
 
     def button(self, text: str) -> QPushButton:
         for candidate in self.window.findChildren(QPushButton):
@@ -127,6 +142,7 @@ class MenuOpenTests(unittest.TestCase):
                                return_value=("", "")) as asked:
             self.button("Open").click()
         self.assertEqual(asked.call_count, 1)
+        self.assertEqual(asked.call_args[0][1], "Open a geometry")
 
     def test_the_geometry_panes_paste_opens_its_dialog(self):
         from orca_workbench.dialogs import PasteGeometryDialog

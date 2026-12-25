@@ -343,6 +343,20 @@ class AtomTableModel(QAbstractTableModel):
         return None
 
 
+# One filter for every Open in the window. Its first entry lists every file the
+# readers accept, so no dialog can hide a file another dialog would open; the
+# narrower entries follow, and "All files" stays last as it always is.
+OPEN_FILTER = (
+    "Everything ORCA Workbench opens "
+    "(*.out *.log *.txt *.inp *.xyz *.mol *.sdf *.sd *.pdb *.ent *.spectrum "
+    "*.cube *.hess *.gbw);;"
+    "ORCA output and run records (*.out *.log *.txt);;"
+    "Geometries (*.xyz *.mol *.sdf *.sd *.pdb *.ent);;"
+    "ORCA input (*.inp);;"
+    "All files (*)"
+)
+
+
 class MainWindow(QMainWindow):
     """One window, one job at a time."""
 
@@ -1379,14 +1393,7 @@ class MainWindow(QMainWindow):
             self,
             "Open a geometry",
             start,
-            "Geometries, outputs and run records "
-            "(*.xyz *.mol *.sdf *.sd *.pdb *.ent *.out *.log *.txt);;"
-            "Geometries (*.xyz *.mol *.sdf *.sd *.pdb *.ent);;"
-            "ORCA output and run records (*.out *.log *.txt);;"
-            "XYZ files (*.xyz);;"
-            "Molfiles and SD files (*.mol *.sdf *.sd);;"
-            "PDB files (*.pdb *.ent);;"
-            "All files (*)",
+            OPEN_FILTER,
         )
         if path:
             self.open_any(path)
@@ -1501,15 +1508,9 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------
     # What an ORCA output carries and a geometry file does not. A file with
     # none of these is refused rather than shown as an empty run.
-    # What the Open output dialog offers. The run's records are .txt files and
-    # the window reads them as readily as an output, so they are listed by the
-    # default entry: nothing he needs is hidden behind "All files".
-    OUTPUT_DIALOG_FILTER = (
-        "ORCA output and run records (*.out *.log *.txt);;"
-        "ORCA output (*.out *.log);;"
-        "Run records: chain and logP (*.txt);;"
-        "All files (*)"
-    )
+    # Every Open uses the one filter above, so the dialog and the dispatch that
+    # opens whatever the file is agree by construction.
+    OUTPUT_DIALOG_FILTER = OPEN_FILTER
 
     OUTPUT_MARKERS = (
         "O   R   C   A",
@@ -1521,7 +1522,7 @@ class MainWindow(QMainWindow):
     def open_output_dialog(self) -> None:
         start = self.folder or self.settings.last_directory() or os.getcwd()
         path, _ = QFileDialog.getOpenFileName(
-            self, "Open an ORCA output", start, self.OUTPUT_DIALOG_FILTER
+            self, "Open an output", start, self.OUTPUT_DIALOG_FILTER
         )
         if path:
             self.load_output_file(path)
@@ -2051,7 +2052,7 @@ class MainWindow(QMainWindow):
     def open_input_dialog(self) -> None:
         start = self.folder or self.settings.last_directory() or os.getcwd()
         path, _ = QFileDialog.getOpenFileName(
-            self, "Open an ORCA input", start, "ORCA input (*.inp);;All files (*)"
+            self, "Open ORCA input", start, OPEN_FILTER
         )
         if path:
             self.load_orca_input(path)
