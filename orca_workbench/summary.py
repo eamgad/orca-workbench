@@ -52,6 +52,16 @@ class SummaryPanel(QGroupBox):
             "each after a line naming it."
         )
         self.save_button.setEnabled(False)
+        # The pane is a column, and a chain's summary is longer than a column
+        # can show. This opens the same text in a window he can size.
+        self.page_button = QPushButton("Open as page")
+        self.page_button.setObjectName("openSummaryPage")
+        self.page_button.setToolTip(
+            "Show the whole summary in its own window, scrollable and "
+            "resizable, with Copy and Save report there."
+        )
+        self.page_button.setEnabled(False)
+        top.addWidget(self.page_button)
         top.addWidget(self.save_button)
         outer.addLayout(top)
         scroll = QScrollArea()
@@ -139,12 +149,17 @@ class SummaryPanel(QGroupBox):
             lines.extend(["", note])
         return "\n".join(lines)
 
+    def notify_changed(self) -> None:
+        """Say the pane's text changed, for an open page to re-read it."""
+        self.contentChanged.emit(self._finished)
+
     def _set_finished(self, finished: bool) -> None:
         finished = bool(finished)
         if finished == self._finished:
             return
         self._finished = finished
         self.save_button.setEnabled(finished)
+        self.page_button.setEnabled(finished)
         self.contentChanged.emit(finished)
 
     # -- writing -------------------------------------------------------
@@ -194,6 +209,9 @@ class SummaryPanel(QGroupBox):
             self._geometry.setPlainText(geometry_text)
             self._job_form.addRow(QLabel(self._geometry_label), self._geometry)
         self._job_box.setVisible(bool(self._job_rows))
+        # The rows are part of the summary, so an open page is told about them
+        # as well as about the values above them.
+        self.notify_changed()
 
     def show_idle(self) -> None:
         self._set_finished(False)
@@ -218,7 +236,6 @@ class SummaryPanel(QGroupBox):
         self._note.setText("")
 
     def show_summary(self, summary: Summary, end_line: str = "") -> None:
-        self._set_finished(True)
         if summary.terminated_normally:
             self._set_status("Terminated normally", "ok")
         elif summary.error_line:
@@ -270,3 +287,6 @@ class SummaryPanel(QGroupBox):
         if end_line:
             notes.append(end_line)
         self._note.setText(" ".join(notes))
+        # Last, not first: the signal goes out after the pane holds this run's
+        # values, so an open page is handed the summary and not the last one.
+        self._set_finished(True)

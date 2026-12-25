@@ -1398,6 +1398,49 @@ class VibronicTests(unittest.TestCase):
         window.close()
         dialog.close()
 
+    def test_all_three_traces_are_drawn_each_with_its_own_colour(self):
+        text = "The fluorescence spectrum was saved in\t\tbenzene.spectrum\n"
+        path = os.path.join(self.folder.name, "benzene.spectrum")
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write("#  Energy(cm-1)   TotalSpectrum   IntensityFC   IntensityHT\n")
+            for step in range(5):
+                energy = 42000.0 + step * 100
+                total = 1.0e-3 / (1 + step)
+                handle.write(f"{energy:12.1f} {total:16.8e} "
+                             f"{0.62 * total:16.8e} {0.38 * total:16.8e}\n")
+        dialog, window = self.open_window(text)
+        series = window.plot.series
+        self.assertEqual([item["label"] for item in series],
+                         ["TotalSpectrum", "IntensityFC", "IntensityHT"])
+        self.assertTrue(all(item["visible"] for item in series))
+        colours = {item["colour"].name() for item in series}
+        self.assertEqual(len(colours), 3)
+        # Each trace carries the file's own numbers.
+        self.assertEqual(series[1]["ys"][0], 0.62 * series[0]["ys"][0])
+        window.close()
+        dialog.close()
+
+    def test_each_trace_has_a_switch_that_hides_it(self):
+        text = "The fluorescence spectrum was saved in\t\tbenzene.spectrum\n"
+        path = os.path.join(self.folder.name, "benzene.spectrum")
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write("#  Energy(cm-1)   TotalSpectrum   IntensityFC   IntensityHT\n")
+            for step in range(4):
+                energy = 42000.0 + step * 100
+                total = 1.0e-3 / (1 + step)
+                handle.write(f"{energy:12.1f} {total:16.8e} "
+                             f"{0.62 * total:16.8e} {0.38 * total:16.8e}\n")
+        dialog, window = self.open_window(text)
+        self.assertEqual([box.text() for box in window.series_boxes],
+                         ["TotalSpectrum", "IntensityFC", "IntensityHT"])
+        window.series_boxes[1].setChecked(False)
+        self.assertFalse(window.plot.series[1]["visible"])
+        self.assertTrue(window.plot.series[0]["visible"])
+        window.series_boxes[1].setChecked(True)
+        self.assertTrue(window.plot.series[1]["visible"])
+        window.close()
+        dialog.close()
+
     def test_a_missing_file_says_so(self):
         from PySide6.QtWidgets import QApplication
 

@@ -659,7 +659,13 @@ two boxes take any narrower window, and the line under them says which part of
 the file is on screen. The curve itself is never resampled: only the axis
 narrows, and the y axis is scaled to what is visible.
 
-**Save CSV** writes every column of the file, not just the two that are drawn:
+Every column of the file is drawn on the same axes, each in its own colour and
+named in a legend in the corner: `TotalSpectrum`, `IntensityFC` and
+`IntensityHT`. A tick box per trace hides any of them, and the y axis rescales to
+what is left. For a benzene absorption run that makes the point at a glance: the
+FC curve is flat and the HT curve carries the band.
+
+**Save CSV** writes every column of the file, not just the ones that are drawn:
 `Energy,TotalSpectrum,IntensityFC,IntensityHT`, one row per row of the file, so
 the FC and HT parts are his as data. The numbers are written at ten significant
 digits, so an intensity of 1.2e-09 stays that and does not become 0.000000.
@@ -711,6 +717,22 @@ Status: Terminated normally
   the ESD chain. Files that are not there are skipped, never faked.
 - Nothing else changes: the automatic `..._logp.txt` and chain record are still
   written as before. The report is an extra file he asks for, not a replacement.
+
+### The summary as a page, and a pane you can size
+
+The Summary pane is a column beside the log, and a chain's summary is longer
+than a column shows at once. Two ways out of that:
+
+- **Open as page** in the pane's header opens the whole summary in its own
+  window: resizable, scrollable, nothing cut off, with **Copy** (the text goes
+  to the clipboard exactly as it is there) and **Save report…** (the same report
+  the pane's own button writes). While it is open it follows the window: a new
+  run replaces what it shows.
+- The **split between the log and the summary is a draggable handle**, so the
+  pane can be made as wide or as narrow as he wants, and the split he leaves it
+  at is remembered next session like the window's own size and place.
+
+Both buttons are greyed out until a finished run has left something in the pane.
 
 ## Tests
 

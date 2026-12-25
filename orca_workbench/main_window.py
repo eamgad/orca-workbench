@@ -111,7 +111,13 @@ from .results import logp_report_text as logp_report
 from .results import esd_chain_rows as chain_results
 from .results import logp_rows as logp_results
 from .summary import SummaryPanel
+from .summary_page import SummaryPage
 from .structure_view import StructurePane
+
+# Where the split between the log and the summary pane is left. A plain string
+# key rather than a constant in settings.py: the Linux port is editing that file
+# and this needs nothing from it.
+KEY_SUMMARY_SPLIT = "layout/summary_split"
 
 COLUMNS = ("Element", "Z", "x", "y", "z", "QM")
 # The multiscale QM layer: one tick per atom, which is what the %qmmm block's
@@ -862,9 +868,20 @@ class MainWindow(QMainWindow):
         bottom.addWidget(self.summary)
         bottom.setStretchFactor(0, 3)
         bottom.setStretchFactor(1, 2)
-        # the summary grew when bold text and the job rows arrived; without
-        # this the log is squeezed to a strip
-        bottom.setSizes([830, 520])
+        bottom.setChildrenCollapsible(False)
+        # The handle between the log and the summary is draggable, so the pane
+        # can be made as wide or as tall as he wants it; the split he leaves it
+        # at is remembered next time.
+        bottom.setHandleWidth(6)
+        self.bottom_splitter = bottom
+        saved = self.settings.value(KEY_SUMMARY_SPLIT, None)
+        sizes = [int(value) for value in saved] if isinstance(saved, (list, tuple)) else []
+        if len(sizes) == 2 and all(size > 0 for size in sizes):
+            bottom.setSizes(sizes)
+        else:
+            # the summary grew when bold text and the job rows arrived; without
+            # this the log is squeezed to a strip
+            bottom.setSizes([830, 520])
         return bottom
 
     def _build_actions(self) -> None:
@@ -917,6 +934,8 @@ class MainWindow(QMainWindow):
         file_menu.addAction(self.save_report_action)
         self.summary.contentChanged.connect(self.save_report_action.setEnabled)
         self.summary.save_button.clicked.connect(self.save_report)
+        self.summary.page_button.clicked.connect(self.open_summary_page)
+        self.summary.contentChanged.connect(self._refresh_summary_page)
         file_menu.addMenu(self.recent_menu)
         file_menu.addSeparator()
         file_menu.addAction(quit_action)
@@ -2999,6 +3018,31 @@ class MainWindow(QMainWindow):
         if path not in self._report_files:
             self._report_files.append(path)
 
+    def open_summary_page(self) -> None:
+        """The whole summary in its own window, scrollable and resizable."""
+        if not self.summary.has_content():
+            return
+        page = getattr(self, "summary_page", None)
+        if page is None:
+            # A lambda, not the bound method: the page then calls whatever
+            # save_report is at the moment he presses the button.
+            page = SummaryPage(self.summary.as_text(), self,
+                               save=lambda: self.save_report())
+            self.summary_page = page
+        else:
+            page.set_text(self.summary.as_text())
+        page.show()
+        page.raise_()
+        page.activateWindow()
+
+    def _refresh_summary_page(self, _has_content: bool = False) -> None:
+        """Keep an open page in step with the pane it copies."""
+        page = getattr(self, "summary_page", None)
+        if page is None:
+            return
+        if self.summary.has_content():
+            page.set_text(self.summary.as_text())
+
     def report_text(self) -> str:
         """The whole report: header, the summary as shown, then the outputs."""
         header = self._report_header or {}
@@ -3427,6 +3471,11 @@ class MainWindow(QMainWindow):
             self.runner.stop()
         # Remember the size and place to come back to, taking the normal
         # geometry so a maximised window still remembers a sane one.
+        splitter = getattr(self, "bottom_splitter", None)
+        if splitter is not None:
+            sizes = [int(size) for size in splitter.sizes()]
+            if len(sizes) == 2 and all(size > 0 for size in sizes):
+                self.settings.set_value(KEY_SUMMARY_SPLIT, sizes)
         self.settings.set_window_size(window_placement.remembered_size(self))
         self.settings.set_window_position(window_placement.remembered_position(self))
         self.settings.sync()

@@ -6,12 +6,12 @@ import os
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QComboBox, QDialog, QDoubleSpinBox, QFileDialog, QHBoxLayout, QLabel,
-    QLineEdit, QMessageBox, QPushButton, QVBoxLayout,
+    QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QFileDialog, QHBoxLayout,
+    QLabel, QLineEdit, QMessageBox, QPushButton, QVBoxLayout,
 )
 
 from . import spectra
-from .plot_widget import SpectrumPlot
+from .plot_widget import SERIES_COLOURS, SpectrumPlot
 from .spectra import (
     FUNCTIONS, DEFAULT_FWHM, NO_REFERENCE_MESSAGE, TMS_NOTE, Spectrum,
     csv_table_text, csv_text,
@@ -317,6 +317,22 @@ class SpectrumWindow(QDialog):
             layout.insertWidget(1, self._row_widget(row))
             self.xmin_box.valueChanged.connect(self.apply_settings)
             self.xmax_box.valueChanged.connect(self.apply_settings)
+        # One switch per trace in the file, so any of them can be hidden. The
+        # curves share the axes and each keeps its own colour and legend entry.
+        self.series_boxes = []
+        if self.fixed_columns and len(self.fixed_columns) > 1:
+            series_row = QHBoxLayout()
+            series_row.addWidget(QLabel("Draw"))
+            for index, (name, _values) in enumerate(self.fixed_columns[1:]):
+                box = QCheckBox(name)
+                box.setChecked(True)
+                box.setToolTip(f"Draw the {name} column of the file.")
+                box.toggled.connect(self.apply_series)
+                series_row.addWidget(box)
+                self.series_boxes.append(box)
+            series_row.addStretch(1)
+            layout.insertWidget(1, self._row_widget(series_row))
+        self.build_series()
         self.apply_settings()
         if self.builder is not None:
             self.rebuild()
@@ -343,6 +359,27 @@ class SpectrumWindow(QDialog):
         if stop - start < 1e-9:
             start, stop = low, high
         return start, stop
+
+    def build_series(self) -> None:
+        """The file's columns after the abscissa, as traces of their own."""
+        if not self.fixed_columns or len(self.fixed_columns) < 2:
+            return
+        xs = list(self.fixed_columns[0][1])
+        series = []
+        for index, (name, values) in enumerate(self.fixed_columns[1:]):
+            colour = SERIES_COLOURS[index % len(SERIES_COLOURS)]
+            visible = True
+            if index < len(self.series_boxes):
+                visible = self.series_boxes[index].isChecked()
+            series.append({
+                "label": name, "xs": xs, "ys": list(values),
+                "colour": colour, "visible": visible,
+            })
+        self.plot.series = series
+
+    def apply_series(self, *_args) -> None:
+        self.build_series()
+        self.plot.recompute()
 
     def show_full_range(self) -> None:
         if self.xmin_box is None or self.xmax_box is None:

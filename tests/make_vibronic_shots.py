@@ -54,6 +54,12 @@ def main() -> int:
     window.show_full_range()
     shots.pump(app, 0.3)
     shots.grab(app, window, os.path.join(out_dir, "screenshot_vibronic_full.png"))
+    # The FC curve flat and the HT curve carrying the band, at a glance.
+    window.show_full_range()
+    window.xmin_box.setValue(40000.0)
+    window.xmax_box.setValue(44500.0)
+    shots.pump(app, 0.3)
+    shots.grab(app, window, os.path.join(out_dir, "screenshot_vibronic_curves.png"))
     window.close()
     dialog.close()
     return 0

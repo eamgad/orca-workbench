@@ -367,6 +367,11 @@ class AnalysisDialog(QDialog):
         xs = data.columns[0]
         ys = data.columns[1] if len(data.columns) > 1 else [0.0] * len(xs)
         label = data.labels[1] if len(data.labels) > 1 else "intensity"
+        if len(data.columns) > 2:
+            # Several traces share the axes now: the axis is plain intensity and
+            # the legend names each trace, so the axis title stays short enough
+            # not to run over the tick numbers.
+            label = "intensity"
         unit = data.unit or "the unit ORCA wrote"
         spectrum = spectra.Spectrum(
             title="ESD vibronic spectrum",
@@ -378,8 +383,10 @@ class AnalysisDialog(QDialog):
                 f"ORCA's own spectrum file, {os.path.basename(path)}, plotted as it "
                 "stands: the line shape and its width are the ones ORCA used "
                 "(LINES and LINEW in the input), so no broadening is applied here."
-                + (f" The file has {len(data.columns)} columns; the first is the "
-                   "abscissa and the second is plotted."
+                + (f" The file has {len(data.columns)} columns: the first is the "
+                   "abscissa, and the other "
+                   f"{len(data.columns) - 1} are drawn, each named in the legend "
+                   "and each with its own switch."
                    if len(data.columns) > 2 else "")
             ),
         )

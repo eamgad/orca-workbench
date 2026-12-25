@@ -13,6 +13,9 @@ INK = QColor("#1d2430")
 GRID = QColor("#e2e7ed")
 AXIS = QColor("#8b95a3")
 CURVE = QColor("#1f5fbf")
+# The colours of a file's several traces: the total, then its parts.
+SERIES_COLOURS = (QColor("#1f5fbf"), QColor("#b45309"), QColor("#0f766e"),
+                  QColor("#7c3aed"))
 STICK = QColor("#3a6ea5")
 IMAGINARY = QColor("#b42318")
 NOTE = QColor("#5a6472")
@@ -45,6 +48,10 @@ class SpectrumPlot(QWidget):
         # from about 10800 to 173000 cm**-1, and the band of interest is a sliver
         # of that. None means the whole range.
         self.x_window: tuple[float, float] | None = None
+        # Several traces from one file, each drawn in its own colour with its
+        # own switch: [{"label", "xs", "ys", "colour", "visible"}]. Empty means
+        # the single curve above is what is drawn.
+        self.series: list[dict] = []
         self.setMinimumSize(QSize(560, 380))
         self.recompute()
 
@@ -126,9 +133,15 @@ class SpectrumPlot(QWidget):
             bottom, top = self.y_range
         else:
             # Only what is on screen counts: a band filling a narrowed window
-            # must not be drawn flat against the height of a far-off one.
+            # must not be drawn flat against the height of a far-off one. With
+            # several traces, the tallest visible one sets the axis.
             low_x, high_x = self.drawn_range()
             visible = [y for x, y in zip(self.xs, self.ys) if low_x <= x <= high_x]
+            for item in self.series:
+                if not item.get("visible", True):
+                    continue
+                visible.extend(y for x, y in zip(item["xs"], item["ys"])
+                               if low_x <= x <= high_x)
             bottom = 0.0
             top = max(visible) * 1.12 if visible else 1.0
         top = top if top > bottom else bottom + 1.0
@@ -185,6 +198,21 @@ class SpectrumPlot(QWidget):
                 py = self._y_to_px(peak.height, rect, top, bottom)
                 painter.setPen(QPen(IMAGINARY if peak.imaginary else STICK, 2))
                 painter.drawLine(int(px), rect.bottom(), int(px), int(py))
+        elif self.series:
+            for item in self.series:
+                if not item.get("visible", True):
+                    continue
+                painter.setPen(QPen(item.get("colour", CURVE), 1.8))
+                path_points = [
+                    (self._x_to_px(x, rect), self._y_to_px(y, rect, top, bottom))
+                    for x, y in zip(item["xs"], item["ys"])
+                ]
+                for index in range(len(path_points) - 1):
+                    painter.drawLine(
+                        int(path_points[index][0]), int(path_points[index][1]),
+                        int(path_points[index + 1][0]),
+                        int(path_points[index + 1][1]),
+                    )
         else:
             painter.setPen(QPen(CURVE, 1.8))
             path_points = [
@@ -198,6 +226,33 @@ class SpectrumPlot(QWidget):
                 )
 
         painter.restore()
+
+        # the legend: one line of colour and name per trace, in the corner of
+        # the plot, so a picture of three curves says which is which
+        visible_series = [item for item in self.series
+                          if item.get("visible", True)]
+        if visible_series:
+            painter.setFont(self.font())
+            metrics = painter.fontMetrics()
+            line_height = metrics.height() + 4
+            width = max(metrics.horizontalAdvance(item["label"])
+                        for item in visible_series) + 34
+            height = line_height * len(visible_series) + 10
+            box = QRect(rect.right() - width - 10, rect.top() + 10, width, height)
+            painter.fillRect(box, QColor(255, 255, 255, 220))
+            painter.setPen(QPen(GRID, 1))
+            painter.drawRect(box)
+            for index, item in enumerate(visible_series):
+                y = box.top() + 6 + index * line_height + line_height // 2
+                painter.setPen(QPen(item.get("colour", CURVE), 3))
+                painter.drawLine(box.left() + 8, y, box.left() + 26, y)
+                painter.setPen(INK)
+                painter.drawText(
+                    QRect(box.left() + 30, y - line_height // 2,
+                          width - 34, line_height),
+                    Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                    item["label"],
+                )
 
         # imaginary modes are marked on the axis so they cannot be missed
         painter.setPen(IMAGINARY)

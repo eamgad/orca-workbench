@@ -1,4 +1,4 @@
-# ORCA Workbench 1.8.23
+# ORCA Workbench 1.8.24
 
 One file. Double-click `ORCAWorkbench.exe`. No Python needed.
 
@@ -37,6 +37,22 @@ A single window for running ORCA 7 jobs on a molecule you already have as an
   the input, and after a job the coordinates ORCA reports are sent over.
 - The window is bold throughout, and it opens at a size that fits the screen it
   launches on, remembering the size and place you leave it at.
+
+## New in 1.8.24: the summary as a page, and every vibronic curve
+
+**Open as page**, in the Summary pane's header, shows the whole summary in its
+own window: resizable, scrollable, nothing cut off, with **Copy** and
+**Save report…** in it. It follows the window while it is open, so a new run
+replaces what it shows.
+
+The split between the log and the summary is now a **draggable handle**, and the
+split he leaves it at is remembered next session.
+
+The vibronic window draws **all three columns** of ORCA's `.spectrum` file on the
+same axes, each in its own colour with a legend: `TotalSpectrum`, `IntensityFC`
+and `IntensityHT`. A tick box per trace hides any of them, the x range and Full
+range work across all three, and Save PNG and Save CSV cover all of them. For a
+benzene absorption run the FC curve is flat and the HT curve carries the band.
 
 ## New in 1.8.23: the ESD chain's numbers, read from the right place
 

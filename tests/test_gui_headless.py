@@ -24,6 +24,7 @@ if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
 from PySide6.QtCore import QEventLoop, QSettings, Qt, QTimer  # noqa: E402
+from PySide6.QtGui import QGuiApplication  # noqa: E402
 
 from orca_workbench.app import build_app  # noqa: E402
 from orca_workbench.main_window import QM_COLUMN, MainWindow  # noqa: E402
@@ -308,6 +309,96 @@ class CoresTests(WindowTestCase):
                 text = handle.read()
             self.assertIn("  nprocs 1", text, name)
             self.assertIn("%maxcore", text, name)
+
+
+class SummaryPageTests(WindowTestCase):
+    """The summary as a page of its own, and a split he can drag."""
+
+    def run_logp(self) -> None:
+        self.load_water()
+        self.settings.set_orca_path(make_stub_executable())
+        self.window.job_box.setCurrentIndex(self.window.job_box.findData("logp"))
+        self.window._update_job_fields()
+        self.assertTrue(self.run_and_wait())
+
+    def test_the_page_button_waits_for_a_finished_run(self):
+        self.assertFalse(self.window.summary.page_button.isEnabled())
+        self.run_logp()
+        self.assertTrue(self.window.summary.page_button.isEnabled())
+
+    def test_the_page_shows_the_whole_summary_word_for_word(self):
+        self.run_logp()
+        self.window.summary.page_button.click()
+        self.app.processEvents()
+        page = self.window.summary_page
+        self.assertIsNotNone(page)
+        self.assertEqual(page.text(), self.window.summary.as_text())
+        # Nothing is cut off: the last line of the summary is in the page.
+        last = [line for line in self.window.summary.as_text().splitlines()
+                if line.strip()][-1]
+        self.assertIn(last, page.text())
+        # And it is a real window he can resize, with the text scrolling in it.
+        self.assertGreater(page.width(), 400)
+        page.resize(1100, 900)
+        self.assertEqual(page.width(), 1100)
+        self.assertTrue(page.view.isReadOnly())
+        page.close()
+
+    def test_copy_puts_the_summary_on_the_clipboard(self):
+        self.run_logp()
+        self.window.open_summary_page()
+        page = self.window.summary_page
+        page.copy_button.click()
+        self.app.processEvents()
+        clipboard = QGuiApplication.clipboard()
+        self.assertEqual(clipboard.text(), self.window.summary.as_text())
+        self.assertIn("Copied", page.note.text())
+        page.close()
+
+    def test_save_report_from_the_page_is_the_same_report(self):
+        self.run_logp()
+        self.window.open_summary_page()
+        page = self.window.summary_page
+        from unittest import mock
+        with mock.patch.object(self.window, "save_report") as handler:
+            page.save_button.click()
+        self.assertEqual(handler.call_count, 1)
+        page.close()
+
+    def test_the_page_follows_the_next_run(self):
+        self.run_logp()
+        self.window.open_summary_page()
+        page = self.window.summary_page
+        first = page.text()
+        self.window.method_box.setCurrentText("PBE0")
+        self.assertTrue(self.run_and_wait())
+        self.app.processEvents()
+        self.assertNotEqual(page.text(), first)
+        self.assertEqual(page.text(), self.window.summary.as_text())
+        page.close()
+
+    def test_the_split_between_the_log_and_the_summary_can_be_dragged(self):
+        splitter = self.window.bottom_splitter
+        self.assertGreater(splitter.handleWidth(), 0)
+        self.assertFalse(splitter.childrenCollapsible())
+        before = splitter.sizes()
+        splitter.setSizes([400, 900])
+        self.app.processEvents()
+        after = splitter.sizes()
+        self.assertNotEqual(before, after)
+        self.assertGreater(after[1], before[1])
+
+    def test_the_split_is_remembered_next_time(self):
+        self.window.bottom_splitter.setSizes([400, 900])
+        self.app.processEvents()
+        wanted = self.window.bottom_splitter.sizes()
+        self.window.close()
+        self.app.processEvents()
+        again = MainWindow(self.settings)
+        again.show()
+        self.app.processEvents()
+        self.assertEqual(again.bottom_splitter.sizes(), wanted)
+        again.close()
 
 
 class ChainSummaryFixTests(WindowTestCase):
