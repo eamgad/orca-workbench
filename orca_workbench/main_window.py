@@ -2265,7 +2265,7 @@ class MainWindow(QMainWindow):
 
     def paste_geometry_dialog(self) -> None:
         dialog = PasteGeometryDialog(self)
-        if dialog.exec() != dialog.Accepted:
+        if dialog.exec() != QDialog.Accepted:
             return
         try:
             atoms = parse_geometry(dialog.geometry_text())
@@ -4170,7 +4170,7 @@ class MainWindow(QMainWindow):
             self.settings.avogadro_socket(),
             self,
         )
-        if dialog.exec() == dialog.Accepted:
+        if dialog.exec() == QDialog.Accepted:
             self.set_orca_executable(dialog.chosen_path())
             self.settings.set_avogadro_path(dialog.chosen_avogadro_path())
             self.settings.set_avogadro_socket(dialog.chosen_socket_name())

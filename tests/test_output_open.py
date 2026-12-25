@@ -145,11 +145,22 @@ class MenuOpenTests(unittest.TestCase):
         self.assertEqual(asked.call_args[0][1], "Open a geometry")
 
     def test_the_geometry_panes_paste_opens_its_dialog(self):
+        from PySide6.QtWidgets import QDialog
         from orca_workbench.dialogs import PasteGeometryDialog
+        # Accepting the dialog has to carry on into the paste: the handler used
+        # to compare against a name the dialog does not have, which raised after
+        # the dialog closed and pasted nothing.
+        problems = []
+        self.window.show_problem = problems.append
         with mock.patch.object(PasteGeometryDialog, "exec",
-                               return_value=0) as opened:
+                               return_value=QDialog.Accepted) as opened, \
+                mock.patch.object(PasteGeometryDialog, "geometry_text",
+                                  return_value="3\nwater\nO 0 0 0.1\n"
+                                                 "H 0 0.75 -0.47\nH 0 -0.75 -0.47\n"):
             self.button("Paste").click()
         self.assertEqual(opened.call_count, 1)
+        self.assertEqual(problems, [])
+        self.assertEqual(len(self.window.atoms), 3)
 
 
 class OutputOpenTests(unittest.TestCase):
