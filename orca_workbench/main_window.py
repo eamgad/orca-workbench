@@ -123,6 +123,9 @@ from .structure_view import StructurePane
 # key rather than a constant in settings.py: the Linux port is editing that file
 # and this needs nothing from it.
 KEY_SUMMARY_SPLIT = "layout/summary_split"
+KEY_VERTICAL_SPLIT = "layout/vertical_split"
+KEY_TOP_SPLIT = "layout/top_split"
+KEY_GEOMETRY_SPLIT = "layout/geometry_split"
 
 COLUMNS = ("Element", "Z", "x", "y", "z", "QM")
 # The multiscale QM layer: one tick per atom, which is what the %qmmm block's
@@ -386,6 +389,9 @@ class MainWindow(QMainWindow):
         self._report_header: dict = {}
         # Every output file of the run, the whole run first, and which one the
         # pane, the pictures and the report are showing.
+        # Every draggable split in the window, by the key its sizes are saved
+        # under.
+        self._splitters: dict = {}
         self._file_entries: list[dict] = []
         self._selected_file = 0
         self._aggregate: dict = {}
@@ -423,12 +429,12 @@ class MainWindow(QMainWindow):
         outer.addWidget(self.banner)
 
         vertical = QSplitter(Qt.Vertical)
-        vertical.setChildrenCollapsible(False)
         vertical.addWidget(self._build_top())
         vertical.addWidget(self._build_bottom())
         vertical.setStretchFactor(0, 4)
         vertical.setStretchFactor(1, 5)
-        vertical.setSizes([490, 410])
+        self._track_splitter(KEY_VERTICAL_SPLIT, vertical, [490, 410],
+                             minimums=[(0, "height", 260), (1, "height", 200)])
         outer.addWidget(vertical, 1)
 
         self.setCentralWidget(central)
@@ -437,12 +443,12 @@ class MainWindow(QMainWindow):
 
     def _build_top(self) -> QWidget:
         top = QSplitter(Qt.Horizontal)
-        top.setChildrenCollapsible(False)
         top.addWidget(self._build_geometry_group())
         top.addWidget(self._build_job_group())
         top.setStretchFactor(0, 4)
         top.setStretchFactor(1, 5)
-        top.setSizes([520, 720])
+        self._track_splitter(KEY_TOP_SPLIT, top, [520, 720],
+                             minimums=[(0, "width", 380), (1, "width", 380)])
         return top
 
     def _build_geometry_group(self) -> QWidget:
@@ -498,7 +504,6 @@ class MainWindow(QMainWindow):
         self.atoms_table.setSelectionBehavior(QTableView.SelectRows)
 
         split = QSplitter(Qt.Vertical)
-        split.setChildrenCollapsible(False)
         split.addWidget(self.atoms_table)
         self.view_tabs = QTabWidget()
         self.view_tabs.setObjectName("viewTabs")
@@ -518,7 +523,8 @@ class MainWindow(QMainWindow):
         split.addWidget(self.view_tabs)
         split.setStretchFactor(0, 1)
         split.setStretchFactor(1, 1)
-        split.setSizes([150, 340])
+        self._track_splitter(KEY_GEOMETRY_SPLIT, split, [150, 340],
+                             minimums=[(0, "height", 110), (1, "height", 150)])
         layout.addWidget(split, 1)
 
         self.atom_count_label = QLabel("0 atoms")
@@ -878,20 +884,11 @@ class MainWindow(QMainWindow):
         bottom.addWidget(self.summary)
         bottom.setStretchFactor(0, 3)
         bottom.setStretchFactor(1, 2)
-        bottom.setChildrenCollapsible(False)
-        # The handle between the log and the summary is draggable, so the pane
-        # can be made as wide or as tall as he wants it; the split he leaves it
-        # at is remembered next time.
-        bottom.setHandleWidth(6)
+        # The summary grew when bold text and the job rows arrived; without the
+        # default split the log would be squeezed to a strip.
         self.bottom_splitter = bottom
-        saved = self.settings.value(KEY_SUMMARY_SPLIT, None)
-        sizes = [int(value) for value in saved] if isinstance(saved, (list, tuple)) else []
-        if len(sizes) == 2 and all(size > 0 for size in sizes):
-            bottom.setSizes(sizes)
-        else:
-            # the summary grew when bold text and the job rows arrived; without
-            # this the log is squeezed to a strip
-            bottom.setSizes([830, 520])
+        self._track_splitter(KEY_SUMMARY_SPLIT, bottom, [830, 520],
+                             minimums=[(0, "width", 300), (1, "width", 380)])
         return bottom
 
     def _build_actions(self) -> None:
@@ -3088,6 +3085,38 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------
     # one summary per output file
     # ------------------------------------------------------------------
+    def _track_splitter(self, key: str, splitter, default_sizes,
+                        minimums=()) -> None:
+        """One draggable, remembered handle, with nothing collapsing to nothing.
+
+        The sizes are saved on close under this key and put back next session,
+        so every pane in the window is his to size and stays where he left it.
+        """
+        splitter.setChildrenCollapsible(False)
+        splitter.setHandleWidth(6)
+        for index, axis, size in minimums:
+            widget = splitter.widget(index)
+            if widget is None:
+                continue
+            if axis == "width":
+                widget.setMinimumWidth(max(widget.minimumWidth(), size))
+            else:
+                widget.setMinimumHeight(max(widget.minimumHeight(), size))
+        saved = self.settings.value(key, None)
+        sizes = ([int(value) for value in saved]
+                 if isinstance(saved, (list, tuple)) else [])
+        if len(sizes) == splitter.count() and all(size > 0 for size in sizes):
+            splitter.setSizes(sizes)
+        else:
+            splitter.setSizes(list(default_sizes))
+        self._splitters[key] = splitter
+
+    def _save_splitters(self) -> None:
+        for key, splitter in getattr(self, "_splitters", {}).items():
+            sizes = [int(size) for size in splitter.sizes()]
+            if sizes and all(size > 0 for size in sizes):
+                self.settings.set_value(key, sizes)
+
     def _file_header(self, path: str, label: str) -> dict:
         """The run's header, renamed for one of its files."""
         header = dict(self._report_header)
@@ -3702,11 +3731,7 @@ class MainWindow(QMainWindow):
             self.runner.stop()
         # Remember the size and place to come back to, taking the normal
         # geometry so a maximised window still remembers a sane one.
-        splitter = getattr(self, "bottom_splitter", None)
-        if splitter is not None:
-            sizes = [int(size) for size in splitter.sizes()]
-            if len(sizes) == 2 and all(size > 0 for size in sizes):
-                self.settings.set_value(KEY_SUMMARY_SPLIT, sizes)
+        self._save_splitters()
         self.settings.set_window_size(window_placement.remembered_size(self))
         self.settings.set_window_position(window_placement.remembered_position(self))
         self.settings.sync()

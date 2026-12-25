@@ -601,6 +601,49 @@ class SummaryPageTests(WindowTestCase):
         self.assertEqual(again.bottom_splitter.sizes(), wanted)
         again.close()
 
+    def test_every_split_in_the_window_is_draggable(self):
+        # The left column against the job panel, the table against the 3D view,
+        # the log against the summary, and the top half against the bottom.
+        self.assertEqual(len(self.window._splitters), 4, list(self.window._splitters))
+        for key, splitter in self.window._splitters.items():
+            self.assertGreater(splitter.handleWidth(), 0, key)
+            self.assertFalse(splitter.childrenCollapsible(), key)
+            before = splitter.sizes()
+            splitter.setSizes([value + 40 for value in before])
+            self.app.processEvents()
+            self.assertNotEqual(splitter.sizes(), before, key)
+
+    def test_no_pane_can_be_collapsed_to_nothing(self):
+        for key, splitter in self.window._splitters.items():
+            horizontal = splitter.orientation() == Qt.Horizontal
+            for index in range(splitter.count()):
+                widget = splitter.widget(index)
+                size = (widget.minimumWidth() if horizontal
+                        else widget.minimumHeight())
+                self.assertGreaterEqual(size, 100, f"{key} child {index}")
+
+    def test_every_split_is_remembered_next_time(self):
+        wanted = {}
+        for key, splitter in self.window._splitters.items():
+            splitter.setSizes([120 + 60 * index
+                               for index in range(splitter.count())])
+            wanted[key] = splitter.sizes()
+        self.app.processEvents()
+        self.window.close()
+        self.app.processEvents()
+        again = MainWindow(self.settings)
+        again.show()
+        self.app.processEvents()
+        for key, sizes in wanted.items():
+            got = again._splitters[key].sizes()
+            total = sum(sizes)
+            for index, size in enumerate(sizes):
+                # The split is restored as the same proportion of the space it
+                # has: a window a few pixels different rescales it evenly.
+                self.assertAlmostEqual(got[index] / sum(got), size / total,
+                                       places=2, msg=f"{key} child {index}")
+        again.close()
+
 
 class ChainSummaryFixTests(WindowTestCase):
     """The three numbers the benzene chain reported wrongly, on a real chain."""

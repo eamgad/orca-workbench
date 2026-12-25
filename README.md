@@ -765,9 +765,11 @@ than a column shows at once. Two ways out of that:
   to the clipboard exactly as it is there) and **Save report…** (the same report
   the pane's own button writes). While it is open it follows the window: a new
   run replaces what it shows.
-- The **split between the log and the summary is a draggable handle**, so the
-  pane can be made as wide or as narrow as he wants, and the split he leaves it
-  at is remembered next session like the window's own size and place.
+- **Every split in the window is a draggable handle**: the left column against
+  the job panel, the geometry table against the 3D views, the log against the
+  summary, and the top half against the bottom. No pane can be dragged to
+  nothing, each has a minimum that keeps it usable, and each split is saved on
+  close and put back next session, the way the window's own size and place are.
 
 Both buttons are greyed out until a finished run has left something in the pane.
 

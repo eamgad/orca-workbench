@@ -57,8 +57,10 @@ diagram with the HOMO and LUMO named and the gap in eV, its IR, Raman or vibroni
 spectrum, and for the whole chain an energy profile across the steps. A file with
 no such table shows no such chart.
 
-The split between the log and the summary is now a **draggable handle**, and the
-split he leaves it at is remembered next session.
+**Every split in the window is a draggable handle**: the left column against the
+job panel, the geometry table against the 3D views, the log against the summary,
+and the top half against the bottom. No pane can be dragged to nothing, each has
+a minimum that keeps it usable, and each split is remembered next session.
 
 The vibronic window draws **all three columns** of ORCA's `.spectrum` file on the
 same axes, each in its own colour with a legend: `TotalSpectrum`, `IntensityFC`
