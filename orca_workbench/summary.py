@@ -265,7 +265,11 @@ class SummaryPanel(QGroupBox):
         self._note.setText("")
 
     def show_summary(self, summary: Summary, end_line: str = "") -> None:
-        if summary.terminated_normally:
+        if summary.input_rejection:
+            # The run never started, so this is not a calculation that stopped
+            # part-way, and the status says what ORCA refused.
+            self._set_status(summary.input_rejection, "error")
+        elif summary.terminated_normally:
             self._set_status("Terminated normally", "ok")
         elif summary.error_line:
             self._set_status("ORCA stopped with an error", "error")

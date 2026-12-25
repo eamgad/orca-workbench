@@ -1,0 +1,35 @@
+ESD chain
+=========
+
+Spectrum      ESD Absorption (FC/HT)
+Molecule      Benzene.xyz (12 atoms)
+Level         LibXC(B3LYP) def2-SVP
+Excited states NRoots 10, state 1 optimised
+
+Steps, in order
+  1. S0 Opt + Hess
+     input  Benzene_esd_1_s0_4.inp
+     output Benzene_esd_1_s0_4.out
+     Hessian Benzene_esd_1_s0_4.hess
+  2. S1 Opt + Hess
+     input  Benzene_esd_2_s1_2.inp
+     output Benzene_esd_2_s1_2.out
+     Hessian Benzene_esd_2_s1_2.hess
+  3. ESD Absorption (FC/HT)
+     input  Benzene_esd_3_spectrum.inp
+     output Benzene_esd_3_spectrum.out
+
+Hessians used by the spectrum
+  S0 Opt + Hess    Benzene_esd_1_s0_4.hess
+  S1 Opt + Hess    Benzene_esd_2_s1_2.hess
+
+Results, as ORCA printed them
+  1. S0 Opt + Hess         E = -231.93071947 Eh, lowest mode 417.69 cm**-1, 0 imaginary
+  2. S1 Opt + Hess         E = -231.73375740 Eh, lowest mode 265.50 cm**-1, 0 imaginary, lowest excitation 0.0 cm**-1 (0.1 nm)
+  Rate constant            not reported
+  FC / HT share            not reported
+  Spectrum file            absorption (C:\Users\eamga\Desktop\Benzene\Benzene_esd_3_spectrum.spectrum)
+  Rotatory strengths       10 in the CD spectrum; largest |R| = -0.00174 (1e-40 cgs) at 156.6 nm
+
+Written 2026-12-25 00:43 by ORCA Workbench 1.8.22.
+

@@ -295,6 +295,26 @@ class TddftTests(unittest.TestCase):
     def test_no_absorption_table(self):
         self.assertIsNone(orca_parser.parse_tddft_states("! SP\n"))
 
+    # An S1 optimisation prints a table at every geometry it tries. One of his
+    # printed a first row of zeros, and the chain record then said "lowest
+    # excitation 0.0 cm**-1 (0.1 nm)" for a state 5.36 eV above the ground
+    # state. A transition is a positive energy, and its units agree.
+    ZERO_ROW = TDDFT_EXAMPLE.replace(
+        "   0   16964.7    589.5   0.000083715",
+        "   0       0.0      0.1   0.000000000",
+    )
+    ONLY_ZEROS = ("ABSORPTION SPECTRUM VIA TRANSITION ELECTRIC DIPOLE MOMENTS\n"
+                  "-----------------------------------------------------------\n"
+                  "   0       0.0      0.1   0.000000000\n")
+
+    def test_a_zero_energy_row_is_not_a_transition(self):
+        states = orca_parser.parse_tddft_states(self.ZERO_ROW)
+        self.assertEqual([round(state.energy_cm) for state in states],
+                         [19477, 25753, 26310])
+
+    def test_a_table_of_nothing_but_zeros_is_no_table(self):
+        self.assertIsNone(orca_parser.parse_tddft_states(self.ONLY_ZEROS))
+
     def test_cd_table_is_read(self):
         rows = orca_parser.parse_cd_spectrum(CD_EXAMPLE)
         self.assertIsNotNone(rows)
@@ -351,6 +371,26 @@ class TddftTests(unittest.TestCase):
         self.assertIn("1.402884", values["Strongest transition"])
         self.assertEqual(label, "Absorption table")
         self.assertEqual(len(block.splitlines()), 4)
+
+
+class ChainStepSummaryTests(unittest.TestCase):
+    """The one line each chain step contributes to the record."""
+
+    def test_an_impossible_excitation_is_left_out_of_the_line(self):
+        # Better no number than a number that cannot be true.
+        text = "FINAL SINGLE POINT ENERGY      -231.733757\n" + TddftTests.ONLY_ZEROS
+        line = results._step_summary("s1", text) or ""
+        self.assertIn("E = -231.73375700 Eh", line)
+        self.assertNotIn("excitation", line)
+
+    def test_a_real_excitation_is_reported_in_three_units(self):
+        text = "FINAL SINGLE POINT ENERGY      -231.733757\n" + TDDFT_EXAMPLE
+        line = results._step_summary("s1", text) or ""
+        self.assertIn("lowest excitation 2.1034 eV, 16964.7 cm**-1, 589.5 nm", line)
+
+    def test_an_optimisation_step_that_is_not_excited_reports_no_excitation(self):
+        text = "FINAL SINGLE POINT ENERGY      -231.930719\n" + TDDFT_EXAMPLE
+        self.assertNotIn("excitation", results._step_summary("s0", text) or "")
 
 
 class EsdTests(unittest.TestCase):

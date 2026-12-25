@@ -263,6 +263,58 @@ class FinalGeometryTests(unittest.TestCase):
         self.assertEqual([len(block) for block in blocks], [3, 1])
 
 
+class HisSinglePointOutputTests(unittest.TestCase):
+    """His own Benzene single point: the output that drew a single atom.
+
+    It prints the geometry twice, first in Angstrom and then in A.U. with an
+    atom number, ZA, the fragment and the mass in front of the coordinates,
+    and every row is followed by a blank line. The Angstrom block read as one
+    atom because the blank line ended it; the A.U. block is the same twelve
+    atoms in other units, not a second geometry.
+    """
+
+    NAME = "benzene_esd_3_spectrum.out"
+
+    def read(self) -> str:
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                            "data", self.NAME)
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            return handle.read()
+
+    def test_the_two_blocks_are_one_geometry_not_two(self):
+        blocks = parser.parse_geometry_blocks(self.read())
+        self.assertEqual([len(block) for block in blocks], [12])
+
+    def test_all_twelve_atoms_are_read(self):
+        atoms, problem = parser.pick_run_geometry(self.read())
+        self.assertEqual(problem, "")
+        self.assertEqual(len(atoms), 12)
+        self.assertEqual([atom.symbol for atom in atoms],
+                         ["H", "C", "C", "H", "C", "H",
+                          "C", "H", "C", "H", "C", "H"])
+        self.assertAlmostEqual(atoms[0].x, -0.285065, places=6)
+        self.assertAlmostEqual(atoms[0].z, 1.747753, places=6)
+
+    def test_a_blank_line_between_rows_does_not_end_a_block(self):
+        text = ("CARTESIAN COORDINATES (ANGSTROEM)\n"
+                "------------------------------\n"
+                "  C    0.000000   1.396000   0.000000\n\n"
+                "  H    0.000000   2.479000   0.000000\n\n"
+                "another section\n")
+        blocks = parser.parse_geometry_blocks(text)
+        self.assertEqual([len(block) for block in blocks], [2])
+
+    def test_a_file_with_only_an_au_block_is_read_in_angstrom(self):
+        text = ("CARTESIAN COORDINATES (A.U.)\n"
+                "----------------------------\n"
+                "  NO LB      ZA    FRAG     MASS         X           Y           Z\n"
+                "   0 C     6.0000    0    12.011    0.000000    0.000000    0.000000\n"
+                "   1 H     1.0000    0     1.008    1.889726    0.000000    0.000000\n")
+        atoms = parser.parse_cartesian_coordinates(text)
+        self.assertEqual([atom.symbol for atom in atoms], ["C", "H"])
+        self.assertAlmostEqual(atoms[1].x, 1.0, places=6)
+
+
 class RealOrbitalTableTests(unittest.TestCase):
     """The three real outputs: what the table says is what the parser says."""
 

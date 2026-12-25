@@ -1868,6 +1868,18 @@ class MainWindow(QMainWindow):
         expected = [atom.symbol for atom in self.atoms] or None
         atoms, problem = orca_parser.pick_run_geometry(text or "", expected)
         if atoms:
+            declared = orca_parser.parse_atom_count(text or "")
+            if declared is not None and len(atoms) != declared:
+                # A partial read of a coordinate block draws part of a molecule
+                # and builds a job that cannot start from it, so it is said
+                # rather than shown.
+                self.structure.set_run_problem(
+                    f"The output says the run had {declared} atoms, but only "
+                    f"{len(atoms)} could be read from its coordinate block. The "
+                    "geometry is not drawn and no job is built from it: "
+                    "the file needs reading again."
+                )
+                return None
             if not self.atoms:
                 # Nothing was loaded, so the table would read "0 atoms" beside a
                 # drawn molecule. It gets the same atoms the pane draws, named
@@ -1885,6 +1897,14 @@ class MainWindow(QMainWindow):
             return
         atoms = orca_parser.parse_cartesian_coordinates(text)
         if not atoms:
+            return
+        declared = orca_parser.parse_atom_count(text)
+        if declared is not None and len(atoms) != declared:
+            self.log_view.appendPlainText(
+                f"--- the output says the run had {declared} atoms but only "
+                f"{len(atoms)} could be read from its coordinate block, so the "
+                "table is left empty."
+            )
             return
         self.set_atoms(list(atoms), name)
         self.log_view.appendPlainText(

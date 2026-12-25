@@ -36,6 +36,9 @@ _RE_WALL_TIME = re.compile(
     r"(\d+)\s+seconds?\s+(\d+)\s+msec"
 )
 _RE_CARTESIANS = re.compile(r"^CARTESIAN COORDINATES \(ANGSTROEM\)", re.MULTILINE)
+_RE_CARTESIANS_AU = re.compile(r"^CARTESIAN COORDINATES \(A\.U\.\)", re.MULTILINE)
+# ORCA's A.U. coordinates are Bohr; the viewer draws Angstrom.
+BOHR_TO_ANGSTROM = 0.529177210903
 _RE_DIPOLE_AU = re.compile(r"Magnitude \(a\.u\.\)\s*:\s*(-?\d+\.\d+)")
 _RE_DIPOLE_DEBYE = re.compile(r"Magnitude \(Debye\)\s*:\s*(-?\d+\.\d+)")
 _RE_ORBITAL_ROW = re.compile(
@@ -89,6 +92,7 @@ class Gap:
 class Summary:
     terminated_normally: bool = False
     error_line: str | None = None
+    input_rejection: str = ""
     final_energy_eh: float | None = None
     scf: ScfInfo = field(
         default_factory=lambda: ScfInfo(None, None, "SCF convergence was not reported.")
@@ -130,6 +134,20 @@ def parse_input_rejection(text: str) -> str:
             groups = [group for group in match.groups() if group]
             return sentence.format(*groups) if groups else sentence
     return ""
+
+
+_RE_ATOM_COUNT = re.compile(r"^Number of atoms\s+\.\.\.\s+(\d+)", re.M)
+
+
+def parse_atom_count(text: str) -> int | None:
+    """The atom count ORCA prints in its input echo, or None if it says none.
+
+    It is the file's own statement of how big the run was, so a geometry read
+    from the same file that has a different number of atoms is a partial read,
+    not a molecule.
+    """
+    match = _RE_ATOM_COUNT.search(text or "")
+    return int(match.group(1)) if match else None
 
 
 def parse_terminated_normally(text: str) -> bool:
@@ -660,9 +678,17 @@ def read_esd_spectrum(path: str) -> EsdSpectrum | None:
 
 
 def _read_cartesian_block(text: str, start: int) -> list[Atom]:
-    """The atoms of the block whose heading ends at ``start``."""
+    """The atoms of the block whose heading ends at ``start``.
+
+    A blank line inside the block does not end it: an output that has been
+    through a Windows text mode can carry a doubled line ending between every
+    row, and stopping there would keep the first atom and throw the rest away.
+    The block ends at the first non-blank line that is not a row.
+    """
     atoms: list[Atom] = []
     for line in text[start:].splitlines():
+        if not line.strip():
+            continue
         parts = line.split()
         if len(parts) < 4:
             if atoms:
@@ -677,11 +703,50 @@ def _read_cartesian_block(text: str, start: int) -> list[Atom]:
     return atoms
 
 
+def _read_au_block(text: str, start: int) -> list[Atom]:
+    """The atoms of a CARTESIAN COORDINATES (A.U.) block, in Angstrom.
+
+    ORCA prints this block beside the Angstrom one. Its rows are wider - an
+    atom number, the element, ZA, the fragment and the mass come before the
+    three coordinates - and the coordinates are in Bohr, so the last three
+    columns are the ones to read, converted.
+    """
+    atoms: list[Atom] = []
+    for line in text[start:].splitlines():
+        if not line.strip():
+            continue
+        parts = line.split()
+        if len(parts) < 4 or not parts[0].isdigit():
+            if atoms:
+                break
+            continue
+        try:
+            symbol = normalize_symbol(parts[1])
+            x, y, z = (float(value) * BOHR_TO_ANGSTROM for value in parts[-3:])
+        except (GeometryError, ValueError):
+            if atoms:
+                break
+            continue
+        atoms.append(Atom(symbol, x, y, z))
+    return atoms
+
+
 def parse_geometry_blocks(text: str) -> list[list[Atom]]:
-    """Every CARTESIAN COORDINATES (ANGSTROEM) block in the file, in order."""
+    """Every geometry the output prints, in order, in Angstrom.
+
+    The Angstrom blocks are the geometries. The A.U. block that sits beside
+    one is the same geometry in other units, so it is not a second one and is
+    read only when the file has no Angstrom block at all.
+    """
     blocks = []
     for match in _RE_CARTESIANS.finditer(text or ""):
         atoms = _read_cartesian_block(text, match.end())
+        if atoms:
+            blocks.append(atoms)
+    if blocks:
+        return blocks
+    for match in _RE_CARTESIANS_AU.finditer(text or ""):
+        atoms = _read_au_block(text, match.end())
         if atoms:
             blocks.append(atoms)
     return blocks
@@ -795,15 +860,8 @@ class Frequencies:
 
 
 def parse_all_cartesian_coordinates(text: str) -> list[list[Atom]]:
-    """Every CARTESIAN COORDINATES (ANGSTROEM) block ORCA printed, in order."""
-    blocks: list[list[Atom]] = []
-    for chunk in _RE_CARTESIANS.split(text)[1:]:
-        atoms = parse_cartesian_coordinates(
-            "CARTESIAN COORDINATES (ANGSTROEM)\n" + chunk
-        )
-        if atoms:
-            blocks.append(atoms)
-    return blocks
+    """Every geometry ORCA printed, in order, as parse_geometry_blocks reads it."""
+    return parse_geometry_blocks(text)
 
 
 def parse_optimization(text: str) -> OptInfo:
@@ -1123,8 +1181,9 @@ def parse_tddft_states(text: str) -> list[ExcitedState] | None:
                     break
                 continue
             states.append(state)
-        if states:
-            return states
+        sane = _sane_states(states)
+        if sane:
+            return sane
     # No absorption table: the excited-state block names the same transitions,
     # and its first line is the first transition.
     states = []
@@ -1133,7 +1192,33 @@ def parse_tddft_states(text: str) -> list[ExcitedState] | None:
         states.append(ExcitedState(
             len(states) + 1, cm, NM_CM / cm if cm else 0.0, 0.0, ev,
         ))
-    return states or None
+    return _sane_states(states)
+
+
+def _state_is_sane(state: ExcitedState) -> bool:
+    """True when a parsed transition's own numbers agree and are possible.
+
+    An excitation is a positive energy above the ground state, and its three
+    units describe the same photon. A row that came out as 0.0 cm**-1, or as a
+    0.1 nm wavelength, is a line read wrongly - a state 5.36 eV above the
+    ground state cannot be 0 cm**-1 - and reporting it wrote "lowest
+    excitation 0.0 cm**-1 (0.1 nm)" into a chain record.
+    """
+    if state.energy_cm <= 1.0 or state.energy_ev <= 0.0:
+        return False
+    if abs(state.energy_cm / CM_PER_EV - state.energy_ev) > 0.05:
+        return False
+    if state.wavelength_nm > 0.0:
+        expected = NM_CM / state.energy_cm
+        if abs(state.wavelength_nm - expected) > max(1.0, 0.02 * expected):
+            return False
+    return True
+
+
+def _sane_states(states: list[ExcitedState]) -> list[ExcitedState] | None:
+    """The transitions that survived their own arithmetic, or None."""
+    kept = [state for state in states if _state_is_sane(state)]
+    return kept or None
 
 
 
@@ -1186,6 +1271,7 @@ def summarize(text: str) -> Summary:
     """Everything the summary panel shows, from one output text."""
     summary = Summary()
     summary.terminated_normally = parse_terminated_normally(text)
+    summary.input_rejection = parse_input_rejection(text)
     summary.error_line = parse_error_termination(text)
     summary.final_energy_eh = parse_final_energy_eh(text)
     summary.scf = parse_scf(text)

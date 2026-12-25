@@ -961,6 +961,72 @@ class FinalGeometryTests(WindowTestCase):
         self.assertEqual(len(self.window.atoms), 12)
 
 
+class HisRealFilesTests(WindowTestCase):
+    """His own Benzene files: the single point output and a 1.8.22 record."""
+
+    DATA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
+
+    def copy(self, name: str) -> str:
+        target = os.path.join(self.folder, name)
+        shutil.copy(os.path.join(self.DATA, name), target)
+        return target
+
+    def test_his_output_draws_twelve_atoms_and_the_ring(self):
+        # The file prints its geometry twice, in Angstrom and in A.U., with a
+        # blank line after every row. Opening it with nothing loaded used to
+        # leave one atom on screen and no bonds.
+        path = self.copy("benzene_esd_3_spectrum.out")
+        self.window.set_atoms([], "")
+        self.assertTrue(self.window.open_any(path))
+        self.assertEqual(len(self.window.atoms), 12)
+        self.assertEqual(len(self.window.structure.canvas.atoms), 12)
+        self.assertEqual(self.window.structure.canvas.bond_count(), 12)
+        status = self.window.structure.status.text()
+        self.assertIn("Final geometry from the run's output", status)
+        self.assertIn("12 atoms, 12 bonds", status)
+
+    def test_a_partial_read_is_said_and_never_run(self):
+        # The file states its own atom count. A geometry with fewer atoms than
+        # that is a partial read, so it is not drawn and no job is built from
+        # it: one atom gave "1 electrons with a multiplicity of 1".
+        path = os.path.join(self.folder, "partial.out")
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write("Number of atoms                             ...     12\n"
+                         "CARTESIAN COORDINATES (ANGSTROEM)\n"
+                         "----------------------------------\n"
+                         "  H     -0.285065   -1.754383    1.747753\n")
+        self.window.set_atoms([], "")
+        self.assertTrue(self.window.open_any(path))
+        self.assertEqual(len(self.window.atoms), 0)
+        self.assertEqual(len(self.window.structure.canvas.atoms), 0)
+        status = self.window.structure.status.text()
+        self.assertIn("says the run had 12 atoms", status)
+        self.assertIn("only 1 could be read", status)
+
+    def test_a_record_written_by_1_8_22_opens_with_its_three_steps(self):
+        # Beside the record, under the name the record gives it, so the third
+        # step is a real file and the first two are the ones that are gone.
+        shutil.copy(os.path.join(self.DATA, "benzene_esd_3_spectrum.out"),
+                    os.path.join(self.folder, "Benzene_esd_3_spectrum.out"))
+        record_path = self.copy("benzene_esd_chain.txt")
+        with open(record_path, encoding="utf-8") as handle:
+            record = parse_chain_record(handle.read())
+        self.assertEqual([step.label for step in record.steps],
+                         ["S0 Opt + Hess", "S1 Opt + Hess",
+                          "ESD Absorption (FC/HT)"])
+        self.assertEqual(record.steps[1].input_name, "Benzene_esd_2_s1_2.inp")
+        self.assertEqual(record.steps[1].hessian_name, "Benzene_esd_2_s1_2.hess")
+        self.assertIn("1.8.22", record.written)
+        self.assertTrue(self.window.open_any(record_path))
+        self.assertEqual(self.window.state_label.text(), "Chain opened")
+        labels = [entry["label"] for entry in self.window._file_entries]
+        self.assertEqual(labels[0], "Whole chain")
+        # The two step outputs are not beside it, and that is said, not hidden.
+        self.assertIn("1. S0 Opt + Hess (missing)", labels)
+        self.assertIn("2. S1 Opt + Hess (missing)", labels)
+        self.assertIn("3. ESD Absorption (FC/HT)", labels)
+
+
 class ChainRecordTests(WindowTestCase):
     """A finished chain, opened again from the record it wrote."""
 
