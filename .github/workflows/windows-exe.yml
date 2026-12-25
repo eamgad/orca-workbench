@@ -12,6 +12,10 @@ permissions:
 jobs:
   build:
     runs-on: windows-latest
+    env:
+      # Empty when the secret was never set, which is what the mirror steps
+      # below test for. A secret cannot be read directly in a step's if.
+      PUBLIC_RELEASE_TOKEN: ${{ secrets.PUBLIC_RELEASE_TOKEN }}
     steps:
       - uses: actions/checkout@v4
 
@@ -133,6 +137,12 @@ jobs:
           name: ORCA Workbench ${{ github.ref_name }}
           body_path: packaging/README-exe.md
 
+      - name: Say that the public mirror was skipped
+        if: startsWith(github.ref, 'refs/tags/') && env.PUBLIC_RELEASE_TOKEN == ''
+        run: |
+          Write-Output "--- no PUBLIC_RELEASE_TOKEN secret: this release is in eamgad/orca-workbench only."
+          Write-Output "--- eamgad.github.io has to be mirrored by hand from this run's asset."
+
       - name: Publish the release asset to the public repository
         # He downloads from eamgad.github.io, not from this private repository:
         # that release was created by hand until now, which is a build that
@@ -141,10 +151,11 @@ jobs:
         # the one that was tested.
         #
         # This needs a token with contents write on eamgad/eamgad.github.io,
-        # stored as the PUBLIC_RELEASE_TOKEN secret. Without it this step fails
-        # and the build stops, which is the honest outcome: a release nobody
-        # can download is not published.
-        if: startsWith(github.ref, 'refs/tags/')
+        # stored as the PUBLIC_RELEASE_TOKEN secret. Without it the mirror is
+        # skipped and the run says so, rather than turning red: the release in
+        # this repository is still the one that was tested, and the public copy
+        # can be made by hand. A missing secret must not make a tag build fail.
+        if: startsWith(github.ref, 'refs/tags/') && env.PUBLIC_RELEASE_TOKEN != ''
         uses: softprops/action-gh-release@v2
         with:
           repository: eamgad/eamgad.github.io
