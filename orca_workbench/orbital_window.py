@@ -460,6 +460,17 @@ class OrbitalWindow(QDialog):
             panel.canvas.set_camera(self.camera)
             panel.canvas.set_cube(grid, self.isovalue_box.value())
             panel.show_status("")
+            # An orbital cube names the orbital it holds, so a cube from another
+            # orbital than the one labelled here is said, not silently drawn.
+            if grid.orbital is not None and grid.orbital != panel.orbital.index:
+                self._log(
+                    f"{os.path.basename(path)} holds orbital {grid.orbital}, "
+                    f"not orbital {panel.orbital.index}"
+                )
+                panel.show_status(
+                    f"This cube holds orbital {grid.orbital}, not orbital "
+                    f"{panel.orbital.index}."
+                )
             drew = True
         if drew:
             self.save_button.setEnabled(True)

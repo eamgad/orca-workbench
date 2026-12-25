@@ -479,6 +479,22 @@ class WindowTests(unittest.TestCase):
         self.assertEqual(two.origin, one.origin)
         self.assertTrue((two.values == one.values).all())
 
+    def test_his_real_orca_cube_is_read(self):
+        # ORCA writes the three grid axes straight after the atom count, marks
+        # an orbital cube with a negative atom count, and puts the dataset line
+        # after the atoms. This is his own file, unmodified.
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                            "data", "benzene_sp_mo20a.cube")
+        grid = cube_module.read_cube(path)
+        self.assertEqual(grid.counts, (80, 80, 80))
+        self.assertEqual(len(grid.atoms), 12)
+        self.assertEqual(grid.datasets, 1)
+        self.assertEqual(grid.orbital, 20)
+        self.assertEqual(grid.values.size, 80 * 80 * 80)
+        self.assertLess(grid.values.min(), 0.0)
+        self.assertGreater(grid.values.max(), 0.0)
+        self.assertEqual(grid.atoms[0][0], 1)
+
     def test_a_malformed_line_names_what_it_expected_and_found(self):
         grid = cube_module.synthetic_cube(lambda x, y, z: x + y + z,
                                           counts=8, half_width=3.0)

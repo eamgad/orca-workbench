@@ -31,6 +31,10 @@ class Cube:
     values: np.ndarray         # shape (nx, ny, nz), the first axis slowest
     atoms: list[tuple[int, float, float, float]]
     comment: str = ""
+    # An orbital cube marks itself with a negative atom count and puts one line
+    # after the atoms: how many datasets it holds and which orbital this is.
+    datasets: int = 0
+    orbital: int | None = None
 
     @property
     def shape(self) -> tuple[int, int, int]:
@@ -84,13 +88,38 @@ class Cube:
         return float(c0 * (1 - f[2]) + c1 * f[2])
 
 
-def read_cube(path: str) -> Cube:
-    """Read a Gaussian cube file.
+def _numbers(line: str) -> list[float]:
+    try:
+        return [float(value) for value in line.split()]
+    except ValueError:
+        return []
 
-    Blank lines are not structure: a cube whose every line is followed by an
-    empty one - what a doubled line ending produces - reads exactly like the
-    same cube without them, and "line N" in a complaint means the Nth line
-    that carries something.
+
+def _atom_from(line: str) -> tuple[int, float, float, float] | None:
+    numbers = _numbers(line)
+    if len(numbers) < 4:
+        return None
+    return (int(numbers[0]), numbers[-3], numbers[-2], numbers[-1])
+
+
+def _axis_from(line: str) -> tuple[int, list[float]] | None:
+    numbers = _numbers(line)
+    if len(numbers) < 4:
+        return None
+    count = abs(int(numbers[0]))
+    return count, numbers[1:4]
+
+
+def read_cube(path: str) -> Cube:
+    """Read a Gaussian or ORCA cube file.
+
+    Two things differ between the writers and both are read here. ORCA puts the
+    three grid-axis lines straight after the atom count and the atoms after
+    them, where a Gaussian cube has the atoms first; and an orbital cube marks
+    itself with a negative atom count and puts one line after the atoms naming
+    the datasets and the orbital. Blank lines are not structure: a cube whose
+    every line is followed by an empty one reads exactly like the same cube
+    without them, and "line N" in a complaint means the Nth line with content.
     """
     with open(path, encoding="utf-8", errors="replace") as handle:
         raw = handle.read().splitlines()
@@ -101,74 +130,118 @@ def read_cube(path: str) -> Cube:
     comment = lines[0].strip()
     # The header is a comment line and then the atom count with the origin, but
     # a file can carry more than one comment line: ORCA and other writers do
-    # not agree on that, so the line is found rather than assumed. A cube that
-    # reads this way is simply read; nothing is reported about its header.
+    # not agree on that, so the line is found rather than assumed.
     start = None
     natoms = 0
+    signed_count = 0
     origin: tuple[float, ...] = ()
     for index in range(min(len(lines), 6)):
         parts = lines[index].split()
         if len(parts) < 4:
             continue
         try:
-            count = abs(int(parts[0]))
+            signed_count = int(parts[0])
             values = tuple(float(value) for value in parts[1:4])
         except ValueError:
             continue
-        start, natoms, origin = index, count, values
+        start, natoms, origin = index, abs(signed_count), values
         break
     if start is None:
         raise CubeError(
             f"Line 2 of {path} should hold the number of atoms and the origin."
         )
-    if len(origin) != 3:
-        raise CubeError(f"Line 2 of {path} does not hold three origin values.")
 
-    atoms: list[tuple[int, float, float, float]] = []
-    for offset in range(natoms):
-        position = start + 1 + offset
+    def layout(axes_first: bool):
+        """(counts, steps, atoms, index of the first value line) for one order."""
+        position = start + 1
+        atoms: list[tuple[int, float, float, float]] = []
+        counts: list[int] = []
+        steps: list[list[float]] = []
+        for step in range(2):
+            if (step == 0) == axes_first:
+                for axis in range(3):
+                    if position >= len(lines):
+                        return None
+                    axis_values = _axis_from(lines[position])
+                    if axis_values is None:
+                        return None
+                    counts.append(axis_values[0])
+                    steps.append(axis_values[1])
+                    position += 1
+            else:
+                for offset in range(natoms):
+                    if position >= len(lines):
+                        return None
+                    atom = _atom_from(lines[position])
+                    if atom is None:
+                        return None
+                    atoms.append(atom)
+                    position += 1
+        return counts, steps, atoms, position
+
+    def value_start(position: int) -> int:
+        """The line the grid values begin on, after an orbital cube's header."""
+        if signed_count >= 0:
+            return position
+        return position + 1
+
+    expected = None
+    chosen = None
+    for axes_first in (True, False):
+        found = layout(axes_first)
+        if found is None:
+            continue
+        counts, steps, atoms, position = found
+        if min(counts) < 2:
+            continue
+        wanted = counts[0] * counts[1] * counts[2]
+        available = sum(len(line.split()) for line in lines[value_start(position):])
+        if available == wanted or expected is None:
+            chosen = (axes_first, counts, steps, atoms, position, wanted)
+            if available == wanted:
+                break
+    if chosen is None:
+        raise CubeError(
+            f"Line {start + 2} of {path} should hold an atom as 'Z charge x y z' "
+            f"or a grid axis as 'count step-x step-y step-z'; it reads "
+            f"{lines[start + 1].strip()[:60]!r}."
+        )
+    axes_first, counts, steps, atoms, position, expected = chosen
+
+    datasets = 0
+    orbital: int | None = None
+    first_value_line = value_start(position)
+    if signed_count < 0:
         if position >= len(lines):
-            raise CubeError(f"{path} says {natoms} atoms but stops at {offset}.")
-        parts = lines[position].split()
+            raise CubeError(f"{path} ends before its dataset line.")
+        header = lines[position].split()
         try:
-            # ORCA writes an atom line as "Z charge x y z"; Gaussian writes
-            # "Z x y z". The coordinates are the last three columns either way.
-            numbers = [float(value) for value in parts]
-            if len(numbers) < 4:
-                raise ValueError
-            atoms.append((int(numbers[0]), numbers[-3], numbers[-2], numbers[-1]))
+            datasets = int(header[0])
+            orbital = int(header[1]) if len(header) > 1 else None
         except (IndexError, ValueError):
             raise CubeError(
-                f"Line {position + 1} of {path} should hold an atom as "
-                f"'Z x y z'; it reads {lines[position].strip()[:60]!r}."
-            ) from None
-
-    counts: list[int] = []
-    steps: list[list[float]] = []
-    for axis in range(3):
-        position = start + 1 + natoms + axis
-        parts = lines[position].split()
-        try:
-            counts.append(abs(int(parts[0])))
-            steps.append([float(value) for value in parts[1:4]])
-        except (IndexError, ValueError):
-            raise CubeError(
-                f"Line {position + 1} of {path} should hold a grid axis as "
-                f"'count step-x step-y step-z'; it reads "
+                f"Line {position + 1} of {path} should hold the number of "
+                f"datasets and the orbital as 'count orbital'; it reads "
                 f"{lines[position].strip()[:60]!r}."
             ) from None
-    if min(counts) < 2:
-        raise CubeError(f"{path} has a grid with fewer than two points on an axis.")
 
-    body = " ".join(lines[start + 1 + natoms + 3:]).split()
-    expected = counts[0] * counts[1] * counts[2]
+    # The values are whitespace-separated numbers from here to the end of the
+    # file, however many the writer put on a line, and the grid's own count
+    # decides where they stop. Only the first dataset is read.
+    body = " ".join(lines[first_value_line:]).split()
     if len(body) < expected:
         raise CubeError(
             f"{path} should hold {expected} grid values but holds {len(body)}."
         )
-    values = np.array(body[:expected], dtype=float).reshape(
-        (counts[0], counts[1], counts[2])
-    )
+    try:
+        values = np.array(body[:expected], dtype=float).reshape(
+            (counts[0], counts[1], counts[2])
+        )
+    except ValueError:
+        raise CubeError(
+            f"{path} holds something that is not a number where its grid values "
+            "should be."
+        ) from None
     return Cube(
         origin=(float(origin[0]), float(origin[1]), float(origin[2])),
         steps=np.array(steps, dtype=float),
@@ -176,6 +249,8 @@ def read_cube(path: str) -> Cube:
         values=values,
         atoms=atoms,
         comment=comment,
+        datasets=datasets,
+        orbital=orbital,
     )
 
 
