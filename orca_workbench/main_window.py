@@ -1927,12 +1927,44 @@ class MainWindow(QMainWindow):
                 # drawn molecule. It gets the same atoms the pane draws, named
                 # as the output they came from, so the two always agree.
                 self.set_atoms(list(atoms), label or "the run's output")
+            else:
+                self.follow_the_run_geometry(list(atoms), label)
             self.structure.set_run_geometry(list(atoms), label)
             self.show_structure_page()
             return list(atoms)
         if problem:
             self.structure.set_run_problem(problem)
         return None
+
+    def follow_the_run_geometry(self, atoms, label: str) -> None:
+        """The table follows the geometry the run ended on, named as its source.
+
+        Pressing Run again is how a frequency job is started, and the picture in
+        front of him then has to be the geometry that job starts from: after an
+        optimisation the starting geometry is the wrong answer, and it looks
+        right because the pane showed the optimised one. So the table takes the
+        run's geometry, the label above it names the output it came from, and
+        the input pane's own comment names the same file.
+
+        The file he opened is not thrown away. The 3D pane keeps it behind its
+        "Loaded geometry" button, and "Go back to the file as it is" puts the
+        table, the label and the pane back to the file exactly as it was.
+        """
+        name = label or "the run's output"
+        self.atoms = list(atoms)
+        self.bonds = ()
+        self.atom_labels = ()
+        self.source_name = name
+        self.atom_model.set_atoms(self.atoms)
+        self.atom_count_label.setText(f"{len(self.atoms)} atoms")
+        self.file_label.setText(f"{name} (the geometry this run ended on)")
+        self.file_label.setToolTip(
+            "This run started from the geometry you loaded and ended on this "
+            "one. The table, the picture and the next job all use it. "
+            "Go back to the file as it is restores the file you opened."
+        )
+        self.setWindowTitle(f"ORCA Workbench - {name}")
+        self._refresh_preview()
 
     def _fill_atoms_from_output(self, text: str, name: str) -> None:
         """Put the run's own geometry in the table, when the table is empty."""

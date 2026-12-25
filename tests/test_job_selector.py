@@ -149,6 +149,10 @@ class SelectorTests(SelectorTestCase):
     def test_a_run_writes_the_job_types_own_file(self):
         self.choose("frequency")
         self.window.settings.set_orca_path(STUB_ORCA)
+        # What the pane showed when he pressed Run. After the run the window
+        # follows the geometry the run ended on, so the pane is no longer the
+        # file that was written - and that is the point of the next test module.
+        expected = self.preview()
         self.window.run_job()
         deadline = time.time() + 60
         while time.time() < deadline and self.window.runner.is_running():
@@ -159,7 +163,7 @@ class SelectorTests(SelectorTestCase):
         with open(target, "r", encoding="utf-8") as handle:
             written = handle.read()
         self.assertIn("! B3LYP def2-SVP Freq", written)
-        self.assertEqual(written, self.preview())
+        self.assertEqual(written, expected)
 
 
 class AboutMenuTests(SelectorTestCase):
