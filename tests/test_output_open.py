@@ -131,6 +131,40 @@ class MenuOpenTests(unittest.TestCase):
         self.assertIn("*.inp", asked.call_args[0][3])
         self.assertIn("*.txt", asked.call_args[0][3])
 
+    # -- Open output is available whatever is open in the window ----------
+    def test_open_output_is_available_with_a_chain_record_open(self):
+        record = os.path.join(HERE, "data", "benzene_esd_chain.txt")
+        self.assertTrue(self.window.load_output_file(record))
+        self.app.processEvents()
+        self.assertTrue(self.window.open_output_action.isEnabled())
+        with mock.patch.object(QFileDialog, "getOpenFileName",
+                               return_value=(record, "")) as asked:
+            self.menu_action("Open output").trigger()
+        self.assertEqual(asked.call_count, 1)
+        self.assertEqual(asked.call_args[0][1], "Open an output")
+        # The list starts in the folder of the document that is open.
+        self.assertEqual(os.path.abspath(asked.call_args[0][2]),
+                         os.path.dirname(os.path.abspath(record)))
+        self.assertGreaterEqual(self.window.summary.file_box.count(), 1)
+
+    def test_open_output_is_available_with_an_output_open(self):
+        self.assertTrue(self.window.load_output_file(WATER_OUT))
+        self.app.processEvents()
+        self.assertTrue(self.window.open_output_action.isEnabled())
+        with mock.patch.object(QFileDialog, "getOpenFileName",
+                               return_value=(WATER_OUT, "")) as asked:
+            self.menu_action("Open output").trigger()
+        self.assertEqual(asked.call_count, 1)
+        self.assertGreaterEqual(self.window.summary.file_box.count(), 1)
+
+    def test_open_output_is_available_with_nothing_open(self):
+        self.assertFalse(self.window.atoms)
+        self.assertTrue(self.window.open_output_action.isEnabled())
+        with mock.patch.object(QFileDialog, "getOpenFileName",
+                               return_value=("", "")) as asked:
+            self.menu_action("Open output").trigger()
+        self.assertEqual(asked.call_count, 1)
+
     def button(self, text: str) -> QPushButton:
         for candidate in self.window.findChildren(QPushButton):
             if candidate.text().replace("\u2026", "").strip() == text:

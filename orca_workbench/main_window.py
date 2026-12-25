@@ -965,12 +965,17 @@ class MainWindow(QMainWindow):
         open_action.triggered.connect(self.open_geometry_dialog)
         paste_action = QAction("&Paste geometry…", self)
         paste_action.triggered.connect(self.paste_geometry_dialog)
-        open_output_action = QAction("Open &output…", self)
+        self.open_output_action = QAction("Open &output…", self)
+        open_output_action = self.open_output_action
         open_output_action.setToolTip(
             "Read a finished ORCA .out: the summary and every Job > Output "
             "analysis view work from it exactly as they do after a run."
         )
         open_output_action.triggered.connect(self.open_output_dialog)
+        # It asks for a file and then lets him choose a record from it, so a
+        # document already being open in the window is no reason to grey it out:
+        # a .txt record or an opened output is exactly when he wants this.
+        open_output_action.setEnabled(True)
         self.recent_menu = QMenu("Recent &runs", self)
         self.recent_menu.setToolTip(
             "The ORCA outputs opened or run most recently, newest first."
