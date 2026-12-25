@@ -110,10 +110,12 @@ from . import window_placement
 from .analysis_view import AnalysisDialog
 from .results import job_key_from_output
 from . import chain_record as chain_record_module
+from . import logp_record as logp_record_module
 from .results import job_rows as job_results
 from .results import logp_report_text as logp_report
 from .results import esd_chain_rows as chain_results
 from .results import logp_rows as logp_results
+from .results import logp_from_gibbs, LOGP_KCAL_PER_EH, LOGP_2_303_RT
 from .charts import (
     OrbitalChart, ProfileChart, ScfChart, SeriesChart, SpectrumChart,
 )
@@ -1490,6 +1492,8 @@ class MainWindow(QMainWindow):
             return False
         if chain_record_module.is_chain_record(text):
             return self.load_chain_record(path, text)
+        if logp_record_module.is_logp_record(text):
+            return self.load_logp_record(path, text)
         if not any(marker in text for marker in self.OUTPUT_MARKERS):
             self.show_problem(
                 f"{os.path.basename(path)} does not look like an ORCA output: "
@@ -1654,6 +1658,141 @@ class MainWindow(QMainWindow):
         self._update_analysis_actions()
         self._remember_output(path)
         return True
+
+    def load_logp_record(self, path: str, text: str) -> bool:
+        """The octanol/water pair's record: both outputs, and the logP arithmetic.
+
+        Same rules as the chain record: the pair first in the chooser, one entry
+        per solvent output, and a file the record names but that is gone gets an
+        entry saying so. When an output is missing the numbers come from the
+        record, which wrote them down when the pair finished.
+        """
+        record = logp_record_module.parse_logp_record(text)
+        folder = os.path.dirname(os.path.abspath(path)) or self.folder
+        pairs = [
+            ("1. 1-octanol", record.octanol_out),
+            ("2. water", record.water_out),
+        ]
+        entries = [{"label": "Whole pair", "kind": "aggregate"}]
+        files = [path]
+        texts: dict[str, str] = {}
+        for label, name in pairs:
+            output_path = os.path.join(folder, name) if name else ""
+            found = ""
+            if output_path and os.path.exists(output_path):
+                try:
+                    with open(output_path, "r", encoding="utf-8",
+                              errors="replace") as handle:
+                        found = handle.read()
+                except OSError:
+                    found = ""
+            texts[name] = found
+            missing = not found
+            entry = {
+                "label": f"{label} (missing)" if missing else label,
+                "kind": "file",
+                "path": output_path,
+                "input": "",
+                "text": found,
+                "job": job_key_from_output(found) if found else "",
+                "end_line": (
+                    f"The logP record lists {name or 'this output'}, and it is "
+                    f"not in {folder}." if missing else
+                    f"Read from {name}."
+                ),
+                "header": self._file_header(output_path, label),
+            }
+            if missing:
+                entry["missing"] = True
+                entry["missing_name"] = name or "this output"
+            else:
+                files.append(output_path)
+            entries.append(entry)
+
+        octanol_text = texts.get(record.octanol_out, "")
+        water_text = texts.get(record.water_out, "")
+        if octanol_text and water_text:
+            rows, block, block_label = logp_results(
+                octanol_text, water_text, record.method, record.basis
+            )
+        else:
+            rows, block, block_label = self._logp_rows_from_record(record)
+        summary = orca_parser.summarize(octanol_text or water_text)
+        end_line = f"Read from {os.path.basename(path)}."
+        if record.molecule:
+            end_line += f" {record.molecule}"
+        self._last_result = RunResult(
+            executable="", input_path="", exit_code=None,
+            exit_status="a logP record, opened", stopped_by_user=False,
+            elapsed_seconds=0.0, output_text=octanol_text or water_text,
+            log_path=path,
+        )
+        self._output_path = path
+        self.folder = folder
+        self.settings.set_last_directory(folder)
+        self._report_files = files
+        self._snapshot_report_header(os.path.splitext(os.path.basename(path))[0])
+        aggregate = {
+            "summary": summary, "end_line": end_line, "rows": rows,
+            "block": block, "block_label": block_label,
+            "result": self._last_result, "path": path, "files": files,
+            "header": dict(self._report_header),
+        }
+        if not (octanol_text and water_text):
+            aggregate["problem"] = (
+                "One of the two solvent outputs is not beside the record, so "
+                "this is the arithmetic the pair wrote down, not a fresh read "
+                "of both files."
+            )
+        self.set_file_entries(entries, aggregate)
+        self.log_view.clear()
+        self.log_view.appendPlainText(
+            f"--- read {path}\n--- the logP record: 2 outputs, "
+            f"{len(files) - 1} of them beside it."
+        )
+        self.log_view.appendPlainText(text)
+        self.state_label.setText("logP opened")
+        self._update_analysis_actions()
+        self._remember_output(path)
+        return True
+
+    def _logp_rows_from_record(self, record):
+        """The pair's rows from the numbers the record wrote down."""
+        result = logp_from_gibbs(record.g_octanol, record.g_water)
+        rows: list[tuple[str, str | None]] = [
+            ("Gibbs energy, 1-octanol",
+             None if result.g_octanol is None else f"{result.g_octanol:.8f} Eh"),
+            ("Gibbs energy, water",
+             None if result.g_water is None else f"{result.g_water:.8f} Eh"),
+        ]
+        if result.logp is None:
+            rows.append(("Transfer dG (octanol - water)", None))
+            rows.append(("logP (computed estimate)", None))
+            rows.append(("Why no logP", result.reason))
+            return rows, "", ""
+        rows.append((
+            "Transfer dG (octanol - water)",
+            f"{result.delta_eh:+.8f} Eh = {result.delta_kcal:+.4f} kcal/mol",
+        ))
+        rows.append(("logP (computed estimate)", f"{result.logp:+.2f}"))
+        rows.append((
+            "What it rests on",
+            f"{record.level or 'the level in the record'}, "
+            f"{record.molecule or 'the molecule'}. A computed estimate, not a "
+            "measured partition coefficient.",
+        ))
+        block = "\n".join([
+            f"Gibbs energy, 1-octanol   {result.g_octanol:18.8f} Eh"
+            f"   ({record.octanol_out})",
+            f"Gibbs energy, water       {result.g_water:18.8f} Eh"
+            f"   ({record.water_out})",
+            f"dG = G(octanol) - G(water) = {result.delta_eh:+.8f} Eh",
+            f"   = {result.delta_eh:+.8f} x {LOGP_KCAL_PER_EH} "
+            f"= {result.delta_kcal:+.4f} kcal/mol",
+            f"logP = -dG / (2.303 RT) = -({result.delta_kcal:+.4f}) / "
+            f"{LOGP_2_303_RT} = {result.logp:+.2f}",
+        ])
+        return rows, block, "The arithmetic, from the record"
 
     def _record_files(self, record) -> list[tuple[str, str]]:
         """The files the record names, in the order the chain wrote them."""
@@ -3403,7 +3542,7 @@ class MainWindow(QMainWindow):
         if not stored:
             return
         if stored.get("problem"):
-            self.summary.show_problem(stored["problem"])
+            self.summary.show_problem(stored["problem"], finished=True)
         else:
             self.summary.show_summary(stored["summary"], stored.get("end_line", ""))
         self.summary.show_job_results(
@@ -3427,7 +3566,7 @@ class MainWindow(QMainWindow):
         if entry.get("missing"):
             name = (entry.get("missing_name")
                     or os.path.basename(entry.get("path", "")) or "this file")
-            self.summary.show_problem(f"{name} is not beside the chain record")
+            self.summary.show_problem(f"{name} is not beside the record")
             self.summary.show_job_results([
                 ("File", name),
                 ("State", "missing, so this step has no numbers to show"),

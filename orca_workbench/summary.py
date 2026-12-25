@@ -252,9 +252,13 @@ class SummaryPanel(QGroupBox):
         self._set_status("Running…", "running")
         self._note.setText("")
 
-    def show_problem(self, headline: str) -> None:
-        """A run that never produced output: the reason, and nothing invented."""
-        self._set_finished(False)
+    def show_problem(self, headline: str, finished: bool = False) -> None:
+        """A run that never produced output: the reason, and nothing invented.
+
+        ``finished`` says the pane still holds a result worth opening as a page
+        or saving, which an opened record with a missing file does.
+        """
+        self._set_finished(finished)
         self.clear_job_results()
         self._clear_values()
         self._set_status(headline, "error")

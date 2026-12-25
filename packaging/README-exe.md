@@ -72,6 +72,13 @@ in **(missing)**, and picking it says so plainly instead of the open failing. Th
 chain itself still opens, and then the summary shows the numbers the chain wrote
 down when it finished, with a line naming the files that are gone.
 
+**A finished logP pair opens from its record too.** `<name>_logp.txt` comes back
+as the pair view: **Whole pair** first in the chooser, then 1-octanol and water,
+each with its own summary and charts, and the pair showing both Gibbs energies,
+the transfer dG, logP and the arithmetic it comes from. A solvent output that is
+gone shows as **(missing)** and the pair still reports the numbers the record
+wrote down.
+
 ## New in 1.8.24: the summary as a page, and every vibronic curve
 
 **Open as page**, in the Summary pane's header, shows the whole summary in its

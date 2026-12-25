@@ -392,6 +392,13 @@ picked; the chain still opens, reporting the numbers it wrote down at the time.
 
 The individual ESD entries stay in the list for when one step is all he wants.
 
+`<name>_logp.txt` is how the pair comes back: **File → Open output…** takes that
+record and rebuilds the pair view from it - both solvent outputs in the chooser,
+each with its own summary and charts, and the pair entry showing the two Gibbs
+energies, the transfer dG, logP and the arithmetic. A solvent output that is no
+longer beside the record shows as missing, and the pair still reports the
+numbers it wrote down.
+
 ### Multiscale QM/XTB (ONIOM2)
 
 The partition belongs to the system, not to a run type: ORCA's own example

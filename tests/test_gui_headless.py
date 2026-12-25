@@ -32,6 +32,10 @@ from orca_workbench.app import build_app  # noqa: E402
 from orca_workbench.main_window import QM_COLUMN, MainWindow  # noqa: E402
 from orca_workbench.settings import Settings, find_orca  # noqa: E402
 from orca_workbench.charts import OrbitalChart  # noqa: E402
+from orca_workbench.logp_record import (  # noqa: E402
+    is_logp_record,
+    parse_logp_record,
+)
 from orca_workbench.parser import parse_orbital_tables  # noqa: E402
 from orca_workbench.chain_record import (  # noqa: E402
     is_chain_record,
@@ -767,6 +771,68 @@ class ChainSummaryFixTests(WindowTestCase):
         self.assertIn("42204.2 cm**-1", peak)
 
 
+class LogpRecordTests(WindowTestCase):
+    """A finished logP pair, opened again from its record."""
+
+    def run_pair(self) -> str:
+        self.load_water()
+        self.settings.set_orca_path(make_stub_executable())
+        self.window.job_box.setCurrentIndex(self.window.job_box.findData("logp"))
+        self.window._update_job_fields()
+        self.assertTrue(self.run_and_wait())
+        return os.path.join(self.run_folder, "water_logp.txt")
+
+    def test_the_record_names_both_outputs_and_both_energies(self):
+        path = self.run_pair()
+        with open(path, encoding="utf-8") as handle:
+            text = handle.read()
+        self.assertTrue(is_logp_record(text))
+        record = parse_logp_record(text)
+        self.assertEqual(record.molecule, "water.xyz")
+        self.assertAlmostEqual(record.g_octanol, -76.31589492, places=8)
+        self.assertAlmostEqual(record.g_water, -76.31830629, places=8)
+        self.assertEqual(record.octanol_out, "water_logp_1-octanol.out")
+        self.assertEqual(record.water_out, "water_logp_water.out")
+        self.assertEqual(record.method, "B3LYP")
+        self.assertEqual(record.basis, "def2-SVP")
+
+    def test_opening_the_record_gives_the_pair_and_its_arithmetic(self):
+        path = self.run_pair()
+        live = [title for title, _value in self.window.summary.job_rows()
+                if title != "Saved to"]
+        self.assertTrue(self.window.load_output_file(path))
+        self.assertEqual(
+            [entry["label"] for entry in self.window._file_entries],
+            ["Whole pair", "1. 1-octanol", "2. water"],
+        )
+        rows = dict(self.window.summary.job_rows())
+        self.assertEqual(rows["Gibbs energy, 1-octanol"], "-76.31589492 Eh")
+        self.assertEqual(rows["Gibbs energy, water"], "-76.31830629 Eh")
+        self.assertIn("+0.00241137 Eh", rows["Transfer dG (octanol - water)"])
+        self.assertEqual(rows["logP (computed estimate)"], "-1.11")
+        self.assertEqual(list(rows)[:len(live)], live)
+        block = self.window._aggregate.get("block", "")
+        self.assertIn("logP = -dG / (2.303 RT)", block)
+        self.assertEqual(self.window.state_label.text(), "logP opened")
+        self.window.show_file_entry(1)
+        self.assertIn("Optimisation", dict(self.window.summary.job_rows()))
+        self.assertTrue(self.window.charts_for_selection())
+
+    def test_a_missing_solvent_output_says_so_and_keeps_the_arithmetic(self):
+        path = self.run_pair()
+        os.remove(os.path.join(os.path.dirname(path), "water_logp_water.out"))
+        self.assertTrue(self.window.load_output_file(path))
+        labels = [entry["label"] for entry in self.window._file_entries]
+        self.assertIn("2. water (missing)", labels)
+        self.window.show_file_entry(labels.index("2. water (missing)"))
+        self.assertIn("water_logp_water.out is not beside the record",
+                      self.window.summary.status_text())
+        self.window.show_file_entry(0)
+        rows = dict(self.window.summary.job_rows())
+        self.assertEqual(rows["logP (computed estimate)"], "-1.11")
+        self.assertIn("logP = -dG / (2.303 RT)", self.window._aggregate.get("block", ""))
+
+
 class FinalGeometryTests(WindowTestCase):
     """The 3D pane draws the run's final geometry, or says why it cannot."""
 
@@ -905,7 +971,7 @@ class ChainRecordTests(WindowTestCase):
         labels = [entry["label"] for entry in self.window._file_entries]
         self.assertIn("2. S1 Opt + Hess (missing)", labels)
         self.window.show_file_entry(labels.index("2. S1 Opt + Hess (missing)"))
-        self.assertIn("not beside the chain record",
+        self.assertIn("not beside the record",
                       self.window.summary.status_text())
         rows = dict(self.window.summary.job_rows())
         self.assertEqual(rows["File"], "water_esd_2_s1.out")
