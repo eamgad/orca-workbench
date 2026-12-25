@@ -31,7 +31,8 @@ from orca_workbench import main_window  # noqa: E402
 from orca_workbench.app import build_app  # noqa: E402
 from orca_workbench.main_window import QM_COLUMN, MainWindow  # noqa: E402
 from orca_workbench.settings import Settings, find_orca  # noqa: E402
-from orca_workbench.charts import OrbitalChart  # noqa: E402
+from orca_workbench.charts import OrbitalChart, ProfileChart, ScfChart  # noqa: E402
+from PySide6.QtGui import QFontMetrics  # noqa: E402
 from orca_workbench.logp_record import (  # noqa: E402
     is_logp_record,
     parse_logp_record,
@@ -503,6 +504,55 @@ class RealOrbitalChartTests(WindowTestCase):
                 + f"{10:4d} {0.0:8.4f} {0.1:15.6f} {2.7:15.4f}\n")
         chart = OrbitalChart(parse_orbital_tables(text))
         self.assertIn("far below any valence level", chart.message)
+
+
+class AxisMarginTests(WindowTestCase):
+    """No chart may clip its own tick labels, whatever the numbers are.
+
+    His chain profile lost the leading "-2" of every y label: the labels were
+    wider than the margin the chart reserved for them. Every chart that draws
+    an axis now measures its widest label first and starts the plot after it.
+    """
+
+    DATA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
+
+    def rendered(self, chart):
+        chart.resize(560, 300)
+        chart.show()
+        self.app.processEvents()
+        chart.grab()
+        return chart
+
+    def widest(self, chart, texts) -> int:
+        metrics = QFontMetrics(chart.font())
+        return max(metrics.horizontalAdvance(text) for text in texts)
+
+    def test_the_energy_profile_keeps_a_signed_six_digit_label_whole(self):
+        chart = self.rendered(ProfileChart([
+            ("1. S0 Opt + Hess", -231.93071947),
+            ("2. S1 Opt + Hess", -231.73375740),
+            ("3. ESD Absorption (FC/HT)", -231.72878491),
+        ]))
+        labels = [f"{value:.5f}" for value in (-231.69849, -231.96101)]
+        self.assertGreaterEqual(chart.last_margin_left, self.widest(chart, labels) + 10)
+        chart.close()
+
+    def test_the_scf_chart_reserves_room_for_its_own_labels(self):
+        chart = self.rendered(ScfChart([(index, -231.9 + 1e-4 * index)
+                                        for index in range(1, 12)]))
+        labels = [f"{value:.6f}" for value in (-231.899980, -231.898820)]
+        self.assertGreaterEqual(chart.last_margin_left, self.widest(chart, labels) + 10)
+        chart.close()
+
+    def test_the_orbital_chart_clears_its_rotated_axis_title(self):
+        with open(os.path.join(self.DATA, "benzene_esd_3_spectrum.out"),
+                  encoding="utf-8", errors="replace") as handle:
+            text = handle.read()
+        chart = self.rendered(OrbitalChart(parse_orbital_tables(text)))
+        labels = [f"{value:.2f}" for value in (-14.0, 6.02)]
+        self.assertGreaterEqual(chart.last_margin_left, self.widest(chart, labels) + 10)
+        self.assertGreaterEqual(chart.last_margin_left, 26)
+        chart.close()
 
 
 class ChartTests(WindowTestCase):

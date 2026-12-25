@@ -62,6 +62,48 @@ class Chart(QWidget):
         painter.drawRect(rect)
         return rect
 
+    # -- axis margins ---------------------------------------------------
+    LABEL_GAP = 12
+
+    def widest_label(self, painter: QPainter, texts) -> int:
+        """How wide the widest tick label is, in pixels."""
+        metrics = QFontMetrics(painter.font())
+        return max((metrics.horizontalAdvance(text) for text in texts), default=0)
+
+    def _y_axis(self, painter: QPainter, labels, margin_bottom: int = 46,
+                margin_left: int = 0) -> QRect:
+        """Frame the plot with room for the widest y tick label.
+
+        One routine for every chart that draws a y axis: the labels are
+        measured first and the plot starts after the widest one, so a value
+        with a sign and six digits can never lose its leading characters.
+        """
+        needed = max(margin_left, self.widest_label(painter, labels)
+                     + self.LABEL_GAP)
+        self.last_margin_left = needed
+        return self._frame(painter, margin_left=needed,
+                           margin_bottom=margin_bottom)
+
+    def _draw_y_labels(self, painter: QPainter, rect: QRect, labels,
+                       positions) -> None:
+        """Right-aligned tick labels, ending just before the plot."""
+        for text, y in zip(labels, positions):
+            painter.drawText(QRect(4, int(y) - 9, max(rect.left() - 10, 10), 18),
+                             Qt.AlignmentFlag.AlignRight
+                             | Qt.AlignmentFlag.AlignVCenter, text)
+
+    def _clamp_x_label(self, painter: QPainter, rect: QRect, centre: int,
+                       text: str, top: int, height: int = 16) -> None:
+        """Draw an x tick label centred on its tick, kept inside the widget.
+
+        A label at either end of the axis would otherwise hang over the edge
+        and lose characters.
+        """
+        width = self.widest_label(painter, [text]) + 10
+        left = min(max(0, centre - width // 2), max(0, self.width() - width))
+        painter.drawText(QRect(left, top, width, height),
+                         Qt.AlignmentFlag.AlignHCenter, text)
+
     def paintEvent(self, event) -> None:  # noqa: N802 (Qt name)
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing, True)
@@ -94,7 +136,6 @@ class ScfChart(Chart):
             )
 
     def draw(self, painter: QPainter) -> None:
-        rect = self._frame(painter)
         numbers = [cycle for cycle, _energy in self.cycles]
         energies = [energy for _cycle, energy in self.cycles]
         low, high = min(energies), max(energies)
@@ -104,6 +145,8 @@ class ScfChart(Chart):
         low, high = low - 0.08 * span, high + 0.08 * span
         first, last = min(numbers), max(numbers)
         span_x = max(last - first, 1)
+        y_labels = [f"{low + (high - low) * step / 4.0:.6f}" for step in range(5)]
+        rect = self._y_axis(painter, y_labels)
 
         def x_px(cycle: float) -> float:
             return rect.left() + (cycle - first) / span_x * rect.width()
@@ -116,15 +159,14 @@ class ScfChart(Chart):
             y = low + (high - low) * step / 4.0
             painter.drawLine(rect.left(), int(y_px(y)), rect.right(), int(y_px(y)))
         painter.setPen(INK)
-        for step in range(5):
-            y = low + (high - low) * step / 4.0
-            painter.drawText(QRect(4, int(y_px(y)) - 9, 70, 18),
-                             Qt.AlignmentFlag.AlignRight
-                             | Qt.AlignmentFlag.AlignVCenter, f"{y:.6f}")
+        self._draw_y_labels(
+            painter, rect, y_labels,
+            [y_px(low + (high - low) * step / 4.0) for step in range(5)],
+        )
         for step in range(5):
             cycle = first + span_x * step / 4.0
-            painter.drawText(QRect(int(x_px(cycle)) - 20, rect.bottom() + 4, 40, 16),
-                             Qt.AlignmentFlag.AlignHCenter, f"{int(cycle)}")
+            self._clamp_x_label(painter, rect, int(x_px(cycle)),
+                                f"{int(cycle)}", rect.bottom() + 4)
         painter.setPen(NOTE)
         painter.drawText(QRect(rect.left(), rect.bottom() + 22, rect.width(), 18),
                          Qt.AlignmentFlag.AlignHCenter, "SCF cycle")
@@ -211,7 +253,6 @@ class OrbitalChart(Chart):
         return chosen or list(self.orbitals)
 
     def draw(self, painter: QPainter) -> None:
-        rect = self._frame(painter, margin_bottom=40)
         homo, lumo = self.homo_lumo()
         rows = self.levels_around_gap()
         values = [row[3] for row in rows]
@@ -220,6 +261,9 @@ class OrbitalChart(Chart):
             low, high = low - 1.0, high + 1.0
         pad = 0.10 * (high - low)
         low, high = low - pad, high + pad
+        y_labels = [f"{low + (high - low) * step / 4.0:.2f}" for step in range(5)]
+        # The rotated axis title sits in the margin too, so the labels clear it.
+        rect = self._y_axis(painter, y_labels, margin_bottom=40, margin_left=26)
 
         def y_px(energy: float) -> float:
             return rect.bottom() - (energy - low) / (high - low) * rect.height()
@@ -229,14 +273,10 @@ class OrbitalChart(Chart):
             y = low + (high - low) * step / 4.0
             painter.drawLine(rect.left(), int(y_px(y)), rect.right(), int(y_px(y)))
         painter.setPen(INK)
-        y_labels = [f"{low + (high - low) * step / 4.0:.2f}" for step in range(5)]
-        y_metrics = QFontMetrics(self.font())
-        y_width = max(y_metrics.horizontalAdvance(text) for text in y_labels) + 8
-        for step, text in enumerate(y_labels):
-            y = low + (high - low) * step / 4.0
-            painter.drawText(QRect(2, int(y_px(y)) - 9, min(y_width, rect.left() - 4), 18),
-                             Qt.AlignmentFlag.AlignRight
-                             | Qt.AlignmentFlag.AlignVCenter, text)
+        self._draw_y_labels(
+            painter, rect, y_labels,
+            [y_px(low + (high - low) * step / 4.0) for step in range(5)],
+        )
         painter.setPen(NOTE)
         painter.save()
         painter.translate(12, rect.center().y())
@@ -321,15 +361,19 @@ class ProfileChart(Chart):
         count = max(len(self.points), 1)
         slot_width = max(self.width() - 78 - 16, 10) / count
         labels = self.label_height(slot_width)
-        # The step labels under the axis are as tall as they wrap to, and the
-        # plot gives up that height: a long step name is whole, not cut.
-        rect = self._frame(painter, margin_bottom=6 + labels + 10)
         energies = [energy for _label, energy in self.points]
         low, high = min(energies), max(energies)
         if high - low < 1e-9:
             low, high = low - 1e-4, high + 1e-4
         pad = 0.15 * (high - low)
         low, high = low - pad, high + pad
+        y_labels = [f"{low + (high - low) * step / 4.0:.5f}" for step in range(5)]
+        # The step labels under the axis are as tall as they wrap to, and the
+        # plot gives up that height: a long step name is whole, not cut. The
+        # energy labels on the left are measured the same way, so "-231.69849"
+        # keeps its sign and every digit.
+        rect = self._y_axis(painter, y_labels,
+                            margin_bottom=6 + labels + 10)
 
         def y_px(energy: float) -> float:
             return rect.bottom() - (energy - low) / (high - low) * rect.height()
@@ -339,11 +383,10 @@ class ProfileChart(Chart):
             y = low + (high - low) * step / 4.0
             painter.drawLine(rect.left(), int(y_px(y)), rect.right(), int(y_px(y)))
         painter.setPen(INK)
-        for step in range(5):
-            y = low + (high - low) * step / 4.0
-            painter.drawText(QRect(4, int(y_px(y)) - 9, 70, 18),
-                             Qt.AlignmentFlag.AlignRight
-                             | Qt.AlignmentFlag.AlignVCenter, f"{y:.5f}")
+        self._draw_y_labels(
+            painter, rect, y_labels,
+            [y_px(low + (high - low) * step / 4.0) for step in range(5)],
+        )
 
         count = len(self.points)
         slot = rect.width() / count
