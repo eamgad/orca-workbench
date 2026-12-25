@@ -818,6 +818,15 @@ class LogpRecordTests(WindowTestCase):
         self.assertIn("Optimisation", dict(self.window.summary.job_rows()))
         self.assertTrue(self.window.charts_for_selection())
 
+    def test_the_table_and_the_canvas_describe_the_same_molecule(self):
+        path = self.run_pair()
+        os.remove(os.path.join(os.path.dirname(path), "water_logp_water.out"))
+        self.assertTrue(self.window.load_output_file(path))
+        self.assertEqual(len(self.window.atoms), 3)
+        self.assertEqual(len(self.window.structure.canvas.atoms), 3)
+        self.assertEqual(self.window.atom_count_label.text(), "3 atoms")
+        self.assertIn("3 atoms", self.window.structure.status.text())
+
     def test_a_missing_solvent_output_says_so_and_keeps_the_arithmetic(self):
         path = self.run_pair()
         os.remove(os.path.join(os.path.dirname(path), "water_logp_water.out"))
@@ -951,6 +960,8 @@ class ChainRecordTests(WindowTestCase):
             live_rows[:2],
         )
         self.assertEqual(self.window.state_label.text(), "Chain opened")
+        self.assertEqual(len(self.window.atoms),
+                         len(self.window.structure.canvas.atoms))
         charts = self.window.charts_for_selection()
         self.assertEqual([type(chart).__name__ for chart in charts], ["ProfileChart"])
 

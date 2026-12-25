@@ -1817,6 +1817,11 @@ class MainWindow(QMainWindow):
         expected = [atom.symbol for atom in self.atoms] or None
         atoms, problem = orca_parser.pick_run_geometry(text or "", expected)
         if atoms:
+            if not self.atoms:
+                # Nothing was loaded, so the table would read "0 atoms" beside a
+                # drawn molecule. It gets the same atoms the pane draws, named
+                # as the output they came from, so the two always agree.
+                self.set_atoms(list(atoms), label or "the run's output")
             self.structure.set_run_geometry(list(atoms), label)
             return list(atoms)
         if problem:
