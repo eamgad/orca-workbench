@@ -1,0 +1,368 @@
+"""Small charts for one output file: SCF convergence, orbital levels, a chain
+profile, and the traces of ORCA's own spectrum file.
+
+Each one draws itself with QPainter, so the exe needs no plotting library, and
+each can write itself to a PNG. A chart with nothing to draw says so in words
+rather than showing an empty frame.
+"""
+from __future__ import annotations
+
+from PySide6.QtCore import QRect, QSize, Qt
+from PySide6.QtGui import QColor, QFont, QPainter, QPen
+from PySide6.QtWidgets import QVBoxLayout, QWidget
+
+from .plot_widget import SpectrumPlot
+
+INK = QColor("#1d2430")
+GRID = QColor("#e2e7ed")
+AXIS = QColor("#8b95a3")
+CURVE = QColor("#1f5fbf")
+NOTE = QColor("#5a6472")
+OCCUPIED = QColor("#1f5fbf")
+VIRTUAL = QColor("#b42318")
+SERIES_COLOURS = (QColor("#1f5fbf"), QColor("#b45309"), QColor("#0f766e"),
+                  QColor("#7c3aed"))
+
+
+class Chart(QWidget):
+    """One chart: a title, a frame, and either a drawing or a sentence."""
+
+    def __init__(self, title: str, parent=None) -> None:
+        super().__init__(parent)
+        self.title = title
+        self.message = ""
+        self.setMinimumSize(QSize(520, 240))
+
+    def save_png(self, path: str) -> bool:
+        return self.grab().save(path)
+
+    # -- drawing helpers ------------------------------------------------
+    def _frame(self, painter: QPainter, margin_left: int = 78,
+               margin_bottom: int = 46) -> QRect:
+        margin_top, margin_right = 40, 16
+        rect = QRect(
+            margin_left, margin_top,
+            max(self.width() - margin_left - margin_right, 10),
+            max(self.height() - margin_top - margin_bottom, 10),
+        )
+        title_font = QFont(self.font())
+        title_font.setWeight(QFont.Weight.Bold)
+        if self.font().pointSizeF() > 0:
+            title_font.setPointSizeF(self.font().pointSizeF() + 1.0)
+        else:
+            title_font.setPixelSize(max(self.font().pixelSize() + 1, 2))
+        painter.setFont(title_font)
+        painter.setPen(INK)
+        painter.drawText(QRect(10, 6, self.width() - 20, 24),
+                         Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                         self.title)
+        painter.setFont(self.font())
+        painter.setPen(QPen(AXIS, 1))
+        painter.drawRect(rect)
+        return rect
+
+    def paintEvent(self, event) -> None:  # noqa: N802 (Qt name)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing, True)
+        painter.fillRect(self.rect(), QColor("#ffffff"))
+        if self.message:
+            rect = self._frame(painter)
+            painter.setPen(NOTE)
+            painter.drawText(rect.adjusted(16, 16, -16, -16),
+                             Qt.TextWordWrap | Qt.AlignmentFlag.AlignLeft
+                             | Qt.AlignmentFlag.AlignVCenter, self.message)
+            painter.end()
+            return
+        self.draw(painter)
+        painter.end()
+
+    def draw(self, painter: QPainter) -> None:  # pragma: no cover - overridden
+        raise NotImplementedError
+
+
+class ScfChart(Chart):
+    """Energy against SCF cycle, from the file's own SCF table."""
+
+    def __init__(self, cycles, parent=None) -> None:
+        super().__init__("SCF convergence", parent)
+        self.cycles = list(cycles or [])
+        if len(self.cycles) < 2:
+            self.message = (
+                "This file has no SCF iteration table, so there is no "
+                "convergence to draw."
+            )
+
+    def draw(self, painter: QPainter) -> None:
+        rect = self._frame(painter)
+        numbers = [cycle for cycle, _energy in self.cycles]
+        energies = [energy for _cycle, energy in self.cycles]
+        low, high = min(energies), max(energies)
+        if high - low < 1e-9:
+            low, high = low - 1e-6, high + 1e-6
+        span = high - low
+        low, high = low - 0.08 * span, high + 0.08 * span
+        first, last = min(numbers), max(numbers)
+        span_x = max(last - first, 1)
+
+        def x_px(cycle: float) -> float:
+            return rect.left() + (cycle - first) / span_x * rect.width()
+
+        def y_px(energy: float) -> float:
+            return rect.bottom() - (energy - low) / (high - low) * rect.height()
+
+        painter.setPen(QPen(GRID, 1))
+        for step in range(5):
+            y = low + (high - low) * step / 4.0
+            painter.drawLine(rect.left(), int(y_px(y)), rect.right(), int(y_px(y)))
+        painter.setPen(INK)
+        for step in range(5):
+            y = low + (high - low) * step / 4.0
+            painter.drawText(QRect(4, int(y_px(y)) - 9, 70, 18),
+                             Qt.AlignmentFlag.AlignRight
+                             | Qt.AlignmentFlag.AlignVCenter, f"{y:.6f}")
+        for step in range(5):
+            cycle = first + span_x * step / 4.0
+            painter.drawText(QRect(int(x_px(cycle)) - 20, rect.bottom() + 4, 40, 16),
+                             Qt.AlignmentFlag.AlignHCenter, f"{int(cycle)}")
+        painter.setPen(NOTE)
+        painter.drawText(QRect(rect.left(), rect.bottom() + 22, rect.width(), 18),
+                         Qt.AlignmentFlag.AlignHCenter, "SCF cycle")
+        painter.setPen(QPen(CURVE, 1.8))
+        points = [(x_px(cycle), y_px(energy)) for cycle, energy in self.cycles]
+        for index in range(len(points) - 1):
+            painter.drawLine(int(points[index][0]), int(points[index][1]),
+                             int(points[index + 1][0]), int(points[index + 1][1]))
+        for x, y in points:
+            painter.setBrush(CURVE)
+            painter.drawEllipse(int(x) - 2, int(y) - 2, 4, 4)
+        painter.setBrush(Qt.NoBrush)
+
+
+class OrbitalChart(Chart):
+    """The occupied and virtual levels around the gap, HOMO and LUMO named."""
+
+    def __init__(self, orbitals, parent=None) -> None:
+        super().__init__("Orbital levels", parent)
+        # The parser's rows are (index, occupancy, Eh, eV).
+        self.orbitals = [tuple(row) for row in (orbitals or []) if len(row) >= 4]
+        if not self.orbitals:
+            self.message = (
+                "This file has no orbital energy table, so there are no levels "
+                "to draw."
+            )
+
+    def homo_lumo(self):
+        occupied = [row for row in self.orbitals if row[1] > 0.0]
+        virtual = [row for row in self.orbitals if row[1] <= 0.0]
+        homo = max(occupied, key=lambda row: row[3]) if occupied else None
+        lumo = min(virtual, key=lambda row: row[3]) if virtual else None
+        return homo, lumo
+
+    # How far either side of the gap the diagram reaches, in eV. A run's core
+    # orbitals sit hundreds of eV below the gap; drawing them would squeeze the
+    # levels that matter into a single line.
+    WINDOW_EV = 6.0
+
+    def levels_around_gap(self):
+        """The levels within a window of the gap, plus the HOMO and the LUMO."""
+        homo, lumo = self.homo_lumo()
+        if homo is None or lumo is None:
+            return list(self.orbitals)
+        low = homo[3] - self.WINDOW_EV
+        high = lumo[3] + self.WINDOW_EV
+        chosen = [row for row in self.orbitals if low <= row[3] <= high]
+        return chosen or list(self.orbitals)
+
+    def draw(self, painter: QPainter) -> None:
+        rect = self._frame(painter, margin_bottom=40)
+        homo, lumo = self.homo_lumo()
+        rows = self.levels_around_gap()
+        values = [row[3] for row in rows]
+        low, high = min(values), max(values)
+        if high - low < 1e-9:
+            low, high = low - 1.0, high + 1.0
+        pad = 0.10 * (high - low)
+        low, high = low - pad, high + pad
+
+        def y_px(energy: float) -> float:
+            return rect.bottom() - (energy - low) / (high - low) * rect.height()
+
+        painter.setPen(QPen(GRID, 1))
+        for step in range(5):
+            y = low + (high - low) * step / 4.0
+            painter.drawLine(rect.left(), int(y_px(y)), rect.right(), int(y_px(y)))
+        painter.setPen(INK)
+        for step in range(5):
+            y = low + (high - low) * step / 4.0
+            painter.drawText(QRect(4, int(y_px(y)) - 9, 68, 18),
+                             Qt.AlignmentFlag.AlignRight
+                             | Qt.AlignmentFlag.AlignVCenter, f"{y:.2f}")
+        painter.setPen(NOTE)
+        painter.save()
+        painter.translate(12, rect.center().y())
+        painter.rotate(-90)
+        painter.drawText(QRect(-rect.height() // 2, -10, rect.height(), 20),
+                         Qt.AlignmentFlag.AlignHCenter, "energy (eV)")
+        painter.restore()
+
+        width = rect.width() * 0.55
+        left = rect.left() + 40
+        for row in rows:
+            colour = OCCUPIED if row[1] > 0.0 else VIRTUAL
+            painter.setPen(QPen(colour, 3))
+            y = y_px(row[3])
+            painter.drawLine(int(left), int(y), int(left + width), int(y))
+        if homo is not None:
+            painter.setPen(INK)
+            painter.drawText(QRect(int(left + width) + 8,
+                                   int(y_px(homo[3])) - 9, 160, 18),
+                             Qt.AlignmentFlag.AlignLeft
+                             | Qt.AlignmentFlag.AlignVCenter,
+                             f"HOMO  {homo[3]:.2f} eV")
+        if lumo is not None:
+            painter.setPen(INK)
+            painter.drawText(QRect(int(left + width) + 8,
+                                   int(y_px(lumo[3])) - 9, 160, 18),
+                             Qt.AlignmentFlag.AlignLeft
+                             | Qt.AlignmentFlag.AlignVCenter,
+                             f"LUMO  {lumo[3]:.2f} eV")
+        if homo is not None and lumo is not None:
+            # The gap, drawn between the two levels and named in eV.
+            x = int(left + width * 0.5)
+            painter.setPen(QPen(NOTE, 1, Qt.DashLine))
+            painter.drawLine(x, int(y_px(homo[3])), x, int(y_px(lumo[3])))
+            painter.setPen(NOTE)
+            gap = lumo[3] - homo[3]
+            middle = (y_px(homo[3]) + y_px(lumo[3])) / 2.0
+            painter.drawText(QRect(x + 6, int(middle) - 9, 200, 18),
+                             Qt.AlignmentFlag.AlignLeft
+                             | Qt.AlignmentFlag.AlignVCenter,
+                             f"gap {gap:.3f} eV")
+            painter.drawText(QRect(rect.left(), rect.bottom() + 4,
+                                   rect.width(), 18),
+                             Qt.AlignmentFlag.AlignHCenter,
+                             "gap is the printed LUMO energy minus the printed "
+                             "HOMO energy")
+
+
+class ProfileChart(Chart):
+    """The chain's steps side by side: each step's own final energy."""
+
+    def __init__(self, points, parent=None) -> None:
+        super().__init__("Energy profile across the chain", parent)
+        self.points = [(label, energy) for label, energy in (points or [])
+                       if energy is not None]
+        if len(self.points) < 2:
+            self.message = (
+                "Fewer than two steps reported an energy, so there is no "
+                "profile to draw."
+            )
+
+    def draw(self, painter: QPainter) -> None:
+        rect = self._frame(painter, margin_bottom=64)
+        energies = [energy for _label, energy in self.points]
+        low, high = min(energies), max(energies)
+        if high - low < 1e-9:
+            low, high = low - 1e-4, high + 1e-4
+        pad = 0.15 * (high - low)
+        low, high = low - pad, high + pad
+
+        def y_px(energy: float) -> float:
+            return rect.bottom() - (energy - low) / (high - low) * rect.height()
+
+        painter.setPen(QPen(GRID, 1))
+        for step in range(5):
+            y = low + (high - low) * step / 4.0
+            painter.drawLine(rect.left(), int(y_px(y)), rect.right(), int(y_px(y)))
+        painter.setPen(INK)
+        for step in range(5):
+            y = low + (high - low) * step / 4.0
+            painter.drawText(QRect(4, int(y_px(y)) - 9, 70, 18),
+                             Qt.AlignmentFlag.AlignRight
+                             | Qt.AlignmentFlag.AlignVCenter, f"{y:.5f}")
+
+        count = len(self.points)
+        slot = rect.width() / count
+        for index, (label, energy) in enumerate(self.points):
+            x0 = rect.left() + index * slot + 0.2 * slot
+            x1 = rect.left() + (index + 1) * slot - 0.2 * slot
+            y = y_px(energy)
+            painter.setPen(QPen(SERIES_COLOURS[index % len(SERIES_COLOURS)], 4))
+            painter.drawLine(int(x0), int(y), int(x1), int(y))
+            painter.setPen(INK)
+            painter.drawText(QRect(int(x0) - 10, int(y) - 22, int(x1 - x0) + 20, 18),
+                             Qt.AlignmentFlag.AlignHCenter,
+                             f"{energy:.5f}")
+            painter.setPen(NOTE)
+            painter.drawText(QRect(int(x0) - 20, rect.bottom() + 6,
+                                   int(x1 - x0) + 40, 32),
+                             Qt.TextWordWrap | Qt.AlignmentFlag.AlignHCenter, label)
+
+
+class SeriesChart(Chart):
+    """The traces of ORCA's own spectrum file, each in its own colour."""
+
+    def __init__(self, columns, labels, title="Spectrum", parent=None) -> None:
+        super().__init__(title, parent)
+        self.columns = [list(values) for values in (columns or [])]
+        self.labels = list(labels or [])
+        if len(self.columns) < 2 or not self.columns[0]:
+            self.message = "This file holds no spectrum to draw."
+
+    def draw(self, painter: QPainter) -> None:
+        rect = self._frame(painter, margin_bottom=44)
+        xs = self.columns[0]
+        low, high = min(xs), max(xs)
+        if high - low < 1e-9:
+            low, high = low - 1.0, high + 1.0
+        top = max((max(values) for values in self.columns[1:] if values), default=1.0)
+        top = top * 1.12 if top > 0 else 1.0
+
+        def x_px(x: float) -> float:
+            return rect.left() + (x - low) / (high - low) * rect.width()
+
+        def y_px(y: float) -> float:
+            return rect.bottom() - (y / top) * rect.height()
+
+        painter.setPen(QPen(GRID, 1))
+        for step in range(5):
+            y = top * step / 4.0
+            painter.drawLine(rect.left(), int(y_px(y)), rect.right(), int(y_px(y)))
+        painter.setPen(INK)
+        for step in range(5):
+            x = low + (high - low) * step / 4.0
+            painter.drawText(QRect(int(x_px(x)) - 30, rect.bottom() + 4, 60, 16),
+                             Qt.AlignmentFlag.AlignHCenter, f"{x:.0f}")
+        painter.setPen(NOTE)
+        painter.drawText(QRect(rect.left(), rect.bottom() + 22, rect.width(), 18),
+                         Qt.AlignmentFlag.AlignHCenter, "energy (cm**-1)")
+        for index, values in enumerate(self.columns[1:]):
+            colour = SERIES_COLOURS[index % len(SERIES_COLOURS)]
+            painter.setPen(QPen(colour, 1.6))
+            points = [(x_px(x), y_px(y)) for x, y in zip(xs, values)]
+            for step in range(len(points) - 1):
+                painter.drawLine(int(points[step][0]), int(points[step][1]),
+                                 int(points[step + 1][0]), int(points[step + 1][1]))
+            label = self.labels[index] if index < len(self.labels) else ""
+            if label:
+                painter.setPen(colour)
+                painter.drawText(QRect(rect.left() + 8,
+                                       rect.top() + 8 + index * 16, 240, 16),
+                                 Qt.AlignmentFlag.AlignLeft, label)
+
+
+class SpectrumChart(QWidget):
+    """IR or Raman, drawn by the same plot widget the analysis views use."""
+
+    def __init__(self, spectrum, parent=None) -> None:
+        super().__init__(parent)
+        self.spectrum = spectrum
+        self.title = getattr(spectrum, "title", "Spectrum")
+        self.message = ""
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        self.plot = SpectrumPlot(spectrum)
+        layout.addWidget(self.plot)
+
+    def save_png(self, path: str) -> bool:
+        return self.grab().save(path)

@@ -937,6 +937,31 @@ def _state_from_plain_row(line: str) -> ExcitedState | None:
     )
 
 
+_RE_SCF_CYCLE = re.compile(
+    r"^\s*(\d+)\s+(-?\d+\.\d{6,})\s+(-?\d+\.\d+)\s", re.M
+)
+
+
+def parse_scf_cycles(text: str) -> list[tuple[int, float]]:
+    """Every SCF cycle and its total energy, from the SCF ITERATIONS table.
+
+    The last table wins, as with the excited states: an optimisation prints one
+    per geometry, and the last is the one the run ended on.
+    """
+    start = text.rfind("SCF ITERATIONS")
+    if start == -1:
+        return []
+    cycles: list[tuple[int, float]] = []
+    for line in text[start:].splitlines()[1:]:
+        match = _RE_SCF_CYCLE.match(line)
+        if match is None:
+            if cycles:
+                break
+            continue
+        cycles.append((int(match.group(1)), float(match.group(2))))
+    return cycles
+
+
 def parse_tddft_states(text: str) -> list[ExcitedState] | None:
     """The last absorption spectrum table ORCA printed.
 

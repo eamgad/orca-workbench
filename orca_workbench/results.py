@@ -305,6 +305,48 @@ def _esd_spectrum_parts(spectrum):
             "name": os.path.basename(spectrum.path) if spectrum.path else ""}
 
 
+def job_key_from_output(text: str) -> str:
+    """Which job type an output file looks like, from what it contains.
+
+    Used for a file opened with File > Open output, where the form cannot say:
+    the keywords ORCA echoes back name most job types, and the tables name the
+    rest. An output nothing here recognises gets "", which reports the summary
+    rows and no job rows rather than guessing a job type.
+    """
+    keywords: set[str] = set()
+    for line in text.splitlines():
+        if ">" in line and line.lstrip().startswith("|"):
+            echo = line.split(">", 1)[1]
+            if echo.strip().startswith("!"):
+                keywords.update(
+                    word.upper().strip(",") for word in echo.replace("!", " ").split()
+                )
+    upper = text.upper()
+    if any(word.startswith("ESD(") for word in keywords):
+        for word in keywords:
+            if word == "ESD(ABS)":
+                return "esd_absorption"
+            if word == "ESD(FLUOR)":
+                return "esd_fluorescence"
+            if word == "ESD(PHOSP)":
+                return "esd_phosphorescence"
+            if word == "ESD(ISC)":
+                return "esd_isc"
+    if "NMR" in keywords or "CHEMICAL SHIELDING SUMMARY" in upper:
+        return "nmr"
+    if "RAMAN SPECTRUM" in upper:
+        return "numfreq_raman"
+    if "TD-DFT/TDA EXCITED STATES" in upper or "ABSORPTION SPECTRUM VIA TRANSITION" in upper:
+        return "tddft_absorption"
+    if "OPT" in keywords and ({"FREQ", "NUMFREQ"} & keywords):
+        return "opt_freq"
+    if "OPT" in keywords:
+        return "optimization"
+    if {"FREQ", "NUMFREQ"} & keywords:
+        return "frequency"
+    return ""
+
+
 def job_rows(key: str, text: str,
              spectrum=None) -> tuple[list[tuple[str, str | None]], str, str]:
     """The rows this job type reports, and the text block that goes with them.

@@ -44,9 +44,20 @@ def main() -> int:
     window.open_summary_page()
     shots.pump(app, 0.5)
     page = window.summary_page
-    page.resize(1100, 820)
+    page.resize(1100, 900)
     shots.pump(app, 0.3)
     shots.grab(app, page, os.path.join(out_dir, "screenshot_summary_page.png"))
+    page.close()
+
+    # One step file's own view: its summary and its own charts.
+    window.summary.file_box.setCurrentIndex(2)
+    shots.pump(app, 0.3)
+    window.open_summary_page()
+    shots.pump(app, 0.5)
+    page = window.summary_page
+    page.resize(1100, 980)
+    shots.pump(app, 0.3)
+    shots.grab(app, page, os.path.join(out_dir, "screenshot_file_charts.png"))
     page.close()
     window.close()
     return 0

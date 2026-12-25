@@ -104,12 +104,17 @@ from .settings import (
     is_runnable,
 )
 from . import analysis
+from . import spectra
 from . import window_placement
 from .analysis_view import AnalysisDialog
+from .results import job_key_from_output
 from .results import job_rows as job_results
 from .results import logp_report_text as logp_report
 from .results import esd_chain_rows as chain_results
 from .results import logp_rows as logp_results
+from .charts import (
+    OrbitalChart, ProfileChart, ScfChart, SeriesChart, SpectrumChart,
+)
 from .summary import SummaryPanel
 from .summary_page import SummaryPage
 from .structure_view import StructurePane
@@ -379,6 +384,11 @@ class MainWindow(QMainWindow):
         # from the form as it stands when he clicks Save.
         self._report_files: list[str] = []
         self._report_header: dict = {}
+        # Every output file of the run, the whole run first, and which one the
+        # pane, the pictures and the report are showing.
+        self._file_entries: list[dict] = []
+        self._selected_file = 0
+        self._aggregate: dict = {}
         self.avogadro = AvogadroPane()
         self.avogadro_bridge = AvogadroBridge(self.settings, self)
         # The window's own 3D view, beside the Avogadro pane: Avogadro is a
@@ -935,6 +945,7 @@ class MainWindow(QMainWindow):
         self.summary.contentChanged.connect(self.save_report_action.setEnabled)
         self.summary.save_button.clicked.connect(self.save_report)
         self.summary.page_button.clicked.connect(self.open_summary_page)
+        self.summary.file_box.currentIndexChanged.connect(self.show_file_entry)
         self.summary.contentChanged.connect(self._refresh_summary_page)
         file_menu.addMenu(self.recent_menu)
         file_menu.addSeparator()
@@ -1304,6 +1315,10 @@ class MainWindow(QMainWindow):
         self._output_path = ""
         self._report_files = []
         self._report_header = {}
+        self._file_entries = []
+        self._selected_file = 0
+        self._aggregate = {}
+        self.summary.set_files([])
         self._update_analysis_actions()
         self.log_view.clear()
         self._write_preview("")
@@ -1451,8 +1466,17 @@ class MainWindow(QMainWindow):
         self.folder = os.path.dirname(os.path.abspath(path)) or self.folder
         self.settings.set_last_directory(self.folder)
 
-        summary = orca_parser.summarize(text)
-        self.summary.show_summary(summary, f"Read from {os.path.basename(path)}.")
+        # The opened file lands in the same view a run's files do: its own
+        # summary, its own rows, its own pictures, and the chooser showing it.
+        self.set_file_entries([{
+            "label": os.path.basename(path),
+            "kind": "file",
+            "path": path,
+            "text": text,
+            "job": job_key_from_output(text),
+            "end_line": f"Read from {os.path.basename(path)}.",
+            "header": self._file_header(path, ""),
+        }])
         self.log_view.clear()
         self.log_view.appendPlainText(
             f"--- read {path}\n--- this is the output the window is describing; "
@@ -2623,6 +2647,26 @@ class MainWindow(QMainWindow):
         self._logp = None
         self.summary.show_summary(summary, end_line)
         self.summary.show_job_results(rows, block, label)
+        entries = [{"label": "Whole logP pair", "kind": "aggregate"}]
+        for solvent in state["order"]:
+            run = state["runs"][solvent]
+            entries.append({
+                "label": f"{solvent} output",
+                "kind": "file",
+                "path": run.get("log", ""),
+                "input": run.get("input", ""),
+                "text": run.get("text", ""),
+                "job": "opt_freq",
+                "end_line": f"The {solvent} run of the pair.",
+                "header": self._file_header(run.get("log", ""),
+                                            f"logP, {solvent} solvent"),
+            })
+        self.set_file_entries(entries, {
+            "summary": summary, "end_line": end_line, "rows": rows,
+            "block": block, "block_label": label, "result": result,
+            "path": result.log_path or "", "files": list(self._report_files),
+            "header": dict(self._report_header),
+        })
         self.state_label.setText("Finished")
         self.log_view.appendPlainText("")
         self.log_view.appendPlainText(f"--- {end_line}")
@@ -2878,9 +2922,32 @@ class MainWindow(QMainWindow):
         self._note_report_file(saved)
         if saved:
             rows = list(rows) + [("Saved to", saved)]
+        entries = [{"label": "Whole chain", "kind": "aggregate"}]
+        for number, run in enumerate(state["steps"], start=1):
+            label = (ESD_CHAIN_STEP_LABELS.get(run["role"])
+                     or ESD_CHAIN_SPECTRUM_LABELS[state["spectrum"]])
+            entries.append({
+                "label": f"{number}. {label}",
+                "kind": "file",
+                "path": run.get("log", ""),
+                "input": run.get("input", ""),
+                "text": run.get("output", ""),
+                # A chain's Hessian steps are Opt + Freq/NumFreq jobs, so that
+                # is the job their own file is read as.
+                "job": ("opt_freq" if run["role"] in ("s0", "s1", "t1")
+                        else run.get("job", "")),
+                "end_line": f"Step {number} of {len(state['steps'])} of the chain.",
+                "header": self._file_header(run.get("log", ""), label),
+            })
         self._chain = None
         self.summary.show_summary(summary, end_line)
         self.summary.show_job_results(rows, block, block_label)
+        self.set_file_entries(entries, {
+            "summary": summary, "end_line": end_line, "rows": rows,
+            "block": block, "block_label": block_label, "result": result,
+            "path": result.log_path or "", "files": list(self._report_files),
+            "header": dict(self._report_header),
+        })
         self.state_label.setText("Finished")
         self.log_view.appendPlainText("")
         self.log_view.appendPlainText(f"--- {end_line}")
@@ -3018,6 +3085,154 @@ class MainWindow(QMainWindow):
         if path not in self._report_files:
             self._report_files.append(path)
 
+    # ------------------------------------------------------------------
+    # one summary per output file
+    # ------------------------------------------------------------------
+    def _file_header(self, path: str, label: str) -> dict:
+        """The run's header, renamed for one of its files."""
+        header = dict(self._report_header)
+        stem = os.path.splitext(os.path.basename(path or ""))[0]
+        if stem:
+            header["name"] = stem
+        if label:
+            header["job"] = label
+        return header
+
+    def _spectrum_beside(self, text: str, path: str):
+        """ORCA's .spectrum file named in this output, read as columns."""
+        reference = orca_parser.parse_esd_spectrum_reference(text)
+        if reference is None:
+            return None
+        folder = os.path.dirname(path or "") or self.folder
+        return orca_parser.read_esd_spectrum(
+            os.path.join(folder, os.path.basename(reference[1]))
+        )
+
+    def set_file_entries(self, entries, aggregate=None) -> None:
+        """Offer the run's output files, the whole run first, and show one."""
+        self._file_entries = list(entries)
+        self._aggregate = dict(aggregate or {})
+        self._selected_file = 0
+        self.summary.set_files([entry["label"] for entry in entries], 0)
+        self.show_file_entry(0)
+
+    def show_file_entry(self, index: int) -> None:
+        """Show one file's own summary, and its own pictures with it."""
+        if not self._file_entries:
+            return
+        index = max(0, min(index, len(self._file_entries) - 1))
+        self._selected_file = index
+        entry = self._file_entries[index]
+        if entry.get("kind") == "aggregate":
+            self._show_aggregate()
+        else:
+            self._show_one_file(entry)
+
+    def _show_aggregate(self) -> None:
+        stored = self._aggregate
+        if not stored:
+            return
+        self.summary.show_summary(stored["summary"], stored.get("end_line", ""))
+        self.summary.show_job_results(
+            stored.get("rows", []), stored.get("block", ""),
+            stored.get("block_label", ""),
+        )
+        result = stored.get("result")
+        if result is not None:
+            self._last_result = result
+            atoms = orca_parser.parse_cartesian_coordinates(result.output_text or "")
+            if atoms:
+                self.structure.set_run_geometry(
+                    list(atoms),
+                    os.path.basename(result.log_path or ""),
+                )
+        if stored.get("path"):
+            self._output_path = stored["path"]
+        self._report_files = list(stored.get("files", []))
+        if stored.get("header"):
+            self._report_header = dict(stored["header"])
+        self._update_analysis_actions()
+        self._refresh_summary_page()
+
+    def _show_one_file(self, entry: dict) -> None:
+        text = entry.get("text", "") or ""
+        path = entry.get("path", "") or ""
+        summary = orca_parser.summarize(text)
+        rows, block, block_label = job_results(
+            entry.get("job", "") or "", text,
+            spectrum=self._spectrum_beside(text, path),
+        )
+        self.summary.show_summary(summary, entry.get("end_line", ""))
+        self.summary.show_job_results(rows, block, block_label)
+        self._last_result = RunResult(
+            executable="", input_path=entry.get("input", ""), exit_code=None,
+            exit_status="one file of the run", stopped_by_user=False,
+            elapsed_seconds=0.0, output_text=text, log_path=path,
+        )
+        self._output_path = path
+        self._report_files = [path] if path and os.path.exists(path) else []
+        if entry.get("header"):
+            self._report_header = dict(entry["header"])
+        # The pictures follow the file: its own geometry goes to the 3D view,
+        # and the analysis views read this file's text from here on.
+        atoms = orca_parser.parse_cartesian_coordinates(text)
+        if atoms:
+            self.structure.set_run_geometry(list(atoms), os.path.basename(path))
+        self._update_analysis_actions()
+        self._refresh_summary_page()
+
+    def charts_for_file(self, text: str, path: str) -> list:
+        """The charts this one file supports, in a fixed order."""
+        charts = []
+        cycles = orca_parser.parse_scf_cycles(text)
+        if len(cycles) >= 2:
+            charts.append(ScfChart(cycles))
+        orbitals = orca_parser.parse_orbital_energies(text)
+        if orbitals:
+            charts.append(OrbitalChart(orbitals))
+        spectrum = self._spectrum_beside(text, path)
+        if spectrum is not None and len(spectrum.columns) > 1:
+            labels = list(spectrum.labels[1:]) or [
+                f"column {index + 2}" for index in range(len(spectrum.columns) - 1)
+            ]
+            charts.append(SeriesChart(spectrum.columns, labels,
+                                      title="Vibronic spectrum"))
+        else:
+            frequencies = orca_parser.parse_frequencies(text)
+            ir_modes = orca_parser.parse_ir_spectrum(text)
+            raman_modes = orca_parser.parse_raman_spectrum(text)
+            if frequencies is not None and (ir_modes or raman_modes):
+                drawn = spectra.ir_spectrum(frequencies, ir_modes or (),
+                                            raman_modes)
+                if drawn is not None:
+                    charts.append(SpectrumChart(drawn))
+        return charts
+
+    def charts_for_chain(self, entries) -> list:
+        """The chain's own chart: each step's final energy, side by side."""
+        points = []
+        for entry in entries:
+            if entry.get("kind") != "file":
+                continue
+            energy = orca_parser.parse_final_energy_eh(entry.get("text", "") or "")
+            points.append((entry["label"], energy))
+        return [ProfileChart(points)] if len(points) >= 2 else []
+
+    def charts_for_selection(self) -> list:
+        if not self._file_entries:
+            return []
+        entry = self._file_entries[self._selected_file]
+        if entry.get("kind") == "aggregate":
+            if len(self._file_entries) > 1:
+                return self.charts_for_chain(self._file_entries)
+            result = self._aggregate.get("result")
+            if result is None:
+                return []
+            return self.charts_for_file(result.output_text or "",
+                                        result.log_path or "")
+        return self.charts_for_file(entry.get("text", "") or "",
+                                    entry.get("path", "") or "")
+
     def open_summary_page(self) -> None:
         """The whole summary in its own window, scrollable and resizable."""
         if not self.summary.has_content():
@@ -3031,6 +3246,7 @@ class MainWindow(QMainWindow):
             self.summary_page = page
         else:
             page.set_text(self.summary.as_text())
+        page.set_charts(self.charts_for_selection())
         page.show()
         page.raise_()
         page.activateWindow()
@@ -3042,6 +3258,7 @@ class MainWindow(QMainWindow):
             return
         if self.summary.has_content():
             page.set_text(self.summary.as_text())
+            page.set_charts(self.charts_for_selection())
 
     def report_text(self) -> str:
         """The whole report: header, the summary as shown, then the outputs."""
@@ -3193,6 +3410,7 @@ class MainWindow(QMainWindow):
                 headline = self._failure_headline(result, summary)
                 self.show_banner(headline)
 
+        rows, block, block_label = [], "", ""
         if not result.stopped_by_user and summary.terminated_normally:
             folder = (os.path.dirname(self._output_path)
                       if self._output_path else "")
@@ -3203,6 +3421,19 @@ class MainWindow(QMainWindow):
             self.summary.show_job_results(rows, block, block_label)
         else:
             self.summary.clear_job_results()
+        # One output file: the pane is that file's summary, and the chooser
+        # stays out of the way until a run has more than one file.
+        self.set_file_entries(
+            [{"label": os.path.basename(result.log_path) if result.log_path
+              else "this run", "kind": "aggregate"}],
+            {
+                "summary": summary, "end_line": end_line, "rows": rows,
+                "block": block, "block_label": block_label, "result": result,
+                "path": result.log_path or "",
+                "files": list(self._report_files),
+                "header": dict(self._report_header),
+            },
+        )
 
         self.log_view.appendPlainText("")
         self.log_view.appendPlainText(f"--- {end_line}")

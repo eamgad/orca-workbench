@@ -25,7 +25,9 @@ if ROOT not in sys.path:
 
 from PySide6.QtCore import QEventLoop, QSettings, Qt, QTimer  # noqa: E402
 from PySide6.QtGui import QGuiApplication  # noqa: E402
+from PySide6.QtWidgets import QMessageBox  # noqa: E402
 
+from orca_workbench import main_window  # noqa: E402
 from orca_workbench.app import build_app  # noqa: E402
 from orca_workbench.main_window import QM_COLUMN, MainWindow  # noqa: E402
 from orca_workbench.settings import Settings, find_orca  # noqa: E402
@@ -309,6 +311,205 @@ class CoresTests(WindowTestCase):
                 text = handle.read()
             self.assertIn("  nprocs 1", text, name)
             self.assertIn("%maxcore", text, name)
+
+
+class FileSummaryTests(WindowTestCase):
+    """One summary per output file, the whole run first in the list."""
+
+    def run_chain(self) -> None:
+        self.load_water()
+        self.settings.set_orca_path(make_stub_executable())
+        self.window.job_box.setCurrentIndex(
+            self.window.job_box.findData("esd_chain")
+        )
+        self.window._update_job_fields()
+        self.assertTrue(self.run_and_wait())
+
+    def labels(self) -> list[str]:
+        box = self.window.summary.file_box
+        return [box.itemText(index) for index in range(box.count())]
+
+    def test_a_chain_offers_every_step_and_the_whole_chain_first(self):
+        self.run_chain()
+        labels = self.labels()
+        self.assertEqual(labels[0], "Whole chain")
+        self.assertEqual(len(labels), 4, labels)
+        self.assertTrue(labels[1].startswith("1. S0 Opt + Hess"))
+        self.assertTrue(labels[3].startswith("3. "))
+        self.assertTrue(self.window.summary.file_box.isVisible())
+
+    def test_a_step_shows_its_own_numbers_not_the_chain(self):
+        self.run_chain()
+        chain_rows = [title for title, _ in self.window.summary.job_rows()]
+        self.window.summary.file_box.setCurrentIndex(2)
+        self.app.processEvents()
+        step_rows = [title for title, _ in self.window.summary.job_rows()]
+        self.assertNotEqual(chain_rows, step_rows)
+        self.assertIn("Frequencies", " ".join(step_rows))
+        self.assertEqual(self.window.summary.status_text(), "Terminated normally")
+        self.assertIn("_esd_2_s1.out", self.window._output_path)
+        # The analysis views follow the file that is selected.
+        self.assertIn("_esd_2_s1.out", self.window.output_label.text())
+
+    def test_the_whole_chain_comes_back(self):
+        self.run_chain()
+        self.window.summary.file_box.setCurrentIndex(2)
+        self.app.processEvents()
+        self.window.summary.file_box.setCurrentIndex(0)
+        self.app.processEvents()
+        titles = [title for title, _ in self.window.summary.job_rows()]
+        self.assertIn("1. S0 Opt + Hess", titles)
+        self.assertIn("Fluorescence rate constant", titles)
+
+    def test_save_report_follows_the_selection(self):
+        from unittest import mock
+
+        self.run_chain()
+        self.window.summary.file_box.setCurrentIndex(2)
+        self.app.processEvents()
+        chosen = os.path.join(self.folder, "step_report.txt")
+        with mock.patch.object(main_window.QFileDialog, "getSaveFileName",
+                               return_value=(chosen, "Text files (*.txt)")), \
+                mock.patch.object(main_window.QMessageBox, "question",
+                                  return_value=QMessageBox.Yes):
+            self.window.save_report()
+        with open(chosen, encoding="utf-8") as handle:
+            text = handle.read()
+        headings = [line for line in text.splitlines() if line.startswith("===== ")]
+        self.assertEqual(len(headings), 1, headings)
+        self.assertIn("_esd_2_s1.out", headings[0])
+        self.assertNotIn("_esd_1_s0.out", text)
+        self.assertIn("Job name        water_esd_2_s1", text)
+
+        # The whole chain still saves every file, in order.
+        self.window.summary.file_box.setCurrentIndex(0)
+        self.app.processEvents()
+        with mock.patch.object(main_window.QFileDialog, "getSaveFileName",
+                               return_value=(chosen, "Text files (*.txt)")), \
+                mock.patch.object(main_window.QMessageBox, "question",
+                                  return_value=QMessageBox.Yes):
+            self.window.save_report()
+        with open(chosen, encoding="utf-8") as handle:
+            text = handle.read()
+        headings = [line for line in text.splitlines() if line.startswith("===== ")]
+        self.assertEqual(len(headings), 4, headings)
+
+    def test_open_as_page_follows_the_selection(self):
+        self.run_chain()
+        self.window.summary.file_box.setCurrentIndex(1)
+        self.app.processEvents()
+        self.window.open_summary_page()
+        page = self.window.summary_page
+        self.assertEqual(page.text(), self.window.summary.as_text())
+        self.assertIn("Step 1 of 3 of the chain.", page.text())
+        page.close()
+
+    def test_an_opened_output_lands_in_the_same_view(self):
+        self.load_water()
+        self.settings.set_orca_path(make_stub_executable())
+        self.window.job_box.setCurrentIndex(
+            self.window.job_box.findData("opt_freq")
+        )
+        self.window._update_job_fields()
+        self.assertTrue(self.run_and_wait())
+        path = self.window._output_path
+        self.assertTrue(self.window.load_output_file(path))
+        self.app.processEvents()
+        labels = self.labels()
+        self.assertEqual(labels, [os.path.basename(path)])
+        self.assertEqual(self.window.summary.status_text(), "Terminated normally")
+        self.assertIn("Final energy (Eh)", self.window.summary.as_text())
+        # The job type is read from the file, so its own rows come with it.
+        titles = " ".join(title for title, _ in self.window.summary.job_rows())
+        self.assertIn("Frequencies", titles)
+
+    def test_the_geometry_follows_the_file(self):
+        self.run_chain()
+        self.window.summary.file_box.setCurrentIndex(1)
+        self.app.processEvents()
+        atoms, label = self.window.structure.run_geometry
+        self.assertTrue(atoms)
+        self.assertIn("_esd_1_s0.out", label)
+
+
+class ChartTests(WindowTestCase):
+    """The charts each file's view carries, and Save PNG on them."""
+
+    def run_chain(self) -> None:
+        self.load_water()
+        self.settings.set_orca_path(make_stub_executable())
+        self.window.job_box.setCurrentIndex(
+            self.window.job_box.findData("esd_chain")
+        )
+        self.window._update_job_fields()
+        self.assertTrue(self.run_and_wait())
+
+    def titles(self) -> list[str]:
+        self.window.open_summary_page()
+        return [chart.title for chart in self.window.summary_page.charts]
+
+    def test_a_step_file_has_its_own_scf_and_orbital_charts(self):
+        self.run_chain()
+        self.window.summary.file_box.setCurrentIndex(1)
+        self.app.processEvents()
+        titles = self.titles()
+        self.assertIn("SCF convergence", titles)
+        self.assertIn("Orbital levels", titles)
+        self.window.summary_page.close()
+
+    def test_the_chain_entry_has_the_energy_profile(self):
+        self.run_chain()
+        self.window.summary.file_box.setCurrentIndex(0)
+        self.app.processEvents()
+        self.window.open_summary_page()
+        page = self.window.summary_page
+        self.assertEqual([chart.title for chart in page.charts],
+                         ["Energy profile across the chain"])
+        self.assertEqual(len(page.charts[0].points), 3)
+        page.close()
+
+    def test_the_spectrum_step_has_the_vibronic_chart(self):
+        self.run_chain()
+        self.window.summary.file_box.setCurrentIndex(3)
+        self.app.processEvents()
+        titles = self.titles()
+        self.assertIn("Vibronic spectrum", titles)
+        self.window.summary_page.close()
+
+    def test_a_raman_file_has_its_spectrum_chart(self):
+        self.load_water()
+        self.settings.set_orca_path(make_stub_executable())
+        self.window.job_box.setCurrentIndex(
+            self.window.job_box.findData("numfreq_raman")
+        )
+        self.window._update_job_fields()
+        self.assertTrue(self.run_and_wait())
+        titles = self.titles()
+        self.assertIn("Raman spectrum", titles)
+        self.window.summary_page.close()
+
+    def test_save_png_writes_the_chart(self):
+        from unittest import mock
+
+        self.run_chain()
+        self.window.summary.file_box.setCurrentIndex(1)
+        self.app.processEvents()
+        self.window.open_summary_page()
+        page = self.window.summary_page
+        chart = page.charts[0]
+        path = os.path.join(self.folder, "chart.png")
+        with mock.patch.object(main_window.QFileDialog, "getSaveFileName",
+                               return_value=(path, "PNG image (*.png)")):
+            page.save_chart(chart)
+        self.assertTrue(os.path.isfile(path))
+        with open(path, "rb") as handle:
+            self.assertEqual(handle.read(8), b"\x89PNG\r\n\x1a\n")
+        self.assertIn("Chart written", page.note.text())
+        page.close()
+
+    def test_a_file_without_a_chart_of_a_kind_shows_none(self):
+        charts = self.window.charts_for_file("nothing to draw here\n", "")
+        self.assertEqual(charts, [])
 
 
 class SummaryPageTests(WindowTestCase):

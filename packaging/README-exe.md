@@ -45,6 +45,18 @@ own window: resizable, scrollable, nothing cut off, with **Copy** and
 **Save report…** in it. It follows the window while it is open, so a new run
 replaces what it shows.
 
+A run that writes several files now gets a **chooser in the Summary pane**: the
+whole run first, then every output file. Picking one shows that file's own
+summary, and its own pictures follow it: the 3D geometry and every Output
+analysis view. Open as page and Save report follow the selection too, so one
+step's page saves that step, and the whole-chain entry still saves everything.
+
+The page also carries the **charts** the selected file supports, each with
+**Save PNG…**: its SCF convergence from its own iteration table, an orbital level
+diagram with the HOMO and LUMO named and the gap in eV, its IR, Raman or vibronic
+spectrum, and for the whole chain an energy profile across the steps. A file with
+no such table shows no such chart.
+
 The split between the log and the summary is now a **draggable handle**, and the
 split he leaves it at is remembered next session.
 

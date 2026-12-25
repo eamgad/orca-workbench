@@ -3,8 +3,8 @@ from __future__ import annotations
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
-    QFormLayout, QGroupBox, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton,
-    QScrollArea, QVBoxLayout, QWidget,
+    QComboBox, QFormLayout, QGroupBox, QHBoxLayout, QLabel, QPlainTextEdit,
+    QPushButton, QScrollArea, QVBoxLayout, QWidget,
 )
 
 from .parser import EH_TO_KCAL_MOL, Summary
@@ -43,6 +43,17 @@ class SummaryPanel(QGroupBox):
         # starts, so the way to keep the result is beside the result.
         top = QHBoxLayout()
         top.setContentsMargins(6, 4, 6, 0)
+        # Which file of the run this pane is showing. A run with one output
+        # file needs no chooser, so it stays hidden until there is a choice.
+        self.file_box = QComboBox()
+        self.file_box.setObjectName("summaryFile")
+        self.file_box.setToolTip(
+            "Pick a file of this run to see that file's own summary, and its "
+            "own pictures with it."
+        )
+        self.file_box.setMinimumWidth(220)
+        self.file_box.hide()
+        top.addWidget(self.file_box, 1)
         top.addStretch(1)
         self.save_button = QPushButton("Save report…")
         self.save_button.setObjectName("saveReport")
@@ -124,6 +135,20 @@ class SummaryPanel(QGroupBox):
 
     def job_visible(self) -> bool:
         return self._job_box.isVisible() or not self._job_box.isHidden()
+
+    def set_files(self, labels, index: int = 0) -> None:
+        """Offer the run's files, the whole run first, and show one of them."""
+        self.file_box.blockSignals(True)
+        self.file_box.clear()
+        for label in labels:
+            self.file_box.addItem(label)
+        if labels:
+            self.file_box.setCurrentIndex(max(0, min(index, len(labels) - 1)))
+        self.file_box.setVisible(len(labels) > 1)
+        self.file_box.blockSignals(False)
+
+    def selected_file(self) -> int:
+        return self.file_box.currentIndex()
 
     def has_content(self) -> bool:
         """True when a run has left something in the pane worth saving."""

@@ -718,6 +718,43 @@ Status: Terminated normally
 - Nothing else changes: the automatic `..._logp.txt` and chain record are still
   written as before. The report is an extra file he asks for, not a replacement.
 
+### One summary per output file
+
+A run that writes several files gets a chooser in the Summary pane's header: the
+whole run first (`Whole chain`, `Whole logP pair`), then one entry per output
+file, in the order the run wrote them. Picking one shows **that file's own
+summary**: its status, final energy, SCF, gap and wall time, and the rows its
+own job type reports, rather than the run's aggregate. The 3D view and every
+**Job → Output analysis** view follow the selection, so the orbital picture, the
+vibronic spectrum and the geometry are the selected file's, not the last one
+written.
+
+`Open as page` and `Save report…` follow it too: with a step selected, the page
+shows that step's summary and charts, and the report carries that file's header,
+its summary and that one file. The `Whole chain` entry still saves the chain and
+every file it wrote. A single-run job has one file, so the chooser stays hidden
+and the pane is that file.
+
+A `.out` opened with **File → Open output…** lands in the same view: one entry,
+its own summary, its own rows (the job type is read from the file's keywords and
+tables) and its own charts.
+
+### Charts in the page
+
+The page carries the charts the selected file supports, each with its own
+**Save PNG…**:
+
+| Chart | From |
+| --- | --- |
+| SCF convergence | the file's own `SCF ITERATIONS` table, energy against cycle |
+| Orbital levels | the `ORBITAL ENERGIES` table, the levels within 6 eV of the gap, HOMO and LUMO named, the gap marked in eV |
+| IR or Raman | the file's own IR or `RAMAN SPECTRUM` table, drawn with the plot the analysis views use |
+| Vibronic | ORCA's `.spectrum` file, every column in its own colour |
+| Energy profile | the `Whole chain` entry: each step's final energy, side by side |
+
+A file with no table of a kind shows no chart of that kind rather than an empty
+frame, and the chart itself says why when it has nothing to draw.
+
 ### The summary as a page, and a pane you can size
 
 The Summary pane is a column beside the log, and a chain's summary is longer
