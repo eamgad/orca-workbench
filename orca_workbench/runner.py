@@ -7,9 +7,21 @@ file next to the input, so a finished run can be read again later.
 from __future__ import annotations
 
 import os
+import re
+import signal
+import subprocess
+import sys
+import time
 from dataclasses import dataclass
 
-from PySide6.QtCore import QElapsedTimer, QObject, QProcess, QTimer, Signal
+from PySide6.QtCore import (
+    QCoreApplication,
+    QElapsedTimer,
+    QObject,
+    QProcess,
+    QTimer,
+    Signal,
+)
 
 
 @dataclass
@@ -47,6 +59,95 @@ class RunResult:
         return f"ORCA ended with exit code {code} (0x{unsigned:08X}). {how}"
 
 
+# How long a new job waits for the last one's processes to leave, in seconds.
+TREE_WAIT_SECONDS = 8.0
+
+
+def _descendants(pid: int) -> list[int]:
+    """Every process this one started, depth first, on POSIX."""
+    try:
+        done = subprocess.run(
+            ["ps", "-o", "pid=", "--ppid", str(pid)],
+            capture_output=True, text=True, timeout=5,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return []
+    children = [int(value) for value in (done.stdout or "").split()
+                if value.strip().isdigit()]
+    found: list[int] = []
+    for child in children:
+        found.extend(_descendants(child))
+        found.append(child)
+    return found
+
+
+def kill_process_tree(pid: int) -> list[int]:
+    """Kill this process and everything it started; return the pids it hit.
+
+    ORCA's launcher starts mpiexec, and mpiexec starts one ORCA rank per
+    process asked for. QProcess.terminate() and kill() reach the launcher only:
+    the ranks keep the run folder's .gbw and scratch files open, and the next
+    job then aborts in Startup with "error termination in Startup", which looks
+    like the chemistry and is not. taskkill /T takes the whole tree on Windows;
+    on POSIX the descendants are found and signalled.
+    """
+    if not pid:
+        return []
+    if sys.platform == "win32":
+        try:
+            done = subprocess.run(
+                ["taskkill", "/T", "/F", "/PID", str(pid)],
+                capture_output=True, text=True, timeout=20,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return []
+        # taskkill names every process it ended, children included.
+        return [int(value) for value in re.findall(r"PID (\d+)", done.stdout or "")]
+    pids = _descendants(pid)
+    pids.append(pid)
+    for target in pids:
+        try:
+            os.kill(target, signal.SIGKILL)
+        except OSError:
+            pass
+    return pids
+
+
+def pids_alive(pids) -> list[int]:
+    """Which of these processes are still running."""
+    alive: list[int] = []
+    for pid in pids or ():
+        try:
+            pid = int(pid)
+        except (TypeError, ValueError):
+            continue
+        if pid <= 0:
+            continue
+        if sys.platform == "win32":
+            try:
+                done = subprocess.run(
+                    ["tasklist", "/FI", f"PID eq {pid}", "/NH"],
+                    capture_output=True, text=True, timeout=10,
+                )
+            except (OSError, subprocess.SubprocessError):
+                continue
+            text = (done.stdout or "").lower()
+            if str(pid) in text and "no tasks" not in text:
+                alive.append(pid)
+        else:
+            # A process that has ended but has not been reaped yet is still
+            # there to kill(0), and it is gone as far as a job is concerned.
+            try:
+                with open(f"/proc/{pid}/stat", encoding="utf-8") as handle:
+                    fields = handle.read().split()
+            except OSError:
+                continue
+            if len(fields) > 2 and fields[2] in ("Z", "X"):
+                continue
+            alive.append(pid)
+    return alive
+
+
 class OrcaRunner(QObject):
     """One ORCA job at a time."""
 
@@ -65,6 +166,9 @@ class OrcaRunner(QObject):
         self._elapsed = QElapsedTimer()
         self._executable = ""
         self._input_path = ""
+        # The processes the last stop asked to end: the launcher and whatever it
+        # started. A new job waits for these rather than running beside them.
+        self._killed_pids: list[int] = []
 
     # -- state ---------------------------------------------------------
     def is_running(self) -> bool:
@@ -80,6 +184,7 @@ class OrcaRunner(QObject):
     def start(self, executable: str, input_path: str, workdir: str, log_path: str) -> bool:
         if self.is_running():
             return False
+        self._wait_for_the_last_tree()
 
         if not executable:
             self.failed_to_start.emit(
@@ -145,9 +250,48 @@ class OrcaRunner(QObject):
         QTimer.singleShot(3000, self._kill_if_running)
 
     def _kill_if_running(self) -> None:
+        """End the launcher and every process it started.
+
+        A stopped job used to leave ORCA's ranks running: the window said it was
+        finished, the next job started beside them, and that one aborted in
+        Startup. The tree goes, and the pids are remembered so the next start
+        can wait for them to be gone.
+        """
+        if self._process is None:
+            return
+        pid = int(self._process.processId() or 0)
+        if pid:
+            self._killed_pids = kill_process_tree(pid) or self._killed_pids
         if self.is_running():
-            assert self._process is not None
             self._process.kill()
+
+    def leftover_pids(self) -> list[int]:
+        """The last stopped run's processes that are still running."""
+        self._killed_pids = pids_alive(self._killed_pids)
+        return list(self._killed_pids)
+
+    def _wait_for_the_last_tree(self) -> None:
+        """Give the previous job's processes a moment to leave before starting.
+
+        The window keeps answering while this waits, and a wait that runs out is
+        reported rather than ignored: starting a job beside the last one's ranks
+        is what makes the new job abort in Startup.
+        """
+        if not self._killed_pids:
+            return
+        deadline = time.monotonic() + TREE_WAIT_SECONDS
+        while pids_alive(self._killed_pids) and time.monotonic() < deadline:
+            QCoreApplication.processEvents()
+            time.sleep(0.1)
+        still = pids_alive(self._killed_pids)
+        if still:
+            self.output_received.emit(
+                "--- the previous run's ORCA processes are still running "
+                f"(pids {', '.join(str(pid) for pid in still)}); the new job "
+                "starts anyway and may abort in Startup.\n"
+            )
+        else:
+            self._killed_pids = []
 
     # -- signals -------------------------------------------------------
     def _read_available(self) -> None:

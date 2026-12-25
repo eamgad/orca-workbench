@@ -86,6 +86,64 @@ class ExitCodeTests(unittest.TestCase):
         self.assertEqual(result.describe_end(), "Stopped by you.")
 
 
+class WriteCheckTests(unittest.TestCase):
+    """The pre-flight: ask the operating system, not a list of names."""
+
+    app = None
+
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.folder = self._tmp.name
+        self.settings = Settings(
+            QSettings(os.path.join(self.folder, "s.ini"), QSettings.IniFormat))
+        self.window = MainWindow(self.settings)
+        self.window.show()
+        self.app.processEvents()
+
+    def tearDown(self):
+        try:
+            os.chmod(self.folder, 0o700)
+        except OSError:
+            pass
+        self.window.close()
+        self.app.processEvents()
+        self._tmp.cleanup()
+
+    def test_a_folder_that_takes_a_file_says_nothing(self):
+        self.assertEqual(self.window.check_run_folder(self.folder), "")
+        # And it leaves nothing behind.
+        self.assertEqual([name for name in os.listdir(self.folder)
+                          if "write-test" in name], [])
+
+    def test_a_folder_that_cannot_be_written_is_refused_with_the_reason(self):
+        if os.name == "nt" or os.geteuid() == 0:
+            self.skipTest("a chmod cannot make a folder unwritable here")
+        locked = os.path.join(self.folder, "locked")
+        os.makedirs(locked)
+        os.chmod(locked, 0o500)
+        message = self.window.check_run_folder(locked)
+        self.assertIn("cannot be written to", message)
+        self.assertIn(locked, message)
+        self.assertIn("Startup", message)
+
+    def test_a_run_in_an_unwritable_folder_never_starts(self):
+        if os.name == "nt" or os.geteuid() == 0:
+            self.skipTest("a chmod cannot make a folder unwritable here")
+        locked = os.path.join(self.folder, "locked")
+        os.makedirs(locked)
+        os.chmod(locked, 0o500)
+        self.window.folder = locked
+        self.window.run_job()
+        self.app.processEvents()
+        self.assertFalse(self.window.runner.is_running())
+        self.assertIn("cannot be written to", self.window.banner.text())
+        self.assertIn(locked, self.window.banner.text())
+
+
 class WindowTests(unittest.TestCase):
     app = None
 

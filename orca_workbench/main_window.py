@@ -2853,9 +2853,17 @@ class MainWindow(QMainWindow):
     def run_job(self) -> None:
         if self.runner.is_running():
             return
-        # Before anything is written: a folder a sync client watches is where
-        # ORCA aborts in Startup, and he should hear it now rather than from a
-        # dead job.
+        # Before anything is written: ask the operating system whether this
+        # folder takes a file. A folder ORCA cannot write to aborts it in
+        # Startup, and that is what his Downloads folder did.
+        problem = self.check_run_folder(self.folder)
+        if problem:
+            self.show_problem(problem)
+            self.log_view.appendPlainText(f"--- {problem}")
+            self.job_finished.emit()
+            return
+        # Advisory, and after the refusal: a folder a sync client watches is
+        # worth saying out loud, but a folder that cannot be written is a stop.
         self.warn_about_run_folder()
         # A new run starts a new report: nothing from the last one carries over.
         self._report_files = []
@@ -4247,6 +4255,40 @@ class MainWindow(QMainWindow):
             "memory this machine has. The output's first lines name the command it "
             f"tried. {result.describe_end()}"
         )
+
+    def check_run_folder(self, folder: str) -> str:
+        """Write a file in the run folder and delete it; "" when that worked.
+
+        ORCA writes its input, its .gbw and its scratch files into the folder it
+        runs in, and aborts in Startup when it cannot. Asking the operating
+        system, rather than a list of folder names, catches what actually
+        happens: a read-only folder, a permission the account lacks, a policy, a
+        full disk, a path that is a reparse point. His own folder aborted in
+        Startup and the folder beside it did not, with the same input.
+        """
+        where = folder or ""
+        if not where:
+            return ""
+        name = os.path.join(where, ".orca-workbench-write-test")
+        try:
+            os.makedirs(where, exist_ok=True)
+            with open(name, "w", encoding="utf-8") as handle:
+                handle.write("ORCA Workbench writes this file and deletes it "
+                             "to check that a job can run here.\n")
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.remove(name)
+        except OSError as error:
+            reason = error.strerror or str(error)
+            code = f" (error {error.errno})" if error.errno else ""
+            return (
+                f"This run folder cannot be written to: {where}. The system "
+                f"said: {reason}{code}. ORCA writes its input, its .gbw and its "
+                "scratch files into the folder it runs in, and it aborts in "
+                "Startup when it cannot. Choose a folder on a local disk that "
+                "this account can write to."
+            )
+        return ""
 
     def warn_about_run_folder(self) -> bool:
         """Say it before the job aborts, not after. False when there is nothing."""
