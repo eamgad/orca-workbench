@@ -134,11 +134,11 @@ class WorkingPaneTests(PaneTestCase):
         self.window.run_job()
         deadline = time.time() + 30
         while time.time() < deadline and not os.path.isfile(
-            os.path.join(self.folder, "water_sp.inp")
+            os.path.join(self.window.folder, "water_sp.inp")
         ):
             self.app.processEvents()
             time.sleep(0.01)
-        with open(os.path.join(self.folder, "water_sp.inp"), "r", encoding="utf-8") as fh:
+        with open(os.path.join(self.window.folder, "water_sp.inp"), "r", encoding="utf-8") as fh:
             written = fh.read()
         self.assertIn("0.96000000", written)
         deadline = time.time() + 60

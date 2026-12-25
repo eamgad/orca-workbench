@@ -224,6 +224,55 @@ class OrbitalTests(unittest.TestCase):
         self.assertIn("per spin", summary.gap_reason)
 
 
+class RealOrbitalTableTests(unittest.TestCase):
+    """The three real outputs: what the table says is what the parser says."""
+
+    def read(self, name: str) -> str:
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", name)
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            return handle.read()
+
+    def test_neutral_table_gives_the_printed_homo_and_lumo(self):
+        tables = parser.parse_orbital_tables(self.read("aa_sp_neutral.out"))
+        self.assertEqual([table.spin for table in tables], ["restricted"])
+        table = tables[0]
+        homo, lumo = table.homo(), table.lumo()
+        self.assertEqual(homo[0], 40)
+        self.assertEqual(homo[1], 2.0)
+        self.assertAlmostEqual(homo[2], -0.233311, places=6)
+        self.assertAlmostEqual(homo[3], -6.3487, places=4)
+        self.assertEqual(lumo[0], 41)
+        self.assertEqual(lumo[1], 0.0)
+        self.assertAlmostEqual(lumo[3], -0.4316, places=4)
+        self.assertAlmostEqual(table.gap_ev(), 5.9171, places=4)
+        gap = parser.parse_homo_lumo_gap(self.read("aa_sp_neutral.out"))
+        self.assertAlmostEqual(gap.ev, 5.9171, places=4)
+
+    def test_an_unrestricted_run_keeps_its_two_spins_apart(self):
+        tables = parser.parse_orbital_tables(self.read("aa_sp_cat.out"))
+        self.assertEqual([table.spin for table in tables], ["alpha", "beta"])
+        alpha, beta = tables
+        self.assertEqual(alpha.label, "SPIN UP")
+        self.assertEqual(beta.label, "SPIN DOWN")
+        homo, lumo = alpha.homo(), alpha.lumo()
+        self.assertEqual((homo[0], lumo[0]), (40, 41))
+        self.assertAlmostEqual(homo[3], -11.9133, places=4)
+        self.assertAlmostEqual(lumo[3], -5.4635, places=4)
+        self.assertAlmostEqual(alpha.gap_ev(), 6.4498, places=4)
+        # The two blocks are different levels, not one mixed list.
+        self.assertNotAlmostEqual(beta.homo()[3], homo[3], places=3)
+        self.assertIsNone(parser.parse_homo_lumo_gap(self.read("aa_sp_cat.out")))
+
+    def test_a_positive_homo_is_a_real_anion_and_is_kept(self):
+        tables = parser.parse_orbital_tables(self.read("aa_sp_an.out"))
+        alpha = tables[0]
+        homo, lumo = alpha.homo(), alpha.lumo()
+        self.assertEqual((homo[0], lumo[0]), (41, 42))
+        self.assertAlmostEqual(homo[3], 2.8024, places=4)
+        self.assertAlmostEqual(lumo[3], 3.8697, places=4)
+        self.assertAlmostEqual(alpha.gap_ev(), 1.0673, places=4)
+
+
 class SummarizeTests(unittest.TestCase):
     def test_clean_run_has_every_value(self):
         summary = parser.summarize(TERMINATION_OK + SCF_BLOCK + ORBITAL_BLOCK + ENERGY_TWICE)

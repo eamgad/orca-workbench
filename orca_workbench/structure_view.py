@@ -25,7 +25,7 @@ import os
 from dataclasses import dataclass
 
 import numpy as np
-from PySide6.QtCore import QPointF, Qt, Signal
+from PySide6.QtCore import QPointF, QRect, Qt, Signal
 from PySide6.QtGui import (
     QColor,
     QImage,
@@ -366,9 +366,18 @@ class StructureCanvas(QWidget):
         painter.fillRect(0, 0, width, height, shade)
         if not self.atoms:
             painter.setPen(QPen(self.hint_colour))
+            # The hint is as tall as it wraps to in this canvas and is centred
+            # on it, so a long one is whole instead of losing its last line.
+            box_width = int(width * 0.8)
+            metrics = painter.fontMetrics()
+            box = metrics.boundingRect(
+                QRect(0, 0, max(box_width, 40), 10000),
+                Qt.TextFlag.TextWordWrap, self.hint,
+            )
+            hint_height = max(box.height(), metrics.height())
             painter.drawText(
-                int(width * 0.1), int(height * 0.4), int(width * 0.8),
-                int(height * 0.2),
+                int(width * 0.1), max(0, int((height - hint_height) / 2)),
+                box_width, hint_height,
                 Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap,
                 self.hint,
             )

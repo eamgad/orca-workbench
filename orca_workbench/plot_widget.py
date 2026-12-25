@@ -4,7 +4,7 @@ library."""
 from __future__ import annotations
 
 from PySide6.QtCore import QRect, QSize, Qt
-from PySide6.QtGui import QColor, QFont, QPainter, QPen
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen
 from PySide6.QtWidgets import QWidget
 
 from .spectra import Peak, Spectrum, broaden, GAUSSIAN
@@ -52,8 +52,46 @@ class SpectrumPlot(QWidget):
         # own switch: [{"label", "xs", "ys", "colour", "visible"}]. Empty means
         # the single curve above is what is drawn.
         self.series: list[dict] = []
-        self.setMinimumSize(QSize(560, 380))
+        # Only the width is fixed here: the height the caption needs depends on
+        # how many lines it wraps to at that width, and minimumSizeHint() adds
+        # it, so a longer caption makes the widget taller instead of being cut.
+        self.setMinimumWidth(560)
         self.recompute()
+
+    def caption_text(self) -> str:
+        """The sentence under the plot: what was drawn, and with what."""
+        spectrum = self.spectrum
+        if spectrum is None:
+            return ""
+        caption = spectrum.caption
+        if self.curve_fixed:
+            # The caption already says the curve is ORCA's own; adding a
+            # broadening sentence here would claim one that was never applied.
+            return caption
+        if not self.draw_sticks:
+            unit = "ppm" if "ppm" in spectrum.x_label else "cm**-1"
+            return caption + (
+                f" Broadened with a {self.function} of FWHM {self.fwhm:g} {unit}."
+            )
+        return caption + " Drawn as sticks, no broadening applied."
+
+    def caption_height(self, width: int) -> int:
+        """How tall the caption is at this width, wrapped, in pixels."""
+        text = self.caption_text()
+        if not text:
+            return 0
+        metrics = QFontMetrics(self.font())
+        box = metrics.boundingRect(
+            QRect(0, 0, max(width, 40), 10000),
+            Qt.TextWordWrap | Qt.AlignmentFlag.AlignLeft, text,
+        )
+        return max(box.height(), metrics.height()) + 4
+
+    def minimumSizeHint(self) -> QSize:  # noqa: N802 (Qt name)
+        """Tall enough that the wrapped caption and the axes are both whole."""
+        width = 560
+        caption = self.caption_height(width - 74 - 18)
+        return QSize(width, 46 + 46 + caption + 150)
 
     def recompute(self) -> None:
         if self.curve is not None:
@@ -105,10 +143,15 @@ class SpectrumPlot(QWidget):
             painter.end()
             return
         margin_left, margin_right = 74, 18
-        margin_top, margin_bottom = 46, 96
+        margin_top = 46
+        plot_width = max(self.width() - margin_left - margin_right, 10)
+        # The caption under the axis is as tall as it wraps to at this width,
+        # and the plot gives up that height: a three-line sentence is whole
+        # instead of having its last line cut by the bottom edge.
+        caption_height = self.caption_height(plot_width)
+        margin_bottom = 46 + caption_height
         rect = QRect(
-            margin_left, margin_top,
-            max(self.width() - margin_left - margin_right, 10),
+            margin_left, margin_top, plot_width,
             max(self.height() - margin_top - margin_bottom, 10),
         )
 
@@ -263,20 +306,11 @@ class SpectrumPlot(QWidget):
             painter.drawLine(int(px), rect.bottom() - 5, int(px), rect.bottom() + 5)
 
         # caption: what was plotted, with what broadening
-        caption_rect = QRect(margin_left, rect.bottom() + 46, rect.width(), 46)
-        painter.setPen(NOTE)
-        caption = spectrum.caption
-        if self.curve_fixed:
-            # The caption already says the curve is ORCA's own; adding a
-            # broadening sentence here would claim one that was never applied.
-            pass
-        elif not self.draw_sticks:
-            unit = "ppm" if "ppm" in spectrum.x_label else "cm**-1"
-            caption += (
-                f" Broadened with a {self.function} of FWHM {self.fwhm:g} {unit}."
-            )
-        else:
-            caption += " Drawn as sticks, no broadening applied."
-        painter.drawText(caption_rect, Qt.TextWordWrap | Qt.AlignmentFlag.AlignLeft,
-                         caption)
+        if caption_height:
+            caption_rect = QRect(margin_left, rect.bottom() + 46,
+                                 rect.width(), caption_height)
+            painter.setPen(NOTE)
+            painter.drawText(caption_rect,
+                             Qt.TextWordWrap | Qt.AlignmentFlag.AlignLeft,
+                             self.caption_text())
         painter.end()

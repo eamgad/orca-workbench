@@ -31,6 +31,12 @@ from orca_workbench import main_window  # noqa: E402
 from orca_workbench.app import build_app  # noqa: E402
 from orca_workbench.main_window import QM_COLUMN, MainWindow  # noqa: E402
 from orca_workbench.settings import Settings, find_orca  # noqa: E402
+from orca_workbench.charts import OrbitalChart  # noqa: E402
+from orca_workbench.parser import parse_orbital_tables  # noqa: E402
+from orca_workbench.chain_record import (  # noqa: E402
+    is_chain_record,
+    parse_chain_record,
+)
 
 STUB = os.path.join(HERE, "stub_orca.py")
 WATER_XYZ = os.path.join(HERE, "data", "water.xyz")
@@ -68,6 +74,11 @@ class WindowTestCase(unittest.TestCase):
         self._tmp.cleanup()
 
     # -- helpers -------------------------------------------------------
+    @property
+    def run_folder(self) -> str:
+        """The folder the last run wrote into: one per run, dated and timed."""
+        return self.window.folder
+
     def load_water(self) -> str:
         target = os.path.join(self.folder, "water.xyz")
         shutil.copy(WATER_XYZ, target)
@@ -134,15 +145,15 @@ class LogpJobTests(WindowTestCase):
     def test_the_two_inputs_are_written_as_two_files(self):
         self.assertTrue(self.start_logp())
         names = sorted(
-            name for name in os.listdir(self.folder)
+            name for name in os.listdir(self.run_folder)
             if name.endswith(".inp") or name.endswith(".out")
         )
         self.assertEqual(len([n for n in names if n.endswith(".inp")]), 2, names)
         octanol = [n for n in names if "logp_1-octanol" in n and n.endswith(".inp")][0]
         water = [n for n in names if "logp_water" in n and n.endswith(".inp")][0]
-        with open(os.path.join(self.folder, octanol), encoding="utf-8") as handle:
+        with open(os.path.join(self.run_folder, octanol), encoding="utf-8") as handle:
             oct_text = handle.read()
-        with open(os.path.join(self.folder, water), encoding="utf-8") as handle:
+        with open(os.path.join(self.run_folder, water), encoding="utf-8") as handle:
             water_text = handle.read()
         # Same level in both, and each in its own solvent.
         self.assertEqual(oct_text.splitlines()[0], water_text.splitlines()[0])
@@ -151,10 +162,10 @@ class LogpJobTests(WindowTestCase):
 
     def test_the_result_is_written_beside_the_two_outputs(self):
         self.assertTrue(self.start_logp())
-        reports = [n for n in os.listdir(self.folder) if n.endswith(".txt")]
+        reports = [n for n in os.listdir(self.run_folder) if n.endswith(".txt")]
         self.assertEqual(len(reports), 1, reports)
         self.assertEqual(reports[0], "water_logp.txt")
-        with open(os.path.join(self.folder, reports[0]), encoding="utf-8") as handle:
+        with open(os.path.join(self.run_folder, reports[0]), encoding="utf-8") as handle:
             text = handle.read()
         self.assertIn("computed estimate from SMD solvation, not a measured", text)
         self.assertIn("Gibbs energies, as ORCA printed them", text)
@@ -175,18 +186,29 @@ class LogpJobTests(WindowTestCase):
         self.assertIn("ORCA Workbench", text)
         # The summary says where it went.
         rows = dict(self.window.summary.job_rows())
-        self.assertEqual(rows["Saved to"], os.path.join(self.folder, "water_logp.txt"))
+        self.assertEqual(rows["Saved to"], os.path.join(self.run_folder, "water_logp.txt"))
 
     def test_a_second_run_of_the_same_job_does_not_replace_the_first_result(self):
         self.assertTrue(self.start_logp())
-        first = os.path.join(self.folder, "water_logp.txt")
+        first_folder = self.run_folder
+        first = os.path.join(first_folder, "water_logp.txt")
         with open(first, encoding="utf-8") as handle:
             first_text = handle.read()
         self.window.job_box.setCurrentIndex(self.window.job_box.findData("logp"))
         self.window._update_job_fields()
         self.assertTrue(self.run_and_wait())
-        reports = sorted(n for n in os.listdir(self.folder) if n.endswith(".txt"))
-        self.assertEqual(reports, ["water_logp.txt", "water_logp_2.txt"], reports)
+        # A run gets a folder of its own, so the first set is not even in the
+        # same directory as the second.
+        second_folder = self.run_folder
+        self.assertNotEqual(first_folder, second_folder)
+        self.assertEqual(
+            sorted(n for n in os.listdir(first_folder) if n.endswith(".txt")),
+            ["water_logp.txt"],
+        )
+        self.assertEqual(
+            sorted(n for n in os.listdir(second_folder) if n.endswith(".txt")),
+            ["water_logp.txt"],
+        )
         with open(first, encoding="utf-8") as handle:
             self.assertEqual(handle.read(), first_text)
 
@@ -203,12 +225,12 @@ class LogpJobTests(WindowTestCase):
         rows = dict(self.window.summary.job_rows())
         self.assertEqual(rows["logP (computed estimate)"], "not reported")
         self.assertIn("did not finish", rows["Why no logP"])
-        written = [name for name in os.listdir(self.folder) if name.endswith(".inp")]
+        written = [name for name in os.listdir(self.run_folder) if name.endswith(".inp")]
         # Only the first of the two was written: half a pair is not a number.
         self.assertEqual(len(written), 1, written)
         # And no result file: a chain that stopped early leaves nothing behind.
         self.assertEqual(
-            [name for name in os.listdir(self.folder) if name.endswith(".txt")], []
+            [name for name in os.listdir(self.run_folder) if name.endswith(".txt")], []
         )
 
     def test_the_second_input_does_not_follow_the_form(self):
@@ -233,9 +255,9 @@ class LogpJobTests(WindowTestCase):
         loop.exec()
         self.window.job_finished.disconnect(on_done)
         self.assertTrue(started["done"])
-        water = [n for n in os.listdir(self.folder)
+        water = [n for n in os.listdir(self.run_folder)
                  if "logp_water" in n and n.endswith(".inp")][0]
-        with open(os.path.join(self.folder, water), encoding="utf-8") as handle:
+        with open(os.path.join(self.run_folder, water), encoding="utf-8") as handle:
             self.assertIn("! B3LYP def2-SVP Opt NumFreq D4", handle.read())
 
 
@@ -288,10 +310,10 @@ class CoresTests(WindowTestCase):
         self.window._update_job_fields()
         self.window.cores_spin.setValue(1)
         self.assertTrue(self.run_and_wait())
-        inputs = sorted(n for n in os.listdir(self.folder) if n.endswith(".inp"))
+        inputs = sorted(n for n in os.listdir(self.run_folder) if n.endswith(".inp"))
         self.assertEqual(len(inputs), 3, inputs)
         for name in inputs:
-            with open(os.path.join(self.folder, name), encoding="utf-8") as handle:
+            with open(os.path.join(self.run_folder, name), encoding="utf-8") as handle:
                 text = handle.read()
             self.assertIn("%pal", text, name)
             self.assertIn("  nprocs 1", text, name)
@@ -304,10 +326,10 @@ class CoresTests(WindowTestCase):
         self.window._update_job_fields()
         self.window.cores_spin.setValue(1)
         self.assertTrue(self.run_and_wait())
-        inputs = sorted(n for n in os.listdir(self.folder) if n.endswith(".inp"))
+        inputs = sorted(n for n in os.listdir(self.run_folder) if n.endswith(".inp"))
         self.assertEqual(len(inputs), 2, inputs)
         for name in inputs:
-            with open(os.path.join(self.folder, name), encoding="utf-8") as handle:
+            with open(os.path.join(self.run_folder, name), encoding="utf-8") as handle:
                 text = handle.read()
             self.assertIn("  nprocs 1", text, name)
             self.assertIn("%maxcore", text, name)
@@ -430,6 +452,53 @@ class FileSummaryTests(WindowTestCase):
         atoms, label = self.window.structure.run_geometry
         self.assertTrue(atoms)
         self.assertIn("_esd_1_s0.out", label)
+
+
+class RealOrbitalChartTests(WindowTestCase):
+    """The orbital chart on the three real outputs, against their own tables."""
+
+    def chart_for(self, name: str):
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                            "data", name)
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            text = handle.read()
+        return OrbitalChart(parse_orbital_tables(text))
+
+    def test_the_neutral_file_gives_its_printed_homo_lumo_and_gap(self):
+        chart = self.chart_for("aa_sp_neutral.out")
+        self.assertEqual(chart.message, "")
+        homo, lumo = chart.homo_lumo()
+        self.assertEqual((homo[0], lumo[0]), (40, 41))
+        self.assertAlmostEqual(homo[3], -6.3487, places=4)
+        self.assertAlmostEqual(lumo[3], -0.4316, places=4)
+        self.assertAlmostEqual(lumo[3] - homo[3], 5.9171, places=4)
+
+    def test_an_unrestricted_file_says_which_spin_it_draws(self):
+        chart = self.chart_for("aa_sp_cat.out")
+        self.assertEqual(chart.message, "")
+        self.assertIn("SPIN UP", chart.title)
+        homo, lumo = chart.homo_lumo()
+        self.assertAlmostEqual(homo[3], -11.9133, places=4)
+        self.assertAlmostEqual(lumo[3], -5.4635, places=4)
+        self.assertAlmostEqual(lumo[3] - homo[3], 6.4498, places=4)
+
+    def test_a_positive_homo_is_drawn_as_the_anions_own(self):
+        chart = self.chart_for("aa_sp_an.out")
+        self.assertEqual(chart.message, "")
+        homo, lumo = chart.homo_lumo()
+        self.assertEqual((homo[0], lumo[0]), (41, 42))
+        self.assertAlmostEqual(homo[3], 2.8024, places=4)
+        self.assertAlmostEqual(lumo[3], 3.8697, places=4)
+        self.assertAlmostEqual(lumo[3] - homo[3], 1.0673, places=4)
+
+    def test_a_table_whose_occupied_levels_are_all_core_is_not_drawn(self):
+        text = ("ORBITAL ENERGIES\n\n----------------\n\n"
+                "  NO   OCC          E(Eh)            E(eV)\n\n"
+                + "".join(f"{i:4d} {2.0:8.4f} {-19.0 - i * 0.01:15.6f} "
+                          f"{-277.0 + i:15.4f}\n\n" for i in range(10))
+                + f"{10:4d} {0.0:8.4f} {0.1:15.6f} {2.7:15.4f}\n")
+        chart = OrbitalChart(parse_orbital_tables(text))
+        self.assertIn("far below any valence level", chart.message)
 
 
 class ChartTests(WindowTestCase):
@@ -698,6 +767,95 @@ class ChainSummaryFixTests(WindowTestCase):
         self.assertIn("42204.2 cm**-1", peak)
 
 
+class ChainRecordTests(WindowTestCase):
+    """A finished chain, opened again from the record it wrote."""
+
+    def run_chain(self, spectrum: str = "absorption") -> str:
+        self.load_water()
+        self.settings.set_orca_path(make_stub_executable())
+        self.window.job_box.setCurrentIndex(
+            self.window.job_box.findData("esd_chain")
+        )
+        self.window._update_job_fields()
+        self.window.esd_spectrum_box.setCurrentIndex(
+            self.window.esd_spectrum_box.findData(spectrum)
+        )
+        self.window._update_job_fields()
+        self.assertTrue(self.run_and_wait())
+        found = sorted(
+            name for name in os.listdir(self.run_folder)
+            if name.endswith("_esd_chain.txt")
+        )
+        self.assertEqual(len(found), 1, found)
+        return os.path.join(self.run_folder, found[0])
+
+    def test_the_record_names_every_step_and_its_three_files(self):
+        path = self.run_chain()
+        with open(path, encoding="utf-8") as handle:
+            text = handle.read()
+        self.assertTrue(is_chain_record(text))
+        record = parse_chain_record(text)
+        self.assertEqual(record.spectrum, "ESD Absorption (FC/HT)")
+        self.assertEqual(record.molecule, "water.xyz")
+        self.assertEqual(record.atoms, 3)
+        self.assertIn("B3LYP", record.level)
+        self.assertEqual(record.roots, 10)
+        self.assertEqual(record.excited_root, 1)
+        self.assertEqual(
+            [step.label for step in record.steps],
+            ["S0 Opt + Hess", "S1 Opt + Hess", "ESD Absorption (FC/HT)"],
+        )
+        self.assertEqual(record.steps[0].output_name, "water_esd_1_s0.out")
+        self.assertEqual(record.steps[0].hessian_name, "water_esd_1_s0.hess")
+        self.assertEqual(record.steps[-1].output_name, "water_esd_3_spectrum.out")
+        titles = [title for title, _value in record.rows]
+        self.assertIn("FC / HT share", titles)
+
+    def test_opening_the_record_gives_the_whole_chain_back(self):
+        path = self.run_chain()
+        live_labels = [entry["label"] for entry in self.window._file_entries]
+        live_rows = [title for title, _value in self.window.summary.job_rows()]
+        self.assertTrue(self.window.load_output_file(path))
+        self.assertEqual(self.window._file_entries[0]["label"], "Whole chain")
+        self.assertEqual(
+            [entry["label"] for entry in self.window._file_entries], live_labels
+        )
+        self.assertEqual(
+            [title for title, _value in self.window.summary.job_rows()][:2],
+            live_rows[:2],
+        )
+        self.assertEqual(self.window.state_label.text(), "Chain opened")
+        charts = self.window.charts_for_selection()
+        self.assertEqual([type(chart).__name__ for chart in charts], ["ProfileChart"])
+
+    def test_each_step_file_still_opens_with_its_own_view(self):
+        path = self.run_chain()
+        self.assertTrue(self.window.load_output_file(path))
+        self.window.show_file_entry(1)
+        rows = dict(self.window.summary.job_rows())
+        self.assertIn("Optimisation", rows)
+        self.assertTrue(self.window.charts_for_selection())
+        self.window.show_file_entry(3)
+        self.assertEqual(self.window.summary.status_text(), "Terminated normally")
+
+    def test_a_listed_file_that_is_gone_says_so(self):
+        path = self.run_chain()
+        os.remove(os.path.join(self.run_folder, "water_esd_2_s1.out"))
+        self.assertTrue(self.window.load_output_file(path))
+        labels = [entry["label"] for entry in self.window._file_entries]
+        self.assertIn("2. S1 Opt + Hess (missing)", labels)
+        self.window.show_file_entry(labels.index("2. S1 Opt + Hess (missing)"))
+        self.assertIn("not beside the chain record",
+                      self.window.summary.status_text())
+        rows = dict(self.window.summary.job_rows())
+        self.assertEqual(rows["File"], "water_esd_2_s1.out")
+        self.assertEqual(self.window.charts_for_selection(), [])
+        # The chain itself still opens, with the numbers the record wrote.
+        self.window.show_file_entry(0)
+        self.assertIn("Files missing beside the record",
+                      self.window._aggregate.get("block", ""))
+
+
 class EsdChainTests(WindowTestCase):
     """The ESD chain: Hessian steps, then the spectrum, from one snapshot."""
 
@@ -714,11 +872,11 @@ class EsdChainTests(WindowTestCase):
         return self.run_and_wait()
 
     def read(self, name: str) -> str:
-        with open(os.path.join(self.folder, name), encoding="utf-8") as handle:
+        with open(os.path.join(self.run_folder, name), encoding="utf-8") as handle:
             return handle.read()
 
     def inputs(self):
-        return sorted(n for n in os.listdir(self.folder) if n.endswith(".inp"))
+        return sorted(n for n in os.listdir(self.run_folder) if n.endswith(".inp"))
 
     def test_absorption_runs_the_two_hessian_steps_and_the_spectrum(self):
         self.assertTrue(self.start_chain("absorption"))
@@ -812,7 +970,7 @@ class EsdChainTests(WindowTestCase):
 
     def test_the_chain_writes_its_record_beside_the_outputs(self):
         self.assertTrue(self.start_chain("absorption"))
-        reports = [n for n in os.listdir(self.folder) if n.endswith(".txt")]
+        reports = [n for n in os.listdir(self.run_folder) if n.endswith(".txt")]
         self.assertEqual(reports, ["water_esd_chain.txt"])
         text = self.read("water_esd_chain.txt")
         for wanted in (
@@ -908,9 +1066,9 @@ class FinishedJobTests(WindowTestCase):
         preview = self.window.input_preview.toPlainText()
         self.assertTrue(self.run_and_wait())
 
-        written = [name for name in os.listdir(self.folder) if name.endswith(".inp")]
+        written = [name for name in os.listdir(self.run_folder) if name.endswith(".inp")]
         self.assertEqual(len(written), 1, written)
-        with open(os.path.join(self.folder, written[0]), "r", encoding="utf-8") as handle:
+        with open(os.path.join(self.run_folder, written[0]), "r", encoding="utf-8") as handle:
             text = handle.read()
         self.assertEqual(text, preview)
 
@@ -933,7 +1091,7 @@ class FinishedJobTests(WindowTestCase):
         self.window.basis_box.setCurrentText("def2-TZVP")
         self.window.extra_edit.setText("TightSCF")
         self.run_and_wait()
-        input_path = os.path.join(self.folder, "water_sp.inp")
+        input_path = os.path.join(self.run_folder, "water_sp.inp")
         self.assertTrue(os.path.isfile(input_path))
         with open(input_path, "r", encoding="utf-8") as handle:
             written = handle.read()
@@ -945,7 +1103,7 @@ class FinishedJobTests(WindowTestCase):
         written_atoms = parse_geometry(written)
         self.assertEqual([atom.symbol for atom in written_atoms], ["O", "H", "H"])
         self.assertAlmostEqual(written_atoms[0].z, 0.1173, places=6)
-        self.assertTrue(os.path.isfile(os.path.join(self.folder, "water_sp.out")))
+        self.assertTrue(os.path.isfile(os.path.join(self.run_folder, "water_sp.out")))
 
     def test_window_is_not_blocked_while_the_job_runs(self):
         os.environ["STUB_ORCA_DELAY"] = "0.05"

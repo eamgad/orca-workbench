@@ -209,36 +209,123 @@ def parse_dipole_moment(text: str) -> Dipole | None:
     return Dipole(float(au.group(1)), float(debye.group(1)))
 
 
+@dataclass
+class OrbitalTable:
+    """One ORBITAL ENERGIES table: its spin, and its rows in order.
+
+    ``spin`` is "restricted" for a closed-shell run, and "alpha" or "beta" for
+    the two blocks of an unrestricted one. Rows are (index, occupancy, Eh, eV).
+    """
+
+    spin: str
+    rows: list[tuple[int, float, float, float]] = field(default_factory=list)
+
+    @property
+    def label(self) -> str:
+        return {"alpha": "SPIN UP", "beta": "SPIN DOWN"}.get(self.spin, "")
+
+    @property
+    def unrestricted(self) -> bool:
+        return self.spin in ("alpha", "beta")
+
+    def homo(self) -> tuple[int, float, float, float] | None:
+        """The last orbital with occupancy above 0.5, by the table's own order."""
+        occupied = [row for row in self.rows if row[1] > 0.5]
+        return occupied[-1] if occupied else None
+
+    def lumo(self) -> tuple[int, float, float, float] | None:
+        """The first orbital with occupancy below 0.5 that follows the HOMO."""
+        homo = self.homo()
+        if homo is None:
+            return None
+        for row in self.rows:
+            if row[0] > homo[0] and row[1] < 0.5:
+                return row
+        return None
+
+    def gap_ev(self) -> float | None:
+        homo, lumo = self.homo(), self.lumo()
+        if homo is None or lumo is None:
+            return None
+        return lumo[3] - homo[3]
+
+
+# The block header, the spin markers above a block, and the note ORCA prints
+# where it stopped listing virtuals. A real table has blank lines between its
+# rows and ends on the note rather than on a blank line, so neither can be
+# what tells the parser the table is over.
+_RE_ORBITAL_HEADER = re.compile(r"^\s*ORBITAL ENERGIES\s*$")
+# An unrestricted run heads each block "SPIN UP ORBITALS" or "SPIN DOWN
+# ORBITALS"; a bare "SPIN UP" is the same marker in other ORCA sections.
+_RE_SPIN_MARK = re.compile(r"^\s*SPIN\s+(UP|DOWN)\b")
+_RE_ORBITAL_NOTE = re.compile(r"^\s*\*")
+
+
+def parse_orbital_tables(text: str) -> list[OrbitalTable]:
+    """Every ORBITAL ENERGIES table in the text, one per spin.
+
+    A closed-shell run prints one table, an unrestricted run prints two, and a
+    long table can be split across blocks: rows are collected per spin and
+    merged by orbital index, so a table in pieces still reads as one. Blank
+    lines between rows are skipped and the table ends where ORCA stops printing
+    rows, which is usually its "*Only the first 10 virtual orbitals" note.
+    """
+    tables: dict[str, dict[int, tuple[int, float, float, float]]] = {}
+    order: list[str] = []
+    spin = "restricted"
+    in_table = False
+    for raw in text.splitlines():
+        line = raw.rstrip("\r")
+        stripped = line.strip()
+        if not stripped:
+            continue
+        if _RE_ORBITAL_HEADER.match(stripped):
+            in_table = True
+            continue
+        mark = _RE_SPIN_MARK.match(stripped)
+        if mark is not None:
+            spin = "alpha" if mark.group(1).upper() == "UP" else "beta"
+            continue
+        if not in_table:
+            continue
+        if _RE_ORBITAL_NOTE.match(stripped):
+            continue
+        match = _RE_ORBITAL_ROW.match(line)
+        if match is None:
+            # The column headings and the rule under them are part of the
+            # table; anything else means the table is over.
+            if "OCC" in stripped or set(stripped) <= {"-"}:
+                continue
+            in_table = False
+            continue
+        if spin not in tables:
+            tables[spin] = {}
+            order.append(spin)
+        # setdefault, not assignment: a second block that repeats the indices is
+        # another table of the same spin (a later step, say), and the first one
+        # is the table this output leads with. A block that continues the
+        # indices fills in the rest of a table that was printed in pieces.
+        tables[spin].setdefault(int(match.group(1)), (
+            int(match.group(1)),
+            float(match.group(2)),
+            float(match.group(3)),
+            float(match.group(4)),
+        ))
+    return [
+        OrbitalTable(spin_name, [tables[spin_name][index]
+                                 for index in sorted(tables[spin_name])])
+        for spin_name in order
+    ]
+
+
 def parse_orbital_energies(text: str) -> list[tuple[int, float, float, float]]:
     """Rows of the first ORBITAL ENERGIES table: (index, occupancy, Eh, eV).
 
-    Returns an empty list when there is no table, and also when the table is
-    spin-resolved (open shell), where a single HOMO/LUMO pair would be
-    ambiguous.
+    An unrestricted run prints two tables; this returns the first of them, and
+    parse_orbital_tables is what says which spin each one is.
     """
-    start = text.find("ORBITAL ENERGIES")
-    if start == -1:
-        return []
-    rows: list[tuple[int, float, float, float]] = []
-    started = False
-    for line in text[start:].splitlines()[1:]:
-        if line.strip().startswith("SPIN DOWN"):
-            return []
-        match = _RE_ORBITAL_ROW.match(line)
-        if match is not None:
-            started = True
-            rows.append(
-                (
-                    int(match.group(1)),
-                    float(match.group(2)),
-                    float(match.group(3)),
-                    float(match.group(4)),
-                )
-            )
-            continue
-        if started:
-            break
-    return rows
+    tables = parse_orbital_tables(text)
+    return list(tables[0].rows) if tables else []
 
 
 def parse_homo_lumo_gap(text: str) -> Gap | None:
@@ -247,22 +334,20 @@ def parse_homo_lumo_gap(text: str) -> Gap | None:
     The gap is the difference between the printed LUMO and HOMO energies; it is
     not printed by ORCA as its own line, so the caller says where it came from.
     """
-    rows = parse_orbital_energies(text)
-    if not rows:
+    tables = parse_orbital_tables(text)
+    if not tables:
         return None
-    homo = None
-    lumo = None
-    for index, occupancy, energy_eh, energy_ev in rows:
-        if occupancy >= 0.5:
-            homo = (energy_eh, energy_ev)
-        elif homo is not None and lumo is None:
-            lumo = (energy_eh, energy_ev)
-            break
+    # Two blocks are two spins, and one gap would be a mix of them: the summary
+    # says so rather than reporting half of it.
+    if len(tables) > 1:
+        return None
+    table = tables[0]
+    homo, lumo = table.homo(), table.lumo()
     if homo is None or lumo is None:
         return None
     return Gap(
-        eh=lumo[0] - homo[0],
-        ev=lumo[1] - homo[1],
+        eh=lumo[2] - homo[2],
+        ev=lumo[3] - homo[3],
         source="from the printed orbital energies",
     )
 
@@ -1052,14 +1137,23 @@ def summarize(text: str) -> Summary:
     gap = parse_homo_lumo_gap(text)
     if gap is not None:
         summary.gap = gap
-    elif not parse_orbital_energies(text):
-        if "ORBITAL ENERGIES" in text:
+    else:
+        tables = parse_orbital_tables(text)
+        if len(tables) > 1:
             summary.gap_reason = (
                 "ORCA printed orbital energies per spin (open shell), so no "
                 "single HOMO-LUMO gap is shown."
             )
+        elif not tables:
+            if "ORBITAL ENERGIES" in text:
+                summary.gap_reason = (
+                    "ORCA printed an orbital energies table, but no rows of it "
+                    "could be read."
+                )
+            else:
+                summary.gap_reason = "ORCA did not print orbital energies for this run."
         else:
-            summary.gap_reason = "ORCA did not print orbital energies for this run."
-    else:
-        summary.gap_reason = "The printed orbital energies did not show both a HOMO and a LUMO."
+            summary.gap_reason = (
+                "The printed orbital energies did not show both a HOMO and a LUMO."
+            )
     return summary

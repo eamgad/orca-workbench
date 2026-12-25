@@ -8,9 +8,10 @@ rather than showing an empty frame.
 from __future__ import annotations
 
 from PySide6.QtCore import QRect, QSize, Qt
-from PySide6.QtGui import QColor, QFont, QPainter, QPen
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen
 from PySide6.QtWidgets import QVBoxLayout, QWidget
 
+from .parser import OrbitalTable
 from .plot_widget import SpectrumPlot
 
 INK = QColor("#1d2430")
@@ -139,24 +140,60 @@ class ScfChart(Chart):
 
 
 class OrbitalChart(Chart):
-    """The occupied and virtual levels around the gap, HOMO and LUMO named."""
+    """The occupied and virtual levels around the gap, HOMO and LUMO named.
+
+    The HOMO is the last orbital the table gives an occupancy above 0.5 to, and
+    the LUMO is the first below it: the occupancy column decides, never the
+    position in the table or the size of the energy. An unrestricted run prints
+    two tables, and one of them is drawn, named, rather than a mix of both.
+    """
+
+    # A HOMO further below zero than this is not a valence level: it is what a
+    # table read wrongly looks like, so the chart refuses to name it.
+    SANITY_FLOOR_EV = -30.0
 
     def __init__(self, orbitals, parent=None) -> None:
         super().__init__("Orbital levels", parent)
-        # The parser's rows are (index, occupancy, Eh, eV).
-        self.orbitals = [tuple(row) for row in (orbitals or []) if len(row) >= 4]
+        tables = list(orbitals or [])
+        if tables and not isinstance(tables[0], OrbitalTable):
+            # Plain rows from a caller that has no spin information.
+            tables = [OrbitalTable("restricted", [tuple(row) for row in tables])]
+        self.tables = [table for table in tables if table.rows]
+        self.table = self.tables[0] if self.tables else None
+        self.orbitals = list(self.table.rows) if self.table is not None else []
+        if self.table is not None and self.table.unrestricted:
+            self.title = f"Orbital levels — {self.table.label}"
         if not self.orbitals:
             self.message = (
                 "This file has no orbital energy table, so there are no levels "
                 "to draw."
             )
+            return
+        homo, lumo = self.homo_lumo()
+        if homo is None or lumo is None:
+            self.message = (
+                "The orbital table in this file has no occupied level followed "
+                "by an empty one, so there is no HOMO and LUMO to draw."
+            )
+            return
+        if homo[3] < self.SANITY_FLOOR_EV:
+            # Something is deeply wrong with what was read: a real HOMO of a
+            # neutral or ionic molecule is nowhere near this far down.
+            self.message = (
+                f"The highest occupied level read from this file's orbital "
+                f"table is {homo[3]:.2f} eV, far below any valence level, so "
+                "the table could not be read as expected and no levels are "
+                "drawn."
+            )
+            return
+        if len(self.tables) > 1:
+            other = self.tables[1]
+            self.message = ""  # drawn below; the caption says which spin it is
 
     def homo_lumo(self):
-        occupied = [row for row in self.orbitals if row[1] > 0.0]
-        virtual = [row for row in self.orbitals if row[1] <= 0.0]
-        homo = max(occupied, key=lambda row: row[3]) if occupied else None
-        lumo = min(virtual, key=lambda row: row[3]) if virtual else None
-        return homo, lumo
+        if self.table is None:
+            return None, None
+        return self.table.homo(), self.table.lumo()
 
     # How far either side of the gap the diagram reaches, in eV. A run's core
     # orbitals sit hundreds of eV below the gap; drawing them would squeeze the
@@ -226,6 +263,13 @@ class OrbitalChart(Chart):
                              Qt.AlignmentFlag.AlignLeft
                              | Qt.AlignmentFlag.AlignVCenter,
                              f"LUMO  {lumo[3]:.2f} eV")
+        if self.table is not None and self.table.unrestricted:
+            painter.setPen(NOTE)
+            painter.drawText(
+                QRect(rect.left(), rect.top() - 16, rect.width(), 16),
+                Qt.AlignmentFlag.AlignRight,
+                f"{self.table.label} levels; the other spin is not drawn here",
+            )
         if homo is not None and lumo is not None:
             # The gap, drawn between the two levels and named in eV.
             x = int(left + width * 0.5)
@@ -258,8 +302,25 @@ class ProfileChart(Chart):
                 "profile to draw."
             )
 
+    def label_height(self, slot_width: int) -> int:
+        """How tall a step label is at this slot, wrapped, in pixels."""
+        metrics = QFontMetrics(self.font())
+        tallest = metrics.height()
+        for label, _energy in self.points:
+            box = metrics.boundingRect(
+                QRect(0, 0, max(int(slot_width) + 40, 40), 10000),
+                Qt.TextWordWrap | Qt.AlignmentFlag.AlignHCenter, label,
+            )
+            tallest = max(tallest, box.height())
+        return tallest + 2
+
     def draw(self, painter: QPainter) -> None:
-        rect = self._frame(painter, margin_bottom=64)
+        count = max(len(self.points), 1)
+        slot_width = max(self.width() - 78 - 16, 10) / count
+        labels = self.label_height(slot_width)
+        # The step labels under the axis are as tall as they wrap to, and the
+        # plot gives up that height: a long step name is whole, not cut.
+        rect = self._frame(painter, margin_bottom=6 + labels + 10)
         energies = [energy for _label, energy in self.points]
         low, high = min(energies), max(energies)
         if high - low < 1e-9:
@@ -295,7 +356,7 @@ class ProfileChart(Chart):
                              f"{energy:.5f}")
             painter.setPen(NOTE)
             painter.drawText(QRect(int(x0) - 20, rect.bottom() + 6,
-                                   int(x1 - x0) + 40, 32),
+                                   int(x1 - x0) + 40, labels),
                              Qt.TextWordWrap | Qt.AlignmentFlag.AlignHCenter, label)
 
 

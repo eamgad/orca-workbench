@@ -109,6 +109,7 @@ from . import spectra
 from . import window_placement
 from .analysis_view import AnalysisDialog
 from .results import job_key_from_output
+from . import chain_record as chain_record_module
 from .results import job_rows as job_results
 from .results import logp_report_text as logp_report
 from .results import esd_chain_rows as chain_results
@@ -359,6 +360,10 @@ class MainWindow(QMainWindow):
         self.atom_labels: tuple = ()
         self.source_name = ""
         self.folder = self.settings.last_directory()
+        # The folder the run folder setting names. Every run makes its own
+        # dated folder under it, and self.folder follows that run, so the
+        # window is looking at what just ran while the setting stays put.
+        self.parent_folder = self.folder
         # An ORCA input that was opened: its own bytes, the form it filled, and
         # the text the form would write. While those two agree, Run writes his
         # file out unchanged.
@@ -1426,6 +1431,7 @@ class MainWindow(QMainWindow):
         elif model.waters and not skip_waters:
             return self.load_pdb_file(path, skip_waters=True)
         self.folder = os.path.dirname(os.path.abspath(path)) or self.folder
+        self.parent_folder = self.folder
         self.settings.set_last_directory(self.folder)
         self.set_atoms(list(model.atoms), os.path.basename(path),
                        model.bond_list, model.labels)
@@ -1462,7 +1468,7 @@ class MainWindow(QMainWindow):
             self,
             "Open an ORCA output",
             start,
-            "ORCA output (*.out *.log);;All files (*)",
+            "ORCA output and chain records (*.out *.log *.txt);;All files (*)",
         )
         if path:
             self.load_output_file(path)
@@ -1482,6 +1488,8 @@ class MainWindow(QMainWindow):
         except OSError as error:
             self.show_problem(f"{path} could not be read: {error}")
             return False
+        if chain_record_module.is_chain_record(text):
+            return self.load_chain_record(path, text)
         if not any(marker in text for marker in self.OUTPUT_MARKERS):
             self.show_problem(
                 f"{os.path.basename(path)} does not look like an ORCA output: "
@@ -1499,6 +1507,7 @@ class MainWindow(QMainWindow):
         self._report_files = [path] if os.path.exists(path) else []
         self._snapshot_report_header(os.path.splitext(os.path.basename(path))[0])
         self.folder = os.path.dirname(os.path.abspath(path)) or self.folder
+        self.parent_folder = self.folder
         self.settings.set_last_directory(self.folder)
 
         # The opened file lands in the same view a run's files do: its own
@@ -1523,6 +1532,139 @@ class MainWindow(QMainWindow):
         self._update_analysis_actions()
         self._remember_output(path)
         return True
+
+    def load_chain_record(self, path: str, text: str) -> bool:
+        """A finished chain's record: the whole chain, and every file it names.
+
+        The record is the chain's own account of itself, so opening it rebuilds
+        the view a finished chain leaves behind: the whole chain first in the
+        chooser, then one entry per step file that is still beside the record.
+        A file the record names but that is gone gets its own entry saying so,
+        rather than the open failing.
+        """
+        record = chain_record_module.parse_chain_record(text)
+        folder = os.path.dirname(os.path.abspath(path)) or self.folder
+        entries = [{"label": "Whole chain", "kind": "aggregate"}]
+        files = [path]
+        step_texts: list[tuple[str, str]] = []
+        for step in record.steps:
+            name = step.output_name
+            output_path = os.path.join(folder, name) if name else ""
+            step_text = ""
+            if output_path and os.path.exists(output_path):
+                try:
+                    with open(output_path, "r", encoding="utf-8",
+                              errors="replace") as handle:
+                        step_text = handle.read()
+                except OSError:
+                    step_text = ""
+            step_texts.append((step.label, step_text))
+            missing = not step_text
+            label = f"{step.number}. {step.label}"
+            entry = {
+                "label": f"{label} (missing)" if missing else label,
+                "kind": "file",
+                "path": output_path,
+                "input": (os.path.join(folder, step.input_name)
+                          if step.input_name else ""),
+                "text": step_text,
+                "job": job_key_from_output(step_text) if step_text else "",
+                "end_line": (
+                    f"The chain record lists {name or 'this step'}, and it is "
+                    f"not in {folder}." if missing else
+                    f"Step {step.number} of {len(record.steps)} of the chain, "
+                    f"read from {name}."
+                ),
+                "header": self._file_header(output_path, step.label),
+            }
+            if missing:
+                entry["missing"] = True
+                entry["missing_name"] = name or "this step"
+            else:
+                files.append(output_path)
+            entries.append(entry)
+
+        spectrum_text = step_texts[-1][1] if step_texts else ""
+        spectrum_key = ""
+        for key, label in ESD_CHAIN_SPECTRUM_LABELS.items():
+            if label == record.spectrum:
+                spectrum_key = ESD_CHAIN_SPECTRA[key][0]
+                break
+        if not spectrum_key and spectrum_text:
+            spectrum_key = job_key_from_output(spectrum_text)
+        if spectrum_text and all(found for _label, found in step_texts):
+            # Every step file is here, so the chain reads exactly as it did
+            # when it finished, per-step rows and all.
+            spectrum_path = ""
+            if record.steps:
+                spectrum_path = os.path.join(folder, record.steps[-1].output_name)
+            rows, block, block_label = chain_results(
+                step_texts[:-1], spectrum_key, spectrum_text,
+                self._record_files(record),
+                spectrum_file=self._spectrum_beside(spectrum_text, spectrum_path),
+            )
+        else:
+            # Something the record names is gone: show the numbers it wrote
+            # down rather than a chain with holes in it.
+            rows, block, block_label = list(record.rows), "", ""
+            missing = [step.label for step, (_label, found)
+                       in zip(record.steps, step_texts) if not found]
+            if missing:
+                block = ("Files missing beside the record: " + ", ".join(missing)
+                         + "\nThese are the numbers the chain wrote down when it "
+                           "finished.")
+                block_label = "What the record holds"
+
+        summary = orca_parser.summarize(spectrum_text)
+        end_line = f"Read from {os.path.basename(path)}."
+        if record.spectrum:
+            end_line += f" {record.spectrum}"
+        if record.level:
+            end_line += f" at {record.level}."
+        self._last_result = RunResult(
+            executable="", input_path="", exit_code=None,
+            exit_status="a chain record, opened", stopped_by_user=False,
+            elapsed_seconds=0.0, output_text=spectrum_text, log_path=path,
+        )
+        self._output_path = path
+        self.folder = folder
+        self.settings.set_last_directory(folder)
+        self._report_files = files
+        self._snapshot_report_header(os.path.splitext(os.path.basename(path))[0])
+        aggregate = {
+            "summary": summary, "end_line": end_line, "rows": rows,
+            "block": block, "block_label": block_label,
+            "result": self._last_result, "path": path, "files": files,
+            "header": dict(self._report_header),
+        }
+        if not spectrum_text:
+            aggregate["problem"] = (
+                "The spectrum output is not beside the record, so this is what "
+                "the chain wrote down when it finished, not a fresh read of it."
+            )
+        self.set_file_entries(entries, aggregate)
+        self.log_view.clear()
+        self.log_view.appendPlainText(
+            f"--- read {path}\n--- the chain record: {len(record.steps)} steps, "
+            f"{len(files) - 1} of their files beside it."
+        )
+        self.log_view.appendPlainText(text)
+        self.state_label.setText("Chain opened")
+        self._fill_atoms_from_output(spectrum_text, os.path.basename(path))
+        self._update_analysis_actions()
+        self._remember_output(path)
+        return True
+
+    def _record_files(self, record) -> list[tuple[str, str]]:
+        """The files the record names, in the order the chain wrote them."""
+        files: list[tuple[str, str]] = []
+        for step in record.steps:
+            for what, name in (("input", step.input_name),
+                               ("output", step.output_name),
+                               ("Hessian", step.hessian_name)):
+                if name:
+                    files.append((f"step {step.number} {what}", name))
+        return files
 
     def _fill_atoms_from_output(self, text: str, name: str) -> None:
         """Put the run's own geometry in the table, when the table is empty."""
@@ -1612,6 +1754,7 @@ class MainWindow(QMainWindow):
                 return False
             index, record = chosen
         self.folder = os.path.dirname(os.path.abspath(path)) or self.folder
+        self.parent_folder = self.folder
         self.settings.set_last_directory(self.folder)
         self.set_atoms(list(record.atoms), os.path.basename(path),
                        record.bond_list)
@@ -1689,6 +1832,7 @@ class MainWindow(QMainWindow):
             return False
         mapping = orca_inp.map_to_form(data, JOB_TYPES)
         self.folder = os.path.dirname(os.path.abspath(path)) or self.folder
+        self.parent_folder = self.folder
         self.settings.set_last_directory(self.folder)
         self.opened_input = data
         self.opened_mapping = mapping
@@ -1797,6 +1941,7 @@ class MainWindow(QMainWindow):
             self.show_problem(f"{path} could not be read: {error}")
             return False
         self.folder = os.path.dirname(os.path.abspath(path)) or self.folder
+        self.parent_folder = self.folder
         self.settings.set_last_directory(self.folder)
         self.set_atoms(atoms, os.path.basename(path))
         return True
@@ -1924,6 +2069,7 @@ class MainWindow(QMainWindow):
         )
         if folder:
             self.folder = folder
+            self.parent_folder = folder
             self.settings.set_last_directory(folder)
             self._refresh_preview()
 
@@ -2088,8 +2234,32 @@ class MainWindow(QMainWindow):
                 return name
         return f"{base}_{time.strftime('%Y%m%d-%H%M%S')}.txt"
 
-    def job_paths(self) -> tuple[str, str, str]:
-        folder = self.folder or self.settings.last_directory() or os.getcwd()
+    def new_run_folder(self) -> str:
+        """A folder of this run's own, under the run folder, dated and timed.
+
+        Repeated attempts at one job stop piling numbered files into a single
+        directory: each run writes into its own folder, named with the date and
+        time it started, and the run folder setting stays the parent. Nothing
+        already written is ever replaced.
+        """
+        parent = self.parent_folder or self.folder or os.getcwd()
+        stamp = time.strftime("%Y-%m-%d_%H%M%S")
+        candidate = os.path.join(parent, stamp)
+        index = 2
+        while os.path.exists(candidate):
+            candidate = os.path.join(parent, f"{stamp}_{index}")
+            index += 1
+        try:
+            os.makedirs(candidate, exist_ok=True)
+        except OSError:
+            # A folder that cannot be made leaves the run in the run folder,
+            # where free_pair still refuses to replace anything.
+            return parent
+        self.folder = candidate
+        return candidate
+
+    def input_base(self) -> str:
+        """The name this job's input and log share, without the extension."""
         stem = safe_stem(os.path.splitext(self.source_name)[0]) if self.source_name else "job"
         if not self.atoms:
             stem = "job"
@@ -2099,7 +2269,11 @@ class MainWindow(QMainWindow):
         # The charge is in both names, so the neutral, the cation and the anion
         # of one input cannot overwrite each other, and ORCA's own output file,
         # which takes its name from the input, carries the charge too.
-        base = f"{stem}_{suffix}{self.charge_suffix()}"
+        return f"{stem}_{suffix}{self.charge_suffix()}"
+
+    def job_paths(self) -> tuple[str, str, str]:
+        folder = self.folder or self.settings.last_directory() or os.getcwd()
+        base = self.input_base()
         input_name, log_name, taken = self.free_pair(folder, base)
         self.log_name_plain = f"{base}.inp"
         self.log_name_taken = taken
@@ -2227,16 +2401,23 @@ class MainWindow(QMainWindow):
         self._refresh_preview()
 
     def _refresh_preview(self, *_args) -> None:
-        folder, input_path, log_path = self.job_paths()
+        folder = self.folder or self.parent_folder or os.getcwd()
+        parent = self.parent_folder or folder
+        base = self.input_base()
         self.folder_label.setText(folder)
-        self.folder_label.setToolTip(folder)
-        note = ""
-        if getattr(self, "log_name_taken", False):
-            note = (f"   ({self.log_name_plain} is already there, so this run "
-                    "writes the next free number and keeps the old files)")
+        self.folder_label.setToolTip(
+            f"{folder}\nEvery run writes into its own folder under {parent}, "
+            "named with the date and time it started."
+        )
+        # True before and after a run: the next run makes its own folder, so
+        # the name here is the name inside that folder.
+        note = f"   (the next run makes a new dated folder under {parent})"
         self.input_path_label.setText(
-            f"Input file: {input_path}   ·   log: {log_path}{note}")
-        self.input_path_label.setToolTip(f"{input_path}\n{log_path}")
+            f"Input file: {base}.inp   ·   log: {base}.out{note}")
+        self.input_path_label.setToolTip(
+            f"{os.path.join(folder, base)}.inp\n"
+            f"{os.path.join(folder, base)}.out"
+        )
         self._update_opened_controls()
         if self.preview_edited():
             # Nothing regenerates over text he typed: the pane is the file.
@@ -2415,6 +2596,9 @@ class MainWindow(QMainWindow):
             self.job_finished.emit()
             return
 
+        # Every run writes into a folder of its own, so a second attempt never
+        # piles numbered files beside the first.
+        self.new_run_folder()
         folder, input_path, log_path = self.job_paths()
         self._snapshot_report_header(
             os.path.splitext(os.path.basename(input_path))[0]
@@ -2505,7 +2689,7 @@ class MainWindow(QMainWindow):
             self.job_finished.emit()
             return
 
-        folder = self.folder or self.settings.last_directory() or os.getcwd()
+        folder = self.new_run_folder()
         stem = safe_stem(os.path.splitext(self.source_name)[0]) if self.source_name else "job"
         if not self.atoms:
             stem = "job"
@@ -2736,7 +2920,7 @@ class MainWindow(QMainWindow):
             self.job_finished.emit()
             return
 
-        folder = self.folder or self.settings.last_directory() or os.getcwd()
+        folder = self.new_run_folder()
         stem = safe_stem(os.path.splitext(self.source_name)[0]) if self.source_name else "job"
         if not self.atoms:
             stem = "job"
@@ -3200,7 +3384,10 @@ class MainWindow(QMainWindow):
         stored = self._aggregate
         if not stored:
             return
-        self.summary.show_summary(stored["summary"], stored.get("end_line", ""))
+        if stored.get("problem"):
+            self.summary.show_problem(stored["problem"])
+        else:
+            self.summary.show_summary(stored["summary"], stored.get("end_line", ""))
         self.summary.show_job_results(
             stored.get("rows", []), stored.get("block", ""),
             stored.get("block_label", ""),
@@ -3223,6 +3410,20 @@ class MainWindow(QMainWindow):
         self._refresh_summary_page()
 
     def _show_one_file(self, entry: dict) -> None:
+        if entry.get("missing"):
+            name = (entry.get("missing_name")
+                    or os.path.basename(entry.get("path", "")) or "this file")
+            self.summary.show_problem(f"{name} is not beside the chain record")
+            self.summary.show_job_results([
+                ("File", name),
+                ("State", "missing, so this step has no numbers to show"),
+                ("Chain record", os.path.basename(self._output_path or "")),
+            ])
+            self._last_result = None
+            self._report_files = []
+            self._update_analysis_actions()
+            self._refresh_summary_page()
+            return
         text = entry.get("text", "") or ""
         path = entry.get("path", "") or ""
         summary = orca_parser.summarize(text)
@@ -3255,7 +3456,7 @@ class MainWindow(QMainWindow):
         cycles = orca_parser.parse_scf_cycles(text)
         if len(cycles) >= 2:
             charts.append(ScfChart(cycles))
-        orbitals = orca_parser.parse_orbital_energies(text)
+        orbitals = orca_parser.parse_orbital_tables(text)
         if orbitals:
             charts.append(OrbitalChart(orbitals))
         spectrum = self._spectrum_beside(text, path)

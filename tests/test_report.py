@@ -56,7 +56,8 @@ class ReportTestCase(WindowTestCase):
         self.assertTrue(self.run_and_wait())
 
     def outputs(self) -> list[str]:
-        return sorted(name for name in os.listdir(self.folder)
+        """The run's own files: every run writes into a folder of its own."""
+        return sorted(name for name in os.listdir(self.window.folder)
                       if name.endswith(".out") or name.endswith(".txt"))
 
 
@@ -120,7 +121,7 @@ class ReportContentsTests(ReportTestCase):
         self.assertEqual(len(written), 1, written)
         heading = f"===== {written[0]} ====="
         self.assertIn(heading, text)
-        on_disk = self.read(os.path.join(self.folder, written[0]))
+        on_disk = self.read(os.path.join(self.window.folder, written[0]))
         after = text.split(heading, 1)[1].lstrip("\n")
         self.assertTrue(after.startswith(on_disk.splitlines()[0]), after[:120])
         self.assertIn(on_disk.strip().splitlines()[-1], after)
@@ -137,7 +138,7 @@ class ReportContentsTests(ReportTestCase):
         self.assertTrue(headings[2].endswith(".txt ====="), headings[2])
         for heading in headings:
             name = heading.strip("= ").strip()
-            self.assertIn(self.read(os.path.join(self.folder, name)).splitlines()[0],
+            self.assertIn(self.read(os.path.join(self.window.folder, name)).splitlines()[0],
                           text)
         # The arithmetic is in the summary part, as it is on screen.
         self.assertIn("logP (computed estimate):", text)
@@ -155,7 +156,7 @@ class ReportContentsTests(ReportTestCase):
         self.assertIn("s0", outputs[0])
         self.assertIn("spectrum", outputs[-1])
         for name in outputs:
-            self.assertTrue(self.read(os.path.join(self.folder, name)).strip())
+            self.assertTrue(self.read(os.path.join(self.window.folder, name)).strip())
 
 
 class OverwriteTests(ReportTestCase):
@@ -174,7 +175,7 @@ class OverwriteTests(ReportTestCase):
         self.save_to()
         start = self.chooser.call_args[0][2]
         self.assertEqual(os.path.basename(start), "water_sp_report.txt")
-        self.assertEqual(os.path.dirname(start), self.folder)
+        self.assertEqual(os.path.dirname(start), self.window.folder)
 
     def test_the_saved_file_is_named_in_the_log(self):
         self.run_single()

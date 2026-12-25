@@ -103,14 +103,16 @@ class LogNameTests(unittest.TestCase):
         with open(first, encoding="utf-8") as handle:
             self.assertEqual(handle.read(), "a run that must survive")
 
-    def test_the_window_says_why_the_name_changed(self):
+    def test_the_window_says_the_next_run_gets_its_own_folder(self):
+        # A run writes into a folder of its own, so the name no longer has to
+        # change; the label says where the next run will go instead.
         first = self.window.job_paths()[2]
         with open(first, "w", encoding="utf-8") as handle:
             handle.write("x")
         self.window._refresh_preview()
         label = self.window.input_path_label.text()
-        self.assertIn("aa_opt_freq_sp_2.out", label)
-        self.assertIn("aa_opt_freq_sp.inp is already there", label)
+        self.assertIn("Input file: aa_opt_freq_sp.inp", label)
+        self.assertIn("the next run makes a new dated folder under", label)
 
     def test_the_label_shows_the_log_before_anything_runs(self):
         self.window.charge_spin.setValue(1)

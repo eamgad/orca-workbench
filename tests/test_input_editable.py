@@ -107,7 +107,8 @@ class EditableInputTests(unittest.TestCase):
         self.window.runner.start = lambda *args, **kwargs: False
         _folder, input_path, _log = self.window.job_paths()
         self.window.run_job()
-        return input_path
+        # The run writes into a folder of its own, so the file is there.
+        return os.path.join(self.window.folder, os.path.basename(input_path))
 
     # -- the pane itself -----------------------------------------------
     def test_the_input_pane_can_be_typed_in(self):

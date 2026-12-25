@@ -11,8 +11,8 @@ from __future__ import annotations
 import os
 import time
 
-from PySide6.QtCore import QThread, Qt, Signal
-from PySide6.QtGui import QFont, QImage, QPainter, QPixmap
+from PySide6.QtCore import QRect, QThread, Qt, Signal
+from PySide6.QtGui import QFont, QFontMetrics, QImage, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
@@ -611,8 +611,23 @@ class OrbitalWindow(QDialog):
         width = 980
         panel_w = (width - 60) // 2
         header = 44
-        caption = 66
         height = 520
+        note = (
+            f"Isosurface at {self.isovalue_box.value():g} in the cube's own "
+            "units. The cube was written by ORCA's orca_plot from "
+            f"{os.path.basename(self._gbw) or 'the .gbw'} and drawn by "
+            "Avogadro; the orbital itself is not in the output text."
+        )
+        # The note under the two pictures is as tall as it wraps to on this
+        # sheet, and the sheet is that much taller: a third line is not cut off.
+        note_font = QFont(self.font())
+        if note_font.pointSizeF() > 0:
+            note_font.setPointSizeF(max(7.0, note_font.pointSizeF() - 1))
+        note_height = QFontMetrics(note_font).boundingRect(
+            QRect(0, 0, width - 40, 10000),
+            Qt.TextFlag.TextWordWrap, note,
+        ).height()
+        caption = 24 + note_height + 16
         sheet = QImage(width, header + height + caption, QImage.Format.Format_ARGB32)
         sheet.fill(Qt.GlobalColor.white)
         painter = QPainter(sheet)
@@ -635,14 +650,8 @@ class OrbitalWindow(QDialog):
                         Qt.TransformationMode.SmoothTransformation,
                     )
                     painter.drawImage(x, header + 24, scaled)
-            note = (
-                f"Isosurface at {self.isovalue_box.value():g} in the cube's own "
-                "units. The cube was written by ORCA's orca_plot from "
-                f"{os.path.basename(self._gbw) or 'the .gbw'} and drawn by "
-                "Avogadro; the orbital itself is not in the output text."
-            )
             painter.drawText(
-                20, header + height + 24, width - 40, 40,
+                20, header + height + 24, width - 40, note_height,
                 Qt.TextFlag.TextWordWrap, note,
             )
         finally:

@@ -30,6 +30,15 @@ PyInstaller build stays simple.
 python -m orca_workbench
 ```
 
+### Every run gets its own folder
+
+A run writes into a folder of its own under the run folder, named with the date
+and time it started (`2026-12-25_0932_14`). The input, the log, ORCA's own extra
+files, the chain or logP record and the report all go in there, so a second
+attempt never piles numbered files beside the first and an old set is never
+replaced. The run folder setting stays the parent, and after a run the window is
+looking at the folder that run made.
+
 ## The Windows exe
 
 Download `ORCAWorkbench.exe` from the release, put it anywhere (for example
@@ -373,6 +382,13 @@ asks for a vibronic spectrum, never for CD. The files carry the step in their na
 (`<name>_esd_1_s0.inp`, `_esd_2_s1.inp`, `_esd_3_spectrum.inp`, and each
 Hessian beside its step), and `<name>_esd_chain.txt` records the whole chain in
 the same order.
+
+`<name>_esd_chain.txt` is also how a finished chain comes back: **File → Open
+output…** takes that record and rebuilds the whole-chain view from it, the
+chooser first on the chain and then one entry per step file the record lists,
+each opening with its own summary and its own charts. A listed file that is no
+longer beside the record shows as **missing** in its entry and says so when
+picked; the chain still opens, reporting the numbers it wrote down at the time.
 
 The individual ESD entries stay in the list for when one step is all he wants.
 

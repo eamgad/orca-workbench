@@ -151,7 +151,7 @@ class SelectorTests(SelectorTestCase):
         while time.time() < deadline and self.window.runner.is_running():
             self.app.processEvents()
             time.sleep(0.01)
-        target = os.path.join(self.folder, "water_frequency.inp")
+        target = os.path.join(self.window.folder, "water_frequency.inp")
         self.assertTrue(os.path.isfile(target), target)
         with open(target, "r", encoding="utf-8") as handle:
             written = handle.read()

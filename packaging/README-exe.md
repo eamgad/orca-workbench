@@ -1,4 +1,4 @@
-# ORCA Workbench 1.8.24
+# ORCA Workbench 1.8.25
 
 One file. Double-click `ORCAWorkbench.exe`. No Python needed.
 
@@ -37,6 +37,40 @@ A single window for running ORCA 7 jobs on a molecule you already have as an
   the input, and after a job the coordinates ORCA reports are sent over.
 - The window is bold throughout, and it opens at a size that fits the screen it
   launches on, remembering the size and place you leave it at.
+
+## New in 1.8.25: a finished chain, opened again
+
+**Every run gets its own folder.** A run writes into a dated, timed folder under
+the run folder (`2026-12-25_0932_14`), and the log, the inputs, the outputs, the
+record and the report all go in there. The run folder setting stays the parent,
+the window follows the run it just made, and an old set is never replaced.
+
+The caption under a spectrum plot is **as tall as it wraps to** at the window's
+width, so a three-line sentence is whole instead of losing its last line, and it
+reflows as the window is resized. The same is done for the step labels under the
+energy profile, the note on the HOMO/LUMO sheet and the hint on the 3D canvas.
+
+The **orbital level chart** now reads the occupancy column: the HOMO is the last
+orbital with occupancy above 0.5 and the LUMO the first below it, so a table
+whose core levels sit at -277 eV can no longer be mistaken for the gap. Blank
+lines between the rows, the "*Only the first 10 virtual orbitals" note and a
+table printed in pieces are all handled, an unrestricted run names the spin it
+draws (SPIN UP or SPIN DOWN) rather than mixing the two, and a table whose
+occupied levels are all far below zero is refused with a plain sentence instead
+of drawn wrongly.
+
+**File → Open output…** now takes the record a finished ESD chain writes,
+`<name>_esd_chain.txt`, and rebuilds the whole chain from it: the chooser comes
+back with **Whole chain** first and one entry per step file it lists, the chain
+summary is the same one the run left behind (per-step rows, the spectrum's own
+numbers, and the files in the order the chain wrote them), and the energy profile
+across the steps is drawn as before. Every step entry opens with its own summary,
+its own geometry and its own charts.
+
+A file the record lists but that is no longer beside it gets its own entry ending
+in **(missing)**, and picking it says so plainly instead of the open failing. The
+chain itself still opens, and then the summary shows the numbers the chain wrote
+down when it finished, with a line naming the files that are gone.
 
 ## New in 1.8.24: the summary as a page, and every vibronic curve
 

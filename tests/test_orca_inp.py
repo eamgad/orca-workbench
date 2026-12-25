@@ -173,6 +173,7 @@ class WindowTests(unittest.TestCase):
         # afterwards would name the next free number instead.
         folder, input_path, _log = self.window.job_paths()
         self.window.run_job()
+        input_path = os.path.join(self.window.folder, os.path.basename(input_path))
         with open(input_path, "rb") as handle:
             written = handle.read()
         with open(path, "rb") as handle:
@@ -202,6 +203,7 @@ class WindowTests(unittest.TestCase):
         self.window.runner.start = lambda *args, **kwargs: False
         folder, input_path, _log = self.window.job_paths()
         self.window.run_job()
+        input_path = os.path.join(self.window.folder, os.path.basename(input_path))
         with open(input_path, encoding="utf-8") as handle:
             text = handle.read()
         self.assertIn("PBE0", text)
