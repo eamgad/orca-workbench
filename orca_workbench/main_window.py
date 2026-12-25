@@ -2965,6 +2965,8 @@ class MainWindow(QMainWindow):
         self.summary.show_running()
         self.state_label.setText("Running")
         started = self.runner.start(executable, input_path, folder, log_path)
+        if started:
+            self._show_run_folder_advisory()
         if not started:
             # failed_to_start has already reported the reason.
             return
@@ -3075,6 +3077,8 @@ class MainWindow(QMainWindow):
             state["executable"], input_path, state["folder"], log_path
         ):
             self._logp = None
+        else:
+            self._show_run_folder_advisory()
 
     def _logp_finished(self, result: RunResult) -> None:
         """One of the two runs came back: carry on, or do the arithmetic."""
@@ -3363,6 +3367,8 @@ class MainWindow(QMainWindow):
         self.stop_action.setEnabled(True)
         if not self.runner.start(state["executable"], input_path, state["folder"], log_path):
             self._chain = None
+        else:
+            self._show_run_folder_advisory()
 
     def _chain_finished(self, result: RunResult) -> None:
         """One run of the chain came back: carry on, or report the spectrum."""
@@ -4298,12 +4304,25 @@ class MainWindow(QMainWindow):
 
     def warn_about_run_folder(self) -> bool:
         """Say it before the job aborts, not after. False when there is nothing."""
-        message = syncfolders.folder_warning(self.folder, self._last_good_folder)
+        message = " ".join(part for part in (
+            syncfolders.folder_warning(self.folder, self._last_good_folder),
+            syncfolders.space_warning(self.folder),
+        ) if part)
+        # Kept, because the run itself clears the banner: an advisory that the
+        # job removes the moment it starts is an advisory nobody reads.
+        self._run_folder_advisory = message
         if not message:
             return False
         self.show_banner(message)
         self.state_label.setText("Run folder")
         return True
+
+    def _show_run_folder_advisory(self) -> None:
+        """Put the run folder's advisory back after the run cleared the banner."""
+        message = getattr(self, "_run_folder_advisory", "")
+        if message:
+            self.show_banner(message)
+            self.state_label.setText("Run folder")
 
     # ------------------------------------------------------------------
     # messages

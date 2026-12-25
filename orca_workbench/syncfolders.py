@@ -93,3 +93,40 @@ def folder_warning(path: str, last_good: str = "") -> str:
     if last_good and os.path.abspath(last_good) != os.path.abspath(path):
         text += f" The last folder a job ran in was {last_good}."
     return text
+
+
+def spaced_parts(path: str) -> list[str]:
+    """The parts of this path that contain a space, outermost first."""
+    if not path:
+        return []
+    parts = os.path.abspath(path).split(os.sep)
+    return [part for part in parts if " " in part]
+
+
+def without_spaces(path: str) -> str:
+    """The same path with every space in a name turned into a hyphen."""
+    parts = os.path.abspath(path).split(os.sep)
+    return os.sep.join("-".join(part.split(" ")) if " " in part else part
+                       for part in parts)
+
+
+def space_warning(path: str) -> str:
+    """One sentence about a space in the run folder's path, or "" when none.
+
+    His machine settled this: the same benzene ran to TERMINATED NORMALLY in
+    "OW-Tutorial-1" and died in the launcher in "OW Tutorial-1", five runs out
+    of five. The window hands ORCA one intact argument, so the space reaches
+    ORCA as its own working directory, and ORCA's launcher rebuilds a command
+    line from there without quoting it. ORCA's manual says nothing about it.
+    """
+    spaced = spaced_parts(path)
+    if not spaced:
+        return ""
+    where = path or "the run folder"
+    return (
+        f"{where} has a space in its name. ORCA's launcher stops before it reads "
+        "the molecule when the folder it runs in has a space in its name, so the "
+        "run fails in Startup with a message about the launcher rather than the "
+        f"chemistry. Renaming it to {without_spaces(where)} is the way out. The "
+        "job can still be run as it is."
+    )
