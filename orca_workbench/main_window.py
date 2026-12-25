@@ -33,6 +33,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
+    QScrollArea,
     QSpinBox,
     QSplitter,
     QStyle,
@@ -447,8 +448,12 @@ class MainWindow(QMainWindow):
         top.addWidget(self._build_job_group())
         top.setStretchFactor(0, 4)
         top.setStretchFactor(1, 5)
+        # The geometry column holds the button strip at 380 and it is laid out
+        # to fit there. The job column's form needs a little more than that to
+        # keep every label and spin box whole, so it stops at 460; when it is
+        # short it scrolls rather than squeezing the fields.
         self._track_splitter(KEY_TOP_SPLIT, top, [520, 720],
-                             minimums=[(0, "width", 380), (1, "width", 380)])
+                             minimums=[(0, "width", 380), (1, "width", 460)])
         return top
 
     def _build_geometry_group(self) -> QWidget:
@@ -466,7 +471,7 @@ class MainWindow(QMainWindow):
         open_button.clicked.connect(self.open_geometry_dialog)
         paste_button = QPushButton("Paste…")
         paste_button.clicked.connect(self.paste_geometry_dialog)
-        self.show_input_button = QPushButton("Show input…")
+        self.show_input_button = QPushButton("Input…")
         self.show_input_button.setToolTip(
             "The ORCA input file as it is on disk, with what was taken from it "
             "and what was not."
@@ -474,6 +479,7 @@ class MainWindow(QMainWindow):
         self.show_input_button.clicked.connect(self.show_input_dialog)
         self.show_input_button.hide()
         self.descriptors_button = QPushButton("Descriptors…")
+        self.descriptors_button.setMinimumWidth(0)
         self.descriptors_button.setToolTip(
             "The loaded molecule as numbers: constitutional, topological and, "
             "once a job has run, quantum descriptors, with a QSPR row to export."
@@ -523,8 +529,10 @@ class MainWindow(QMainWindow):
         split.addWidget(self.view_tabs)
         split.setStretchFactor(0, 1)
         split.setStretchFactor(1, 1)
+        # The 3D pane keeps enough height for its two button rows and the
+        # caption; the canvas is what gives way first.
         self._track_splitter(KEY_GEOMETRY_SPLIT, split, [150, 340],
-                             minimums=[(0, "height", 110), (1, "height", 150)])
+                             minimums=[(0, "height", 80), (1, "height", 160)])
         layout.addWidget(split, 1)
 
         self.atom_count_label = QLabel("0 atoms")
@@ -541,7 +549,19 @@ class MainWindow(QMainWindow):
 
     def _build_job_group(self) -> QWidget:
         group = QGroupBox("Job")
-        layout = QVBoxLayout(group)
+        outer = QVBoxLayout(group)
+        outer.setContentsMargins(4, 4, 4, 4)
+        # The form is taller than the pane once the window is short: scroll it
+        # rather than let Qt squeeze every field down to a sliver.
+        body = QWidget()
+        layout = QVBoxLayout(body)
+        layout.setContentsMargins(0, 0, 0, 0)
+        scroller = QScrollArea()
+        scroller.setWidgetResizable(True)
+        scroller.setFrameShape(QScrollArea.NoFrame)
+        scroller.setWidget(body)
+        scroller.setMinimumHeight(120)
+        outer.addWidget(scroller)
 
         form = QFormLayout()
         form.setHorizontalSpacing(12)
@@ -549,7 +569,7 @@ class MainWindow(QMainWindow):
 
         self.job_box = QComboBox()
         self.job_box.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
-        self.job_box.setMinimumContentsLength(16)
+        self.job_box.setMinimumContentsLength(8)
         for job in JOB_TYPES:
             self.job_box.addItem(job.label, job.key)
             if job.status == NOT_GROUNDED:
@@ -567,7 +587,7 @@ class MainWindow(QMainWindow):
 
         self.method_box = QComboBox()
         self.method_box.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
-        self.method_box.setMinimumContentsLength(16)
+        self.method_box.setMinimumContentsLength(8)
         self.method_box.setEditable(True)
         fill_grouped(self.method_box, method_groups_with_d4())
         self.method_box.setToolTip("ORCA method keyword, for example B3LYP or PBE0.")
@@ -575,7 +595,7 @@ class MainWindow(QMainWindow):
 
         self.basis_box = QComboBox()
         self.basis_box.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
-        self.basis_box.setMinimumContentsLength(16)
+        self.basis_box.setMinimumContentsLength(8)
         self.basis_box.setEditable(True)
         fill_grouped(self.basis_box, basis_groups())
         self.basis_box.setToolTip("Basis set keyword, for example def2-SVP.")
@@ -600,13 +620,22 @@ class MainWindow(QMainWindow):
             "How many cores ORCA may use. Every input this window writes gets "
             "%pal nprocs with this number and a %maxcore sized to the machine."
         )
-        numbers.addWidget(QLabel("Cores"))
-        numbers.addWidget(self.cores_spin)
+        numbers.addStretch(1)
+        form.addRow("", numbers)
+        # Cores and the sentence about what is written sit on their own rows so
+        # that every field keeps a usable width when the column is dragged to
+        # its minimum; the sentence wraps instead of squeezing the spin boxes.
+        cores_row = QHBoxLayout()
+        cores_row.addWidget(QLabel("Cores"))
+        cores_row.addWidget(self.cores_spin)
+        cores_row.addStretch(1)
+        form.addRow("", cores_row)
+        for spin in (self.charge_spin, self.mult_spin, self.cores_spin):
+            spin.setMinimumWidth(58)
         self.cores_hint = QLabel("")
         self.cores_hint.setObjectName("hint")
-        numbers.addSpacing(10)
-        numbers.addWidget(self.cores_hint, 1)
-        form.addRow("", numbers)
+        self.cores_hint.setWordWrap(True)
+        form.addRow("", self.cores_hint)
 
         self.extra_edit = QLineEdit()
         self.extra_edit.setPlaceholderText("optional, for example TightSCF RIJCOSX def2/J")
@@ -634,7 +663,7 @@ class MainWindow(QMainWindow):
         self.root_spin.setValue(1)
         self.nuclei_edit = QLineEdit("all H { shift }; all C { shift }")
         self.nuclei_edit.setToolTip("Separate several selections with a semicolon.")
-        self.hessian_check = QCheckBox("Calculate the Hessian for the transition state")
+        self.hessian_check = QCheckBox("Hessian for the transition state")
         self.hessian_check.setChecked(True)
 
         # Multiscale (ONIOM2). The partition belongs to the system, not to a
@@ -642,9 +671,7 @@ class MainWindow(QMainWindow):
         # manual's own example runs a NEB on it. The "Multiscale QM/XTB
         # (ONIOM2)" entry in the job list is the single point on that potential
         # and turns this on.
-        self.multiscale_check = QCheckBox(
-            "Run this job on a QM/XTB (ONIOM2) multiscale potential"
-        )
+        self.multiscale_check = QCheckBox("Run on a QM/XTB (ONIOM2) potential")
         self.multiscale_check.setToolTip(
             "The atoms ticked in the QM column of the table are the high level, "
             "and everything left unticked is treated at the low level. The "
@@ -792,9 +819,12 @@ class MainWindow(QMainWindow):
             row = QWidget()
             row_layout = QHBoxLayout(row)
             row_layout.setContentsMargins(0, 0, 0, 0)
-            label = QLabel(text)
-            label.setMinimumWidth(104)
-            row_layout.addWidget(label)
+            # A row without a label gets the whole width for its widget instead
+            # of a blank column that clips the text at the minimum width.
+            if text:
+                label = QLabel(text)
+                label.setMinimumWidth(104)
+                row_layout.addWidget(label)
             row_layout.addWidget(widget, 1)
             layout.addWidget(row)
             row.hide()
@@ -803,6 +833,11 @@ class MainWindow(QMainWindow):
         folder_row = QHBoxLayout()
         self.folder_label = QLabel("")
         self.folder_label.setObjectName("hint")
+        # a long folder path must not decide how wide the pane has to be; it
+        # is shown in full in its tooltip
+        self.folder_label.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
+        )
         change_folder = QPushButton("Change…")
         change_folder.clicked.connect(self.choose_folder_dialog)
         folder_row.addWidget(QLabel("Run folder"))
@@ -814,6 +849,9 @@ class MainWindow(QMainWindow):
         self.input_path_label.setObjectName("hint")
         # two long paths: wrap rather than letting them set the window's width
         self.input_path_label.setWordWrap(True)
+        self.input_path_label.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
+        )
         layout.addWidget(self.input_path_label)
 
         preview_box = QGroupBox("ORCA input")
@@ -2191,6 +2229,7 @@ class MainWindow(QMainWindow):
     def _refresh_preview(self, *_args) -> None:
         folder, input_path, log_path = self.job_paths()
         self.folder_label.setText(folder)
+        self.folder_label.setToolTip(folder)
         note = ""
         if getattr(self, "log_name_taken", False):
             note = (f"   ({self.log_name_plain} is already there, so this run "

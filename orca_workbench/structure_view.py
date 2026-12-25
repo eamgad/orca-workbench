@@ -236,7 +236,9 @@ class StructureCanvas(QWidget):
         self.bonds: tuple[tuple[int, int, int], ...] = ()
         self.bond_source = "none"
         self.hint = "No geometry loaded yet."
-        self.setMinimumSize(240, 200)
+        # Small enough that the pane still fits when the column is dragged to
+        # its minimum width and the geometry split to its minimum height.
+        self.setMinimumSize(180, 100)
         self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.setCursor(Qt.CursorShape.OpenHandCursor)
@@ -599,10 +601,10 @@ class StructureWindow(QDialog):
         self.heading = QLabel("3D structure")
         self.heading.setObjectName("analysisHeading")
         controls.addWidget(self.heading, 1)
-        self.reset_button = QPushButton("Reset view")
+        self.reset_button = QPushButton("Reset")
         self.reset_button.clicked.connect(self.reset_view)
         controls.addWidget(self.reset_button)
-        self.background_button = QPushButton("Background...")
+        self.background_button = QPushButton("Background…")
         self.background_button.setToolTip(
             "The colour behind the molecule. It is remembered, and the main "
             "window's view changes with it."
@@ -710,36 +712,45 @@ class StructurePane(QWidget):
         self.big_window: StructureWindow | None = None
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(6)
+        # A little air above the buttons: they used to sit against the tab row.
+        layout.setContentsMargins(8, 8, 8, 8)
+        layout.setSpacing(8)
 
+        # Two rows, so the strip still fits when the column is dragged to its
+        # minimum width: the source switch has a line of its own, and the three
+        # view buttons share the next one.
+        source_row = QHBoxLayout()
+        source_row.setSpacing(6)
         row = QHBoxLayout()
         row.setSpacing(6)
-        self.source_button = QPushButton("Show the run's geometry")
+        self.source_button = QPushButton("Run's geometry")
         self.source_button.setToolTip(
-            "The geometry ORCA reported in the finished run's output, which is "
-            "the one an optimisation moved to."
+            "Switch between the geometry ORCA reported in the finished run's "
+            "output and the one that was loaded: the run's is the geometry an "
+            "optimisation moved to."
         )
         self.source_button.clicked.connect(self.toggle_source)
         self.source_button.hide()
-        self.reset_button = QPushButton("Reset view")
+        self.reset_button = QPushButton("Reset")
         self.reset_button.setToolTip(
             "Put the molecule back at the starting angle and size. Double-click "
             "the view does the same."
         )
         self.reset_button.clicked.connect(self.reset_view)
-        self.open_button = QPushButton("Open larger...")
+        self.open_button = QPushButton("Larger…")
         self.open_button.setToolTip(
             "The same molecule in its own window, as big as you like, with a "
             "PNG to save. Both views turn together."
         )
         self.open_button.clicked.connect(self.open_window)
-        self.background_button = QPushButton("Background...")
+        self.background_button = QPushButton("Background…")
         self.background_button.setToolTip(
             "The colour behind the molecule. It is remembered between sessions."
         )
         self.background_button.clicked.connect(self.choose_background)
-        row.addWidget(self.source_button)
+        source_row.addWidget(self.source_button)
+        source_row.addStretch(1)
+        layout.addLayout(source_row)
         row.addStretch(1)
         row.addWidget(self.background_button)
         row.addWidget(self.open_button)
@@ -913,7 +924,7 @@ class StructurePane(QWidget):
         self.source_button.setVisible(both)
         if both:
             self.source_button.setText(
-                "Show the loaded geometry" if self.showing == "run"
-                else "Show the run's geometry"
+                "Loaded geometry" if self.showing == "run"
+                else "Run's geometry"
             )
         self._sync_window()
