@@ -210,6 +210,25 @@ class MenuOpenTests(unittest.TestCase):
         self.assertEqual(self.window.atom_model.rowCount(), before_rows)
         self.assertEqual(self.window.summary.as_text(), before_summary)
 
+    def test_new_clears_the_summary_header_too(self):
+        """After File > New the summary names no job at all.
+
+        An empty summary that still carries the last job's name is what made an
+        empty window read as a document something had just built.
+        """
+        from PySide6.QtWidgets import QMessageBox
+        self.assertTrue(self.window.load_output_file(WATER_OUT))
+        self.app.processEvents()
+        with mock.patch.object(QMessageBox, "question",
+                               return_value=QMessageBox.StandardButton.Yes):
+            self.window.new_job()
+        self.app.processEvents()
+        text = self.window.summary.as_text()
+        self.assertIn("No job has run yet", text)
+        self.assertNotIn("water_optfreq", text)
+        self.assertEqual(self.window.atom_model.rowCount(), 0)
+        self.assertEqual(self.window.windowTitle(), "ORCA Workbench")
+
     def button(self, text: str) -> QPushButton:
         for candidate in self.window.findChildren(QPushButton):
             if candidate.text().replace("\u2026", "").strip() == text:
