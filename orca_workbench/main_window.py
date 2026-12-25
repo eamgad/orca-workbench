@@ -4286,9 +4286,13 @@ class MainWindow(QMainWindow):
                 f"This run folder cannot be written to: {where}. {system} "
                 f"said: {reason}{code}. ORCA writes its input, its .gbw and its "
                 "scratch files into the folder it runs in, and it stops in "
-                "Startup when it cannot. Choose a folder on the local disk "
-                "instead, such as a new folder on your Desktop, and run the "
-                "job there."
+                "Startup when it cannot. A folder can refuse a write while "
+                "looking ordinary: it may have been made by another program "
+                "with permissions that leave this account out, it may be a "
+                "junction or a shortcut dressed as a folder, or it may be on a "
+                "removable or network drive that has gone away. Choose a folder "
+                "on the local disk instead, such as a new folder on your "
+                "Desktop, and run the job there."
             )
         return ""
 

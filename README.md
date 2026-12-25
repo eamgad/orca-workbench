@@ -46,9 +46,12 @@ deletes it. If any of that fails it refuses the run, names the folder and
 repeats what Windows said, because ORCA writes its input, its `.gbw` and its
 scratch files into the folder it runs in and stops in Startup when it cannot.
 
-Downloads is the usual place this happens: Windows can restrict what a program
-may write there, and some policy settings make the whole folder read-only to it.
-A folder on the Desktop, or any other folder on the local disk, avoids it.
+A folder can refuse a write while looking perfectly ordinary. It may have been
+made by another program with permissions that leave this account out; it may be
+a junction or a shortcut dressed as a folder; it may be on a removable or
+network drive that has gone away. The check does not guess which: it asks the
+system, and repeats what the system said, so the reason is the machine's own.
+A folder on the Desktop, or any other folder on the local disk, is the way out.
 
 ## The Windows exe
 

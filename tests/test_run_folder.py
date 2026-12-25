@@ -133,6 +133,12 @@ class WriteCheckTests(unittest.TestCase):
         self.assertIn("Desktop", message)
         self.assertIn("local disk", message)
         self.assertIn("Permission denied", message)
+        # It names what can refuse a write while looking like a folder.
+        self.assertIn("junction", message)
+        self.assertIn("network drive", message)
+        # And it does not claim to know why before the system has said.
+        self.assertLess(message.index("Permission denied"),
+                        message.index("junction"))
 
     def test_a_run_in_an_unwritable_folder_never_starts(self):
         if os.name == "nt" or os.geteuid() == 0:

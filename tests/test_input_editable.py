@@ -200,7 +200,11 @@ class EditableInputTests(unittest.TestCase):
             if len(was.splitlines()) != len(now.splitlines()):
                 difference = (f"{len(was.splitlines())} lines became "
                               f"{len(now.splitlines())}")
-        return (
+        seen = ""
+        if window.form_changed() and not window.preview_edited():
+            seen = ("  What he would see: the pane showing the file's own text, "
+                    "and Run writing the form's version of it instead.  ")
+        return seen + (
             f"opened_input kept: {window.opened_input is not None}; "
             f"form_changed: {window.form_changed()}; "
             f"preview_edited: {window.preview_edited()}; "
