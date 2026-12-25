@@ -508,6 +508,36 @@ class WindowTests(unittest.TestCase):
         self.assertEqual(problems, [])
         self.assert_shown_everywhere("pasted geometry")
 
+    def test_a_new_geometry_is_framed_whatever_the_last_view_was(self):
+        """He should never have to press Reset to find a molecule that loaded."""
+        self.load_water()
+        canvas = self.window.structure.canvas
+        canvas.camera.zoom = 0.35
+        canvas.camera.pan_x = 40.0
+        canvas.camera.pan_y = -25.0
+        canvas.camera.yaw = 0.4
+        target = os.path.join(self.folder, "water.xyz")
+        shutil.copy(WATER_XYZ, target)
+        with mock.patch.object(QFileDialog, "getOpenFileName",
+                               return_value=(target, "")):
+            self.menu_action("Open…").trigger()
+        self.app.processEvents()
+        self.assertEqual(canvas.camera.zoom, 1.0)
+        self.assertEqual(canvas.camera.pan_x, 0.0)
+        self.assertEqual(canvas.camera.pan_y, 0.0)
+        # The angle is the part he set on purpose, so it is kept.
+        self.assertAlmostEqual(canvas.camera.yaw, 0.4)
+
+    def test_switching_between_the_run_and_loaded_geometry_keeps_the_zoom(self):
+        self.load_water()
+        pane = self.window.structure
+        pane.set_run_geometry(list(WATER), "a run")
+        pane.canvas.camera.zoom = 1.6
+        pane.show_loaded()
+        self.assertEqual(pane.canvas.camera.zoom, 1.6)
+        pane.show_run()
+        self.assertEqual(pane.canvas.camera.zoom, 1.6)
+
     def test_the_pane_starts_on_the_structure_page(self):
         self.assertIs(self.window.view_tabs.currentWidget(), self.window.structure)
         self.assertFalse(self.window.avogadro_bridge.is_connected())

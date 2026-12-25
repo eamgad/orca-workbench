@@ -197,6 +197,18 @@ class Camera:
         self.pan_x = 0.0
         self.pan_y = 0.0
 
+    def fit(self) -> None:
+        """Frame whatever is loaded now, at the angle it is already seen from.
+
+        A molecule that arrives after another one was zoomed into or pushed
+        aside has to come up framed, or the view looks broken and Reset is the
+        only way to find it. The angle is the one thing worth keeping: it is
+        the part a user sets on purpose.
+        """
+        self.zoom = 1.0
+        self.pan_x = 0.0
+        self.pan_y = 0.0
+
 
 def _mix(colour: QColor, other: QColor, amount: float) -> QColor:
     """``colour`` moved ``amount`` of the way towards ``other``."""
@@ -249,8 +261,15 @@ class StructureCanvas(QWidget):
         self._image = QImage()
 
     # -- the geometry --------------------------------------------------
-    def set_geometry(self, atoms, bonds=None, perceive: bool = True) -> None:
-        """Show these atoms; bonds come from the file, or from the distances."""
+    def set_geometry(self, atoms, bonds=None, perceive: bool = True,
+                     refit: bool = True) -> None:
+        """Show these atoms; bonds come from the file, or from the distances.
+
+        A geometry that arrives is framed: the zoom and the pan go back to the
+        fit, and only the angle the molecule is seen from is kept. Switching
+        between a run's geometry and the loaded one is not a new geometry, so
+        those calls pass refit=False and leave the view where the user put it.
+        """
         self.atoms = list(atoms or [])
         stated = tuple(
             (int(first), int(second), int(order) if int(order) in (1, 2, 3) else 1)
@@ -267,6 +286,8 @@ class StructureCanvas(QWidget):
         else:
             self.bonds = ()
             self.bond_source = "none"
+        if refit:
+            self.camera.fit()
         self.update()
 
     def clear(self) -> None:
@@ -528,6 +549,13 @@ class StructureCanvas(QWidget):
             QPointF(end.x() + nx * shift, end.y() + ny * shift),
         )
 
+    def showEvent(self, event) -> None:  # noqa: N802 - Qt's name
+        # The fit is worked out at paint time from the size the canvas has
+        # then, so a geometry loaded while the pane was behind the Avogadro
+        # page is framed when the page comes up rather than at the old size.
+        super().showEvent(event)
+        self.update()
+
     def paintEvent(self, event) -> None:  # noqa: N802 - Qt's name
         import time
 
@@ -651,7 +679,8 @@ class StructureWindow(QDialog):
     def set_geometry(self, atoms, bonds=None, label: str | None = None) -> None:
         if label is not None:
             self.label = label
-        self.canvas.set_geometry(atoms, bonds)
+        # It shares the pane's camera, so a refit here would move the pane too.
+        self.canvas.set_geometry(atoms, bonds, refit=False)
         self._update_text()
 
     def set_label(self, label: str) -> None:
@@ -818,7 +847,7 @@ class StructurePane(QWidget):
         if self.loaded is not None:
             atoms, bonds, _label = self.loaded
             self.showing = "loaded"
-            self.canvas.set_geometry(atoms, bonds)
+            self.canvas.set_geometry(atoms, bonds, refit=False)
         self._update_status()
 
     def show_loaded(self) -> None:
@@ -826,7 +855,7 @@ class StructurePane(QWidget):
             return
         atoms, bonds, _label = self.loaded
         self.showing = "loaded"
-        self.canvas.set_geometry(atoms, bonds)
+        self.canvas.set_geometry(atoms, bonds, refit=False)
         self._update_status()
 
     def show_run(self) -> None:
@@ -834,7 +863,7 @@ class StructurePane(QWidget):
             return
         atoms, _label = self.run_geometry
         self.showing = "run"
-        self.canvas.set_geometry(atoms, None)
+        self.canvas.set_geometry(atoms, None, refit=False)
         self._update_status()
 
     def toggle_source(self) -> None:

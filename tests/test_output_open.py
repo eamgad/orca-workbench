@@ -165,6 +165,23 @@ class MenuOpenTests(unittest.TestCase):
             self.menu_action("Open output").trigger()
         self.assertEqual(asked.call_count, 1)
 
+    def test_a_cube_is_named_as_a_cube_and_not_as_text(self):
+        """A cube is a file the app understands; the refusal must say so.
+
+        Opening one from File > Open used to say the file "is text, not an ORCA
+        output", which is the app refusing something it knows perfectly well.
+        """
+        cube = os.path.join(HERE, "data", "benzene_sp_mo20a.cube")
+        problems: list[str] = []
+        self.window.show_problem = problems.append
+        with mock.patch.object(QFileDialog, "getOpenFileName",
+                               return_value=(cube, "")):
+            self.menu_action("Open…").trigger()
+        self.assertEqual(len(problems), 1)
+        self.assertIn("is an ORCA cube", problems[0])
+        self.assertIn("HOMO and LUMO", problems[0])
+        self.assertNotIn("is text", problems[0])
+
     def button(self, text: str) -> QPushButton:
         for candidate in self.window.findChildren(QPushButton):
             if candidate.text().replace("\u2026", "").strip() == text:
