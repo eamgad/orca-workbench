@@ -939,15 +939,26 @@ class FinalGeometryTests(WindowTestCase):
         self.assertEqual(canvas.bond_count(), 12)
         self.assertIn("12 atoms, 12 bonds", self.window.structure.status.text())
 
-    def test_a_file_with_only_a_fragment_says_so_and_draws_no_partial(self):
-        self.load_benzene()
+    def test_a_file_with_only_a_fragment_draws_that_and_says_what_it_is(self):
+        # Nothing loaded, one block: it is all the file has, so it is drawn and
+        # the table describes the same atom.
         path = self.write_output("fragment.out", self.block("C 0.0 0.0 0.0"))
         self.assertTrue(self.window.load_output_file(path))
-        status = self.window.structure.status.text()
-        self.assertIn("do not match the geometry the run started from", status)
-        self.assertIn("1 atom where the run had 12", status)
-        # The twelve atoms of the loaded geometry are still what is drawn.
-        self.assertEqual(len(self.window.structure.canvas.atoms), 12)
+        self.assertEqual(len(self.window.atoms), 1)
+        self.assertEqual(len(self.window.structure.canvas.atoms), 1)
+
+    def test_an_output_opened_with_nothing_loaded_uses_its_first_block(self):
+        # His case: no geometry loaded, the output's last block is a single
+        # displaced atom. The twelve-atom geometry the run started from wins.
+        path = self.write_output(
+            "Benzene_esd_3_spectrum.out",
+            self.block(self.BENZENE) + self.block("C 0.0 1.4 0.01"),
+        )
+        self.assertTrue(self.window.load_output_file(path))
+        canvas = self.window.structure.canvas
+        self.assertEqual(len(canvas.atoms), 12)
+        self.assertEqual(canvas.bond_count(), 12)
+        self.assertEqual(len(self.window.atoms), 12)
 
 
 class ChainRecordTests(WindowTestCase):

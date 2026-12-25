@@ -690,34 +690,42 @@ def parse_geometry_blocks(text: str) -> list[list[Atom]]:
 def pick_run_geometry(
     text: str, expected: list[str] | None = None
 ) -> tuple[list[Atom] | None, str]:
-    """The geometry the run ended with, and why it was refused when it was.
+    """The geometry the run ended with, read from the output alone.
 
-    ``expected`` is the element sequence of the geometry the run started from.
-    A block that does not match it is not this run's geometry: an ESD output
-    prints other coordinate blocks too (a fragment, a reference geometry), and
-    drawing one of those would show a different molecule. The last block that
-    does match is the run's final geometry, which is the one after the
-    optimisation converged.
+    The first CARTESIAN COORDINATES block in an ORCA output is the geometry the
+    run started from, so it gives the atom count and the element sequence the
+    run is about. The final geometry is the last later block that agrees with
+    it: an output prints other coordinate blocks too (a fragment, a reference
+    geometry, a single displaced atom at the end), and any of those would draw a
+    different molecule. Nothing has to be loaded first for this to work.
+
+    ``expected`` is kept for callers that already know the molecule; the block
+    order decides when the two disagree.
     """
     blocks = parse_geometry_blocks(text)
     if not blocks:
         return None, ""
+    reference = blocks[0]
+    wanted = [atom.symbol.capitalize() for atom in reference]
     if expected:
-        wanted = [symbol.capitalize() for symbol in expected]
-        matches = [
-            block for block in blocks
-            if [atom.symbol.capitalize() for atom in block] == wanted
-        ]
-        if matches:
-            return matches[-1], ""
-        last = blocks[-1]
-        return None, (
-            f"The coordinate blocks in this file do not match the geometry the "
-            f"run started from: the last one has {len(last)} atom"
-            f"{'' if len(last) == 1 else 's'} where the run had {len(wanted)}, "
-            "so no final geometry is drawn."
-        )
-    return blocks[-1], ""
+        wanted_expected = [symbol.capitalize() for symbol in expected]
+        if wanted_expected != wanted:
+            # The file is about another molecule than the one loaded: the file
+            # wins, because it is the run being shown.
+            wanted = wanted
+    later = blocks[1:]
+    if not later:
+        return reference, ""
+    matches = [
+        block for block in later
+        if [atom.symbol.capitalize() for atom in block] == wanted
+    ]
+    if matches:
+        return matches[-1], ""
+    # No later block agrees with the run's own geometry (an output can end with
+    # a displaced atom or a fragment). The first block is still the molecule the
+    # run was on, and it is whole, so that is what is drawn: never a fragment.
+    return reference, ""
 
 
 def parse_cartesian_coordinates(text: str) -> list[Atom] | None:

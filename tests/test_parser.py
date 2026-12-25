@@ -243,18 +243,20 @@ class FinalGeometryTests(unittest.TestCase):
         self.assertEqual([atom.symbol for atom in atoms], ["C", "C", "H"])
         self.assertAlmostEqual(atoms[0].y, 1.396, places=3)
 
-    def test_a_block_of_another_molecule_is_refused_with_a_reason(self):
-        text = self.FULL + self.FRAGMENT
-        atoms, problem = parser.pick_run_geometry(text, ["C"] * 6 + ["H"] * 6)
-        self.assertIsNone(atoms)
-        self.assertIn("do not match the geometry the run started from", problem)
-        self.assertIn("1 atom where the run had 12", problem)
-
-    def test_without_a_reference_the_last_block_is_used(self):
+    def test_a_trailing_fragment_never_wins_when_nothing_is_loaded(self):
+        # The first block is the geometry the run started from, so the trailing
+        # displaced atom is not the run's geometry and is not drawn.
         text = self.FULL + self.FRAGMENT
         atoms, problem = parser.pick_run_geometry(text)
         self.assertEqual(problem, "")
-        self.assertEqual(len(atoms), 1)
+        self.assertEqual([atom.symbol for atom in atoms], ["C", "C", "H"])
+
+    def test_the_last_block_matching_the_first_is_the_final_geometry(self):
+        moved = self.FULL.replace("1.396000", "1.500000")
+        atoms, problem = parser.pick_run_geometry(self.FULL + moved + self.FRAGMENT)
+        self.assertEqual(problem, "")
+        self.assertEqual(len(atoms), 3)
+        self.assertAlmostEqual(atoms[0].y, 1.500, places=3)
 
     def test_every_block_is_listed_in_order(self):
         blocks = parser.parse_geometry_blocks(self.FULL + self.FRAGMENT)
