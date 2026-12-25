@@ -448,6 +448,53 @@ class WindowTests(unittest.TestCase):
         self.assertEqual(read.counts, (8, 8, 8))
         self.assertEqual(read.atoms[0][0], 8)
 
+    def cube_text(self, grid) -> list[str]:
+        lines = ["comment", "1 %.6f %.6f %.6f" % grid.origin, "8 8.0 0.0 0.0 0.0"]
+        for axis in range(3):
+            step = grid.steps[axis]
+            lines.append(f"{grid.counts[axis]} {step[0]:.6f} {step[1]:.6f} {step[2]:.6f}")
+        values = grid.values.reshape(-1)
+        for start in range(0, values.size, 6):
+            lines.append(" ".join(f"{value:.6f}" for value in values[start:start + 6]))
+        return lines
+
+    def test_a_cube_with_a_blank_line_after_every_line_is_read_whole(self):
+        # A doubled line ending puts an empty line after every line of the file,
+        # which is what his own .out carried. The grid is the same either way.
+        grid = cube_module.synthetic_cube(
+            lambda x, y, z: 2.0 - (x * x + y * y + z * z) ** 0.5,
+            counts=8, half_width=3.0)
+        folder = tempfile.mkdtemp()
+        plain = os.path.join(folder, "plain.cube")
+        doubled = os.path.join(folder, "doubled.cube")
+        lines = self.cube_text(grid)
+        with open(plain, "w", encoding="utf-8") as handle:
+            handle.write("\n".join(lines) + "\n")
+        with open(doubled, "w", encoding="utf-8") as handle:
+            handle.write("\n\n".join(lines) + "\n\n")
+        one = cube_module.read_cube(plain)
+        two = cube_module.read_cube(doubled)
+        self.assertEqual(two.counts, one.counts)
+        self.assertEqual(two.atoms, one.atoms)
+        self.assertEqual(two.origin, one.origin)
+        self.assertTrue((two.values == one.values).all())
+
+    def test_a_malformed_line_names_what_it_expected_and_found(self):
+        grid = cube_module.synthetic_cube(lambda x, y, z: x + y + z,
+                                          counts=8, half_width=3.0)
+        lines = self.cube_text(grid)
+        lines[2] = "not a counts line"
+        folder = tempfile.mkdtemp()
+        path = os.path.join(folder, "bad.cube")
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write("\n".join(lines) + "\n")
+        with self.assertRaises(cube_module.CubeError) as caught:
+            cube_module.read_cube(path)
+        message = str(caught.exception)
+        self.assertIn("should hold an atom", message)
+        self.assertIn("not a counts line", message)
+        self.assertNotIn("is not in cube format", message)
+
     def test_labels_carry_the_index_and_the_energy(self):
         window, _ = self._window()
         self.assertIn("orbital 4", window.homo_panel.orbital.label)

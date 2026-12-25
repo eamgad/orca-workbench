@@ -85,9 +85,16 @@ class Cube:
 
 
 def read_cube(path: str) -> Cube:
-    """Read a Gaussian cube file."""
+    """Read a Gaussian cube file.
+
+    Blank lines are not structure: a cube whose every line is followed by an
+    empty one - what a doubled line ending produces - reads exactly like the
+    same cube without them, and "line N" in a complaint means the Nth line
+    that carries something.
+    """
     with open(path, encoding="utf-8", errors="replace") as handle:
-        lines = handle.read().splitlines()
+        raw = handle.read().splitlines()
+    lines = [line for line in raw if line.strip()]
     if len(lines) < 6:
         raise CubeError(f"{path} is too short to be a cube file.")
 
@@ -124,11 +131,16 @@ def read_cube(path: str) -> Cube:
             raise CubeError(f"{path} says {natoms} atoms but stops at {offset}.")
         parts = lines[position].split()
         try:
-            atoms.append((int(float(parts[0])), float(parts[2]), float(parts[3]),
-                          float(parts[4])))
+            # ORCA writes an atom line as "Z charge x y z"; Gaussian writes
+            # "Z x y z". The coordinates are the last three columns either way.
+            numbers = [float(value) for value in parts]
+            if len(numbers) < 4:
+                raise ValueError
+            atoms.append((int(numbers[0]), numbers[-3], numbers[-2], numbers[-1]))
         except (IndexError, ValueError):
             raise CubeError(
-                f"Atom line {position + 1} of {path} is not in cube format."
+                f"Line {position + 1} of {path} should hold an atom as "
+                f"'Z x y z'; it reads {lines[position].strip()[:60]!r}."
             ) from None
 
     counts: list[int] = []
@@ -141,7 +153,9 @@ def read_cube(path: str) -> Cube:
             steps.append([float(value) for value in parts[1:4]])
         except (IndexError, ValueError):
             raise CubeError(
-                f"Axis line {position + 1} of {path} is not in cube format."
+                f"Line {position + 1} of {path} should hold a grid axis as "
+                f"'count step-x step-y step-z'; it reads "
+                f"{lines[position].strip()[:60]!r}."
             ) from None
     if min(counts) < 2:
         raise CubeError(f"{path} has a grid with fewer than two points on an axis.")
