@@ -1521,7 +1521,7 @@ class MainWindow(QMainWindow):
     def open_output_dialog(self) -> None:
         start = self.folder or self.settings.last_directory() or os.getcwd()
         path, _ = QFileDialog.getOpenFileName(
-            self, "Open an ORCA output", start, OUTPUT_DIALOG_FILTER
+            self, "Open an ORCA output", start, self.OUTPUT_DIALOG_FILTER
         )
         if path:
             self.load_output_file(path)

@@ -21,7 +21,10 @@ for path in (ROOT, HERE):
     if path not in sys.path:
         sys.path.insert(0, path)
 
+from unittest import mock  # noqa: E402
+
 from PySide6.QtCore import QSettings  # noqa: E402
+from PySide6.QtWidgets import QFileDialog, QPushButton  # noqa: E402
 
 from orca_workbench.app import build_app  # noqa: E402
 from orca_workbench.main_window import MainWindow  # noqa: E402
@@ -46,6 +49,91 @@ class DialogFilterTests(unittest.TestCase):
         filters = MainWindow.OUTPUT_DIALOG_FILTER.split(";;")
         self.assertTrue(any("Run records" in entry and "*.txt" in entry
                             for entry in filters), filters)
+
+
+class MenuOpenTests(unittest.TestCase):
+    """Every menu entry that opens something asks for a file when it is chosen.
+
+    The test triggers the menu action itself, not the handler: an entry whose
+    handler raises (a name that is not there, a dialog asked with a broken
+    argument) does nothing at all when chosen, and a test that called the
+    handler directly would have passed while File > Open output was dead.
+    """
+
+    app = None
+
+    @classmethod
+    def setUpClass(cls):
+        cls.app = build_app([])
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.folder = self._tmp.name
+        settings = Settings(QSettings(os.path.join(self.folder, "s.ini"),
+                                      QSettings.IniFormat))
+        settings.set_last_directory(self.folder)
+        self.window = MainWindow(settings)
+        self.window.show()
+        self.app.processEvents()
+
+    def tearDown(self):
+        self.window.close()
+        self._tmp.cleanup()
+
+    def menu_action(self, text: str):
+        for menu in self.window.menuBar().actions():
+            if menu.text().replace("&", "") != "File":
+                continue
+            for action in menu.menu().actions():
+                if action.text().replace("&", "").startswith(text):
+                    return action
+        self.fail(f"no File > {text} entry")
+
+    def test_file_open_output_asks_for_a_file(self):
+        action = self.menu_action("Open output")
+        with mock.patch.object(QFileDialog, "getOpenFileName",
+                               return_value=("", "")) as asked:
+            action.trigger()
+        self.assertEqual(asked.call_count, 1)
+        title, start, filters = asked.call_args[0][1:4]
+        self.assertEqual(title, "Open an ORCA output")
+        self.assertIn("*.out", filters)
+        self.assertIn("*.txt", filters)
+
+    def test_file_open_asks_for_a_geometry(self):
+        action = self.menu_action("Open…")
+        with mock.patch.object(QFileDialog, "getOpenFileName",
+                               return_value=("", "")) as asked:
+            action.trigger()
+        self.assertEqual(asked.call_count, 1)
+        self.assertIn("*.xyz", asked.call_args[0][3])
+
+    def test_file_open_orca_input_asks_for_a_file(self):
+        action = self.menu_action("Open ORCA input")
+        with mock.patch.object(QFileDialog, "getOpenFileName",
+                               return_value=("", "")) as asked:
+            action.trigger()
+        self.assertEqual(asked.call_count, 1)
+        self.assertIn("*.inp", asked.call_args[0][3])
+
+    def button(self, text: str) -> QPushButton:
+        for candidate in self.window.findChildren(QPushButton):
+            if candidate.text().replace("\u2026", "").strip() == text:
+                return candidate
+        self.fail(f"no {text} button")
+
+    def test_the_geometry_panes_open_asks_for_a_file(self):
+        with mock.patch.object(QFileDialog, "getOpenFileName",
+                               return_value=("", "")) as asked:
+            self.button("Open").click()
+        self.assertEqual(asked.call_count, 1)
+
+    def test_the_geometry_panes_paste_opens_its_dialog(self):
+        from orca_workbench.dialogs import PasteGeometryDialog
+        with mock.patch.object(PasteGeometryDialog, "exec",
+                               return_value=0) as opened:
+            self.button("Paste").click()
+        self.assertEqual(opened.call_count, 1)
 
 
 class OutputOpenTests(unittest.TestCase):
