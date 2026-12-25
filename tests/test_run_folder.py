@@ -129,6 +129,10 @@ class WriteCheckTests(unittest.TestCase):
         self.assertIn("cannot be written to", message)
         self.assertIn(locked, message)
         self.assertIn("Startup", message)
+        # What a student can do about it, in words he can act on.
+        self.assertIn("Desktop", message)
+        self.assertIn("local disk", message)
+        self.assertIn("Permission denied", message)
 
     def test_a_run_in_an_unwritable_folder_never_starts(self):
         if os.name == "nt" or os.geteuid() == 0:

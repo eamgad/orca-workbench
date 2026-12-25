@@ -4281,12 +4281,14 @@ class MainWindow(QMainWindow):
         except OSError as error:
             reason = error.strerror or str(error)
             code = f" (error {error.errno})" if error.errno else ""
+            system = "Windows" if os.name == "nt" else "The system"
             return (
-                f"This run folder cannot be written to: {where}. The system "
+                f"This run folder cannot be written to: {where}. {system} "
                 f"said: {reason}{code}. ORCA writes its input, its .gbw and its "
-                "scratch files into the folder it runs in, and it aborts in "
-                "Startup when it cannot. Choose a folder on a local disk that "
-                "this account can write to."
+                "scratch files into the folder it runs in, and it stops in "
+                "Startup when it cannot. Choose a folder on the local disk "
+                "instead, such as a new folder on your Desktop, and run the "
+                "job there."
             )
         return ""
 

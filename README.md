@@ -39,6 +39,17 @@ attempt never piles numbered files beside the first and an old set is never
 replaced. The run folder setting stays the parent, and after a run the window is
 looking at the folder that run made.
 
+### The run folder has to be writable
+
+Before a job starts, the window writes a file in the run folder, flushes it and
+deletes it. If any of that fails it refuses the run, names the folder and
+repeats what Windows said, because ORCA writes its input, its `.gbw` and its
+scratch files into the folder it runs in and stops in Startup when it cannot.
+
+Downloads is the usual place this happens: Windows can restrict what a program
+may write there, and some policy settings make the whole folder read-only to it.
+A folder on the Desktop, or any other folder on the local disk, avoids it.
+
 ## The Windows exe
 
 Download `ORCAWorkbench.exe` from the release, put it anywhere (for example

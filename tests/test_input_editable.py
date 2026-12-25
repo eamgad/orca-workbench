@@ -186,6 +186,28 @@ class EditableInputTests(unittest.TestCase):
         self.assertTrue(self.window.rebuild_button.isHidden())
         self.assertEqual(self.window.preview_message.text(), "")
 
+    def opened_state(self) -> str:
+        """Which half of the promise broke, for a failure that says so."""
+        window = self.window
+        was = window.opened_signature or ""
+        now = window._signature() or ""
+        difference = "the same"
+        for line_was, line_now in zip(was.splitlines(), now.splitlines()):
+            if line_was != line_now:
+                difference = f"{line_was!r} became {line_now!r}"
+                break
+        else:
+            if len(was.splitlines()) != len(now.splitlines()):
+                difference = (f"{len(was.splitlines())} lines became "
+                              f"{len(now.splitlines())}")
+        return (
+            f"opened_input kept: {window.opened_input is not None}; "
+            f"form_changed: {window.form_changed()}; "
+            f"preview_edited: {window.preview_edited()}; "
+            f"source_name: {window.source_name!r}; "
+            f"the form's input, first difference: {difference}"
+        )
+
     def test_going_back_to_the_file_after_typing_restores_his_file(self):
         path = self.write("caffeine.inp", OPENED)
         self.window.load_orca_input(path)
@@ -195,7 +217,7 @@ class EditableInputTests(unittest.TestCase):
         self.window.restore_opened_input()
         self.app.processEvents()
         self.assertEqual(self.window.input_preview.toPlainText(), OPENED)
-        self.assertTrue(self.window.using_opened_input())
+        self.assertTrue(self.window.using_opened_input(), self.opened_state())
 
     def test_typing_in_an_opened_file_runs_his_text_not_the_file(self):
         path = self.write("caffeine.inp", OPENED)
