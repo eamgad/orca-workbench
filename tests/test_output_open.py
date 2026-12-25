@@ -182,6 +182,34 @@ class MenuOpenTests(unittest.TestCase):
         self.assertIn("HOMO and LUMO", problems[0])
         self.assertNotIn("is text", problems[0])
 
+    def test_open_output_refuses_a_cube_as_a_cube_and_loads_nothing(self):
+        """A cube offered to the output entry is refused, and nothing follows it.
+
+        He picked Benzene_sp.mo20a.cube in File > Open output and the window
+        built an empty document: every field "not reported", no geometry, and
+        then a banner saying the file was not an output. A refusal has to leave
+        the window exactly as it was.
+        """
+        cube = os.path.join(HERE, "data", "benzene_sp_mo20a.cube")
+        self.assertTrue(self.window.load_output_file(WATER_OUT))
+        self.app.processEvents()
+        before_title = self.window.windowTitle()
+        before_rows = self.window.atom_model.rowCount()
+        before_summary = self.window.summary.as_text()
+        problems: list[str] = []
+        self.window.show_problem = problems.append
+        with mock.patch.object(QFileDialog, "getOpenFileName",
+                               return_value=(cube, "")):
+            self.menu_action("Open output").trigger()
+        self.app.processEvents()
+        self.assertEqual(len(problems), 1)
+        self.assertIn("is an ORCA cube", problems[0])
+        self.assertIn("HOMO and LUMO", problems[0])
+        self.assertNotIn("does not look like an ORCA output", problems[0])
+        self.assertEqual(self.window.windowTitle(), before_title)
+        self.assertEqual(self.window.atom_model.rowCount(), before_rows)
+        self.assertEqual(self.window.summary.as_text(), before_summary)
+
     def button(self, text: str) -> QPushButton:
         for candidate in self.window.findChildren(QPushButton):
             if candidate.text().replace("\u2026", "").strip() == text:
