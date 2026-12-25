@@ -43,7 +43,11 @@ jobs:
         shell: pwsh
         timeout-minutes: 12
         env:
-          QT_QPA_PLATFORM: offscreen
+          # The real Windows plugin, the one the exe selftest proves works on
+          # this runner. Forcing offscreen here made the font assertions fail:
+          # the offscreen platform has no real faces, so a bold QFont resolves
+          # to a regular one and the window's bold weight reads as not bold.
+          QT_QPA_PLATFORM: windows
         run: |
           $modules = @(
             "tests.test_jobtypes", "tests.test_structure_view",
