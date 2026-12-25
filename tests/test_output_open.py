@@ -31,6 +31,23 @@ WATER_OUT = os.path.join(HERE, "fixtures", "water_optfreq.out")
 WATER_XYZ = os.path.join(HERE, "data", "water.xyz")
 
 
+class DialogFilterTests(unittest.TestCase):
+    """The Open output dialog offers the records by default, not behind All files."""
+
+    def test_the_first_filter_lists_the_records_and_the_outputs(self):
+        filters = MainWindow.OUTPUT_DIALOG_FILTER.split(";;")
+        first = filters[0]
+        self.assertIn("*.out", first)
+        self.assertIn("*.log", first)
+        self.assertIn("*.txt", first)
+        self.assertEqual(filters[-1], "All files (*)")
+
+    def test_the_records_have_an_entry_of_their_own(self):
+        filters = MainWindow.OUTPUT_DIALOG_FILTER.split(";;")
+        self.assertTrue(any("Run records" in entry and "*.txt" in entry
+                            for entry in filters), filters)
+
+
 class OutputOpenTests(unittest.TestCase):
     app = None
 

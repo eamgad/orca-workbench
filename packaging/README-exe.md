@@ -1,4 +1,4 @@
-# ORCA Workbench 1.8.26
+# ORCA Workbench 1.8.27
 
 One file. Double-click `ORCAWorkbench.exe`. No Python needed.
 
@@ -37,6 +37,15 @@ A single window for running ORCA 7 jobs on a molecule you already have as an
   the input, and after a job the coordinates ORCA reports are sent over.
 - The window is bold throughout, and it opens at a size that fits the screen it
   launches on, remembering the size and place you leave it at.
+
+## New in 1.8.27: the records are in the Open output list
+
+**File → Open output…** lists a run's record files by default, not only `.out`
+and `.log`: the first filter entry is "ORCA output and run records
+(*.out *.log *.txt)", so `<job>_esd_chain.txt` and `<job>_logp.txt` appear in the
+folder beside the outputs. There is a named entry for the records on their own,
+one for the outputs on their own, and All files stays for everything else. No
+one has to know to switch the filter to reach the chain or logP record.
 
 ## New in 1.8.26: the HOMO and LUMO window at any size
 

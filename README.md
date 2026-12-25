@@ -221,6 +221,14 @@ it goes back to the other one.
 
 ![the same molecule in its own window](screenshot_structure_3d_window.png)
 
+### Opening a run's record
+
+**File → Open output…** lists the record files with the outputs: the default
+filter is "ORCA output and run records (*.out *.log *.txt)", so
+`<job>_esd_chain.txt` and `<job>_logp.txt` show beside the `.out` files. Records
+and outputs also have named entries of their own, and All files stays for
+anything else.
+
 ### The HOMO and LUMO window
 
 The window that draws the two orbitals is freely resizable, and the panes fill

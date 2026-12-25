@@ -1457,6 +1457,16 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------
     # What an ORCA output carries and a geometry file does not. A file with
     # none of these is refused rather than shown as an empty run.
+    # What the Open output dialog offers. The run's records are .txt files and
+    # the window reads them as readily as an output, so they are listed by the
+    # default entry: nothing he needs is hidden behind "All files".
+    OUTPUT_DIALOG_FILTER = (
+        "ORCA output and run records (*.out *.log *.txt);;"
+        "ORCA output (*.out *.log);;"
+        "Run records: chain and logP (*.txt);;"
+        "All files (*)"
+    )
+
     OUTPUT_MARKERS = (
         "O   R   C   A",
         "ORCA TERMINATED NORMALLY",
@@ -1467,10 +1477,7 @@ class MainWindow(QMainWindow):
     def open_output_dialog(self) -> None:
         start = self.folder or self.settings.last_directory() or os.getcwd()
         path, _ = QFileDialog.getOpenFileName(
-            self,
-            "Open an ORCA output",
-            start,
-            "ORCA output and chain records (*.out *.log *.txt);;All files (*)",
+            self, "Open an ORCA output", start, OUTPUT_DIALOG_FILTER
         )
         if path:
             self.load_output_file(path)
