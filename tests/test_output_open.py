@@ -111,10 +111,12 @@ class OutputOpenTests(unittest.TestCase):
         self.assertFalse(self.window.load_output_file(path))
         self.assertIn("does not look like an ORCA output", self.problems[-1])
 
-    def test_an_output_through_open_is_sent_to_open_output(self):
+    def test_an_output_through_open_is_opened_as_an_output(self):
+        # No dead end and no menu advice: the file is opened as what it is.
         path = self.copy_output()
-        self.assertFalse(self.window.load_geometry_file(path))
-        self.assertIn("Use File > Open output", self.problems[-1])
+        self.assertTrue(self.window.load_geometry_file(path))
+        self.assertIsNotNone(self.window._last_result)
+        self.assertIn(path, self.window._output_path)
 
     def test_every_analysis_view_works_from_the_opened_output(self):
         from orca_workbench import analysis

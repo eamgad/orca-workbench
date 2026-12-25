@@ -842,6 +842,54 @@ class LogpRecordTests(WindowTestCase):
         self.assertIn("logP = -dG / (2.303 RT)", self.window._aggregate.get("block", ""))
 
 
+class OpenAnyTests(WindowTestCase):
+    """Whatever he hands an Open, the window opens it in the view that reads it."""
+
+    def run_a_job(self) -> str:
+        self.load_water()
+        self.settings.set_orca_path(make_stub_executable())
+        self.window.job_box.setCurrentIndex(
+            self.window.job_box.findData("opt_freq")
+        )
+        self.window._update_job_fields()
+        self.assertTrue(self.run_and_wait())
+        return os.path.join(self.run_folder, "water_opt_freq.out")
+
+    def test_an_output_opened_from_the_geometry_button_is_read_as_an_output(self):
+        path = self.run_a_job()
+        self.window.set_atoms([], "")
+        self.assertTrue(self.window.open_any(path))
+        self.assertEqual(self.window.state_label.text(), "Output opened")
+        # The pane lands on that run's final geometry, which is what he wanted.
+        self.assertEqual(len(self.window.atoms), 3)
+        self.assertEqual(len(self.window.structure.canvas.atoms), 3)
+        self.assertIn("Final geometry from the run's output",
+                      self.window.structure.status.text())
+        self.assertEqual(self.window.banner.text(), "")
+
+    def test_a_chain_record_and_a_logp_record_open_from_the_same_button(self):
+        self.load_water()
+        self.settings.set_orca_path(make_stub_executable())
+        self.window.job_box.setCurrentIndex(
+            self.window.job_box.findData("esd_chain")
+        )
+        self.window._update_job_fields()
+        self.assertTrue(self.run_and_wait())
+        record = os.path.join(self.run_folder, "water_esd_chain.txt")
+        self.assertTrue(self.window.open_any(record))
+        self.assertEqual(self.window.state_label.text(), "Chain opened")
+
+    def test_a_file_that_is_none_of_those_is_refused_and_named(self):
+        path = os.path.join(self.folder, "notes.txt")
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write("just some notes\n")
+        self.assertFalse(self.window.open_any(path))
+        message = self.window.banner.text()
+        self.assertIn("notes.txt", message)
+        self.assertIn("not an ORCA output", message)
+        self.assertIn("just some notes", message)
+
+
 class FinalGeometryTests(WindowTestCase):
     """The 3D pane draws the run's final geometry, or says why it cannot."""
 

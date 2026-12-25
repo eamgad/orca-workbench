@@ -38,6 +38,18 @@ A single window for running ORCA 7 jobs on a molecule you already have as an
 - The window is bold throughout, and it opens at a size that fits the screen it
   launches on, remembering the size and place you leave it at.
 
+## New in 1.8.27: an Open opens what the file is
+
+**The geometry pane's Open button, and File → Open…, read the file he hands
+them.** An ORCA output opens as an output, exactly as File → Open output does,
+and the 3D pane then shows that run's final geometry; a chain record opens as a
+chain, a logP record as a pair, a geometry as a geometry. No more "use File >
+Open output" dead end: the refusal is kept only for a file that is none of those,
+and it says what the file actually is and shows how it starts.
+
+The geometry Open dialog lists those files too, so an output or a record can be
+picked right there.
+
 ## New in 1.8.27: the records are in the Open output list
 
 **File → Open output…** lists a run's record files by default, not only `.out`

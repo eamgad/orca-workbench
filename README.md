@@ -221,6 +221,14 @@ it goes back to the other one.
 
 ![the same molecule in its own window](screenshot_structure_3d_window.png)
 
+### One Open for every file
+
+The geometry pane's **Open** and **File → Open…** open whatever they are given
+in the view that reads it: an ORCA output as an output (and the 3D pane shows
+that run's final geometry), a chain record as a chain, a logP record as a pair, a
+geometry as a geometry. Only a file that is none of those is refused, and the
+message says what the file is and how it starts.
+
 ### Opening a run's record
 
 **File → Open output…** lists the record files with the outputs: the default

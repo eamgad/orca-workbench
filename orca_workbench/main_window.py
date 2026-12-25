@@ -1379,24 +1379,68 @@ class MainWindow(QMainWindow):
             self,
             "Open a geometry",
             start,
+            "Geometries, outputs and run records "
+            "(*.xyz *.mol *.sdf *.sd *.pdb *.ent *.out *.log *.txt);;"
             "Geometries (*.xyz *.mol *.sdf *.sd *.pdb *.ent);;"
+            "ORCA output and run records (*.out *.log *.txt);;"
             "XYZ files (*.xyz);;"
             "Molfiles and SD files (*.mol *.sdf *.sd);;"
             "PDB files (*.pdb *.ent);;"
             "All files (*)",
         )
         if path:
-            self.load_geometry_file(path)
+            self.open_any(path)
+
+    # What a file with no extension of its own can still be, read from its text.
+    GEOMETRY_EXTENSIONS = (".xyz", ".mol", ".sdf", ".sd", ".pdb", ".ent")
+
+    def open_any(self, path: str) -> bool:
+        """Open whatever he hands the window, in the view that can read it.
+
+        The geometry pane's Open button, File > Open… and every other path come
+        here first: an ORCA output opens as an output (and the pane shows that
+        run's final geometry), a chain record as a chain, a logP record as a
+        pair, a geometry as a geometry. Nothing tells him to go to another menu
+        for a file this window can already read.
+        """
+        extension = os.path.splitext(path)[1].lower()
+        if extension in self.GEOMETRY_EXTENSIONS:
+            return self.load_geometry_file(path)
+        if extension == ".inp":
+            return self.load_orca_input(path)
+        try:
+            with open(path, "r", encoding="utf-8", errors="replace") as handle:
+                text = handle.read()
+        except OSError as error:
+            self.show_problem(f"{path} could not be read: {error}")
+            return False
+        if chain_record_module.is_chain_record(text):
+            return self.load_chain_record(path, text)
+        if logp_record_module.is_logp_record(text):
+            return self.load_logp_record(path, text)
+        if any(marker in text for marker in self.OUTPUT_MARKERS):
+            return self.load_output_file(path)
+        self.show_problem(self._what_this_file_is(path, text))
+        return False
+
+    def _what_this_file_is(self, path: str, text: str) -> str:
+        """The refusal, naming what the file actually holds."""
+        name = os.path.basename(path)
+        head = " ".join(text.split()[:6])[:80]
+        kind = "empty" if not text.strip() else "text"
+        return (
+            f"{name} is {kind}, not an ORCA output, a run record or a geometry: "
+            f"there is no ORCA banner, no chain or logP record header and no "
+            f"coordinate block in it. It starts: \"{head}\"."
+        )
 
     def load_geometry_file(self, path: str) -> bool:
         """Read .xyz, .mol, .sdf or .pdb, choosing the extension's reader."""
         extension = os.path.splitext(path)[1].lower()
-        if extension in (".out", ".log"):
-            self.show_problem(
-                f"{os.path.basename(path)} is an ORCA output, not a geometry. "
-                "Use File > Open output… to read it."
-            )
-            return False
+        if extension not in self.GEOMETRY_EXTENSIONS:
+            # An output or a record handed to a geometry path: open it as what
+            # it is rather than refusing it.
+            return self.open_any(path)
         if extension in (".mol", ".sdf", ".sd"):
             return self.load_mol_file(path)
         if extension in (".pdb", ".ent"):
