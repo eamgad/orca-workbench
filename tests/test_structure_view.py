@@ -10,6 +10,7 @@ import stat
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -26,8 +27,8 @@ from PySide6.QtCore import (  # noqa: E402
     Qt,
     QTimer,
 )
-from PySide6.QtGui import QColor, QMouseEvent, QWheelEvent  # noqa: E402
-from PySide6.QtWidgets import QApplication  # noqa: E402
+from PySide6.QtGui import QColor, QImage, QMouseEvent, QWheelEvent  # noqa: E402
+from PySide6.QtWidgets import QApplication, QFileDialog  # noqa: E402
 
 from orca_workbench import structure_view  # noqa: E402
 from orca_workbench.geometry import Atom, parse_geometry  # noqa: E402
@@ -461,6 +462,124 @@ class WindowTests(unittest.TestCase):
         self.load_water()
         self.assertEqual(self.window.structure.atom_count(), 3)
         self.assertIn("water.xyz", self.window.structure.status_text())
+
+    # -- the two ways a geometry arrives, from the action the user chooses --
+    def menu_action(self, text: str):
+        """The File menu entry itself, not the handler behind it."""
+        for menu in self.window.menuBar().actions():
+            if menu.text().replace("&", "") != "File":
+                continue
+            for action in menu.menu().actions():
+                if action.text().replace("&", "").startswith(text):
+                    return action
+        self.fail(f"no File > {text} entry")
+
+    def assert_shown_everywhere(self, source: str) -> None:
+        """The table, the view's model and the view's own pixels, together."""
+        self.assertEqual(self.window.atom_model.rowCount(), 3)
+        canvas = self.window.structure.canvas
+        self.assertEqual(len(canvas.atoms), 3)
+        self.assertEqual(canvas.bond_count(), 2)
+        self.assertIn(source, self.window.structure.status_text())
+        self.assertIs(self.window.view_tabs.currentWidget(), self.window.structure)
+        # Avogadro is not running here, so the page he lands on must be the
+        # structure and never the empty "not running" notice.
+        self.assertFalse(self.window.avogadro_bridge.is_connected())
+        self.assertFalse(self.window.avogadro.has_picture())
+        self.assertTrue(self.window.structure.isVisible())
+        # grab() runs paintEvent, so a view that holds the atoms and draws
+        # nothing is a failure here rather than a green test.
+        self.assertGreater(ink(canvas.grab().toImage()), 0)
+
+    def test_a_paste_fills_the_table_and_the_view(self):
+        from PySide6.QtWidgets import QDialog
+        from orca_workbench.dialogs import PasteGeometryDialog
+
+        problems: list[str] = []
+        self.window.show_problem = problems.append
+        with open(WATER_XYZ, encoding="utf-8") as handle:
+            text = handle.read()
+        with mock.patch.object(PasteGeometryDialog, "exec",
+                               return_value=QDialog.Accepted), \
+                mock.patch.object(PasteGeometryDialog, "geometry_text",
+                                  return_value=text):
+            self.menu_action("Paste geometry").trigger()
+        self.app.processEvents()
+        self.assertEqual(problems, [])
+        self.assert_shown_everywhere("pasted geometry")
+
+    def test_the_pane_starts_on_the_structure_page(self):
+        self.assertIs(self.window.view_tabs.currentWidget(), self.window.structure)
+        self.assertFalse(self.window.avogadro_bridge.is_connected())
+
+    def park_on_avogadro(self) -> None:
+        """What he was looking at: the Avogadro page, in front of the structure.
+
+        Its heading read "3D view - Avogadro 2" and its body "No picture yet",
+        so an empty Avogadro page was indistinguishable from a broken 3D view.
+        """
+        self.window.view_tabs.setCurrentWidget(self.window.avogadro)
+        self.app.processEvents()
+        self.assertIs(self.window.view_tabs.currentWidget(), self.window.avogadro)
+
+    def test_a_load_brings_the_structure_page_in_front_of_avogadro(self):
+        target = os.path.join(self.folder, "water.xyz")
+        shutil.copy(WATER_XYZ, target)
+        self.park_on_avogadro()
+        with mock.patch.object(QFileDialog, "getOpenFileName",
+                               return_value=(target, "")):
+            self.menu_action("Open…").trigger()
+        self.app.processEvents()
+        self.assertIs(self.window.view_tabs.currentWidget(),
+                      self.window.structure)
+        self.assertEqual(len(self.window.structure.canvas.atoms), 3)
+
+    def test_a_paste_brings_the_structure_page_in_front_of_avogadro(self):
+        from PySide6.QtWidgets import QDialog
+        from orca_workbench.dialogs import PasteGeometryDialog
+
+        with open(WATER_XYZ, encoding="utf-8") as handle:
+            text = handle.read()
+        self.park_on_avogadro()
+        with mock.patch.object(PasteGeometryDialog, "exec",
+                               return_value=QDialog.Accepted), \
+                mock.patch.object(PasteGeometryDialog, "geometry_text",
+                                  return_value=text):
+            self.menu_action("Paste geometry").trigger()
+        self.app.processEvents()
+        self.assertIs(self.window.view_tabs.currentWidget(),
+                      self.window.structure)
+        self.assertEqual(len(self.window.structure.canvas.atoms), 3)
+
+    def test_an_avogadro_picture_keeps_its_page(self):
+        picture = os.path.join(self.folder, "avogadro.png")
+        image = QImage(40, 30, QImage.Format.Format_ARGB32)
+        image.fill(QColor("#204060"))
+        self.assertTrue(image.save(picture, "PNG"))
+        self.assertTrue(self.window.avogadro.set_picture(picture))
+        self.park_on_avogadro()
+        target = os.path.join(self.folder, "water.xyz")
+        shutil.copy(WATER_XYZ, target)
+        with mock.patch.object(QFileDialog, "getOpenFileName",
+                               return_value=(target, "")):
+            self.menu_action("Open…").trigger()
+        self.app.processEvents()
+        self.assertIs(self.window.view_tabs.currentWidget(), self.window.avogadro)
+
+    def test_the_avogadro_page_says_it_is_a_separate_program(self):
+        pane = self.window.avogadro
+        self.assertNotIn("3D view", pane.title())
+        self.assertIn("separate program", pane.title())
+        self.assertIn("3D structure", pane.status.text())
+
+    def test_file_open_fills_the_table_and_the_view(self):
+        target = os.path.join(self.folder, "water.xyz")
+        shutil.copy(WATER_XYZ, target)
+        with mock.patch.object(QFileDialog, "getOpenFileName",
+                               return_value=(target, "")):
+            self.menu_action("Open…").trigger()
+        self.app.processEvents()
+        self.assert_shown_everywhere("water.xyz")
 
     def test_a_molfile_keeps_its_bond_orders(self):
         target = os.path.join(self.folder, "caffeine.sdf")

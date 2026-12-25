@@ -1,5 +1,9 @@
-"""The 3D pane: Avogadro's own picture of the geometry, plus the buttons that
-move the geometry between Avogadro and the table.
+"""Avogadro's own picture of the geometry, and the buttons that move it.
+
+Avogadro is a separate program with its own window and its own idea of the
+molecule; this page shows what it drew. The window's own 3D view is the
+"3D structure" tab, which needs nothing installed, so this page says which of
+the two it is rather than calling itself the 3D view.
 """
 from __future__ import annotations
 
@@ -15,8 +19,10 @@ from PySide6.QtWidgets import (
 )
 
 IDLE_TEXT = (
-    "Avogadro is not running yet. Send the geometry, or press Open Avogadro to "
-    "start it. Rotate and edit there; Take back brings the result into the table."
+    "Avogadro is a separate program and it is not running. The 3D structure on "
+    "its own tab draws the same geometry and needs nothing installed. Send the "
+    "geometry here, or press Open Avogadro to start it; Take back brings the "
+    "result into the table."
 )
 
 
@@ -29,7 +35,7 @@ class AvogadroPane(QGroupBox):
     refresh_requested = Signal()
 
     def __init__(self, parent=None) -> None:
-        super().__init__("3D view - Avogadro 2", parent)
+        super().__init__("Avogadro 2 - a separate program", parent)
         layout = QVBoxLayout(self)
         layout.setSpacing(6)
 
@@ -70,7 +76,7 @@ class AvogadroPane(QGroupBox):
         self.error.hide()
         layout.addWidget(self.error)
 
-        self.image = QLabel("No picture yet.")
+        self.image = QLabel("No Avogadro picture yet.")
         self.image.setObjectName("viewport")
         self.image.setAlignment(Qt.AlignCenter)
         self.image.setMinimumHeight(200)

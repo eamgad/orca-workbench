@@ -1887,6 +1887,7 @@ class MainWindow(QMainWindow):
                 # as the output they came from, so the two always agree.
                 self.set_atoms(list(atoms), label or "the run's output")
             self.structure.set_run_geometry(list(atoms), label)
+            self.show_structure_page()
             return list(atoms)
         if problem:
             self.structure.set_run_problem(problem)
@@ -2263,6 +2264,25 @@ class MainWindow(QMainWindow):
         self.log_view.appendPlainText(f"--- {message}")
         self.state_label.setText("Ready")
 
+    def show_structure_page(self) -> None:
+        """The geometry just loaded is on the 3D structure page, in front.
+
+        The Avogadro page is a separate program's picture of the same molecule
+        and sits empty until Avogadro is started. Leaving the user looking at
+        it after a geometry arrives reads as the 3D view being broken, which is
+        exactly what happened: the molecule was drawn one tab behind an empty
+        page headed "3D view - Avogadro 2". A picture already there is his to
+        keep, so that page is left alone when it has one.
+        """
+        tabs = getattr(self, "view_tabs", None)
+        if tabs is None:
+            return
+        if tabs.currentWidget() is self.structure:
+            return
+        if self.avogadro.has_picture():
+            return
+        tabs.setCurrentWidget(self.structure)
+
     def paste_geometry_dialog(self) -> None:
         dialog = PasteGeometryDialog(self)
         if dialog.exec() != QDialog.Accepted:
@@ -2291,6 +2311,7 @@ class MainWindow(QMainWindow):
         self.source_name = source_name
         self.atom_model.set_atoms(self.atoms)
         self.structure.set_geometry(self.atoms, self.bonds, source_name)
+        self.show_structure_page()
         self.atom_count_label.setText(f"{len(self.atoms)} atoms")
         self.file_label.setText(source_name)
         self.setWindowTitle(f"ORCA Workbench - {source_name}")
