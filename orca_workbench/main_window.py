@@ -1690,7 +1690,7 @@ class MainWindow(QMainWindow):
             "summary": summary, "end_line": end_line, "rows": rows,
             "block": block, "block_label": block_label,
             "result": self._last_result, "path": path, "files": files,
-            "header": dict(self._report_header),
+            "header": dict(self._report_header), "record": record,
         }
         if not spectrum_text:
             aggregate["problem"] = (
@@ -1787,7 +1787,7 @@ class MainWindow(QMainWindow):
             "summary": summary, "end_line": end_line, "rows": rows,
             "block": block, "block_label": block_label,
             "result": self._last_result, "path": path, "files": files,
-            "header": dict(self._report_header),
+            "header": dict(self._report_header), "record": record,
         }
         if not (octanol_text and water_text):
             aggregate["problem"] = (
@@ -3705,12 +3705,21 @@ class MainWindow(QMainWindow):
         return charts
 
     def charts_for_chain(self, entries) -> list:
-        """The chain's own chart: each step's final energy, side by side."""
+        """The chain's own chart: each step's final energy, side by side.
+
+        A step whose file is gone still has its number when the record it was
+        opened from states one, so the profile comes from the record then and
+        the picture is not lost with the file.
+        """
+        record = (self._aggregate or {}).get("record")
         points = []
         for entry in entries:
             if entry.get("kind") != "file":
                 continue
-            energy = orca_parser.parse_final_energy_eh(entry.get("text", "") or "")
+            text = entry.get("text", "") or ""
+            energy = orca_parser.parse_final_energy_eh(text) if text else None
+            if energy is None and record is not None:
+                energy = chain_record_module.energy_for(record, entry["label"])
             points.append((entry["label"], energy))
         return [ProfileChart(points)] if len(points) >= 2 else []
 

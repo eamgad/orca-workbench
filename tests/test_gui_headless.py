@@ -1019,6 +1019,17 @@ class HisRealFilesTests(WindowTestCase):
         self.assertIn("1.8.22", record.written)
         self.assertTrue(self.window.open_any(record_path))
         self.assertEqual(self.window.state_label.text(), "Chain opened")
+        # The record states step 1 and step 2's energies, so the profile across
+        # the chain is drawn from the record even with both files gone.
+        self.window.show_file_entry(0)
+        charts = self.window.charts_for_selection()
+        self.assertEqual([type(chart).__name__ for chart in charts], ["ProfileChart"])
+        points = dict(charts[0].points)
+        self.assertAlmostEqual(points["1. S0 Opt + Hess (missing)"],
+                               -231.93071947, places=8)
+        self.assertAlmostEqual(points["2. S1 Opt + Hess (missing)"],
+                               -231.73375740, places=8)
+
         labels = [entry["label"] for entry in self.window._file_entries]
         self.assertEqual(labels[0], "Whole chain")
         # The two step outputs are not beside it, and that is said, not hidden.

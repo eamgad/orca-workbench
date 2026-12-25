@@ -62,6 +62,27 @@ class ChainRecord:
         return names
 
 
+_ENERGY = re.compile(r"E\s*=\s*(-?\d+\.\d+)\s*Eh")
+
+
+def energy_for(record: ChainRecord, label: str) -> float | None:
+    """The energy the record states for one step, from its Results section.
+
+    A step whose output file is gone still has its number: the record wrote
+    "E = -231.93071947 Eh" down for it, so the profile across the chain is
+    drawn from the record rather than lost with the file.
+    """
+    wanted = (label or "").replace(" (missing)", "").strip()
+    for title, value in record.rows:
+        if value is None:
+            continue
+        if title.strip() == wanted:
+            match = _ENERGY.search(value)
+            if match:
+                return float(match.group(1))
+    return None
+
+
 def is_chain_record(text: str) -> bool:
     """True when this text is a chain record and not an ORCA output."""
     lines = [line.strip() for line in (text or "").splitlines() if line.strip()]
