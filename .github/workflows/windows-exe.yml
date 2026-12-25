@@ -36,7 +36,12 @@ jobs:
         # an empty Avogadro page - passed the build. These modules need no
         # display and no ORCA; the two tests that run the stub ORCA program
         # skip themselves on Windows because QProcess cannot run a .py there.
+        #
+        # One module per line, named before it runs, so a module that hangs is
+        # named by the last line in the log instead of stalling the build with
+        # no evidence. The step itself is capped for the same reason.
         shell: pwsh
+        timeout-minutes: 12
         env:
           QT_QPA_PLATFORM: offscreen
         run: |
@@ -52,14 +57,18 @@ jobs:
             "tests.test_pdb", "tests.test_runner_log", "tests.test_spectra",
             "tests.test_stereo", "tests.test_window_placement"
           )
-          $out = (& python -m unittest @modules 2>&1 | Out-String)
-          $code = $LASTEXITCODE
-          Write-Output $out
-          if ($code -ne 0) { throw "the window tests failed with $code" }
-          if ($out -notmatch "Ran (\d+) tests") { throw "no test count in the output" }
-          $ran = [int]$Matches[1]
-          Write-Output "window tests that ran: $ran"
-          if ($ran -lt 600) { throw "only $ran tests ran; the suite is over 600, so a module stopped collecting" }
+          $total = 0
+          foreach ($module in $modules) {
+            Write-Output "--- running $module"
+            $out = (& python -m unittest $module 2>&1 | Out-String)
+            $code = $LASTEXITCODE
+            Write-Output $out
+            if ($code -ne 0) { throw "$module failed with $code" }
+            if ($out -match "Ran (\d+) tests") { $total += [int]$Matches[1] }
+            else { throw "$module printed no test count" }
+          }
+          Write-Output "window tests that ran: $total"
+          if ($total -lt 600) { throw "only $total tests ran; the suite is over 600, so a module stopped collecting" }
 
       - name: The version in the package is the version on the tag
         # A release that says one version while the program says another is the
