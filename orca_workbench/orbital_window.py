@@ -11,7 +11,7 @@ from __future__ import annotations
 import os
 import time
 
-from PySide6.QtCore import QRect, QThread, Qt, Signal
+from PySide6.QtCore import QRect, QSize, QThread, Qt, Signal
 from PySide6.QtGui import QFont, QFontMetrics, QImage, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QComboBox,
@@ -70,6 +70,30 @@ class PictureLabel(QLabel):
 
     clicked = Signal()
 
+    def __init__(self, text: str = "", parent=None) -> None:
+        super().__init__(text, parent)
+        # The picture as it came, so a resize can redraw it at the new size
+        # instead of leaving it the size the window happened to be when it
+        # arrived.
+        self.source = QPixmap()
+
+    def set_picture(self, picture: QPixmap) -> None:
+        self.source = picture
+        self._fit()
+
+    def _fit(self) -> None:
+        if self.source.isNull():
+            return
+        self.setPixmap(self.source.scaled(
+            self.size(),
+            Qt.AspectRatioMode.KeepAspectRatio,
+            Qt.TransformationMode.SmoothTransformation,
+        ))
+
+    def resizeEvent(self, event) -> None:  # noqa: N802 - Qt's name
+        super().resizeEvent(event)
+        self._fit()
+
     def mousePressEvent(self, event) -> None:  # noqa: N802 - Qt's name
         self.clicked.emit()
         super().mousePressEvent(event)
@@ -84,14 +108,24 @@ class OrbitalPanel(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
 
+        title_row = QHBoxLayout()
+        title_row.setContentsMargins(0, 0, 0, 0)
         title = QLabel(orbital.label)
         title.setObjectName("analysisHeading")
-        layout.addWidget(title)
+        title_row.addWidget(title, 1)
+        # One orbital across the whole window: the same panels and the same
+        # camera, so the angle and the isovalue carry over untouched.
+        self.large_button = QPushButton("Large")
+        self.large_button.setToolTip(
+            "Show this orbital on its own, across the whole window."
+        )
+        title_row.addWidget(self.large_button)
+        layout.addLayout(title_row)
 
         self.image = PictureLabel("Not drawn yet.")
         self.image.clicked.connect(self._picture_clicked)
         self.image.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.image.setMinimumSize(320, 280)
+        self.image.setMinimumSize(160, 120)
         self.image.setFrameShape(QLabel.Shape.Box)
 
         # The app's own renderer draws into the canvas; the label shows what
@@ -111,6 +145,7 @@ class OrbitalPanel(QWidget):
         layout.addWidget(self.status)
 
         self.image_path = ""
+        self.is_large = False
         self.canvas_mode = False
         self.still_picture = False
         self.picture_clicked = None
@@ -125,13 +160,7 @@ class OrbitalPanel(QWidget):
             self.show_status(f"Avogadro reported {path}, but it holds no picture.")
             return
         self.image_path = path
-        self.image.setPixmap(
-            picture.scaled(
-                self.image.size(),
-                Qt.AspectRatioMode.KeepAspectRatio,
-                Qt.TransformationMode.SmoothTransformation,
-            )
-        )
+        self.image.set_picture(picture)
         self.status.setText(STILL_PICTURE if self.still_picture else "")
 
     def show_status(self, text: str) -> None:
@@ -202,6 +231,9 @@ class OrbitalWindow(QDialog):
         self._orca_plot = ""
 
         self.setWindowTitle("HOMO and LUMO")
+        # Freely resizable: the two panes take whatever size the window is, and
+        # a big monitor gives big orbitals. The floor is what the control row
+        # needs, so a narrow window never draws one control over another.
         self.resize(760, 620)
 
         layout = QVBoxLayout(self)
@@ -277,6 +309,9 @@ class OrbitalWindow(QDialog):
             panel.canvas.set_camera(self.camera)
             panel.canvas.view_changed.connect(self._sync_views)
             panel.picture_clicked = self._still_picture_clicked
+            panel.large_button.clicked.connect(
+                lambda _checked=False, chosen=panel: self.show_one_large(chosen)
+            )
         self._update_mode_texts()
         layout.addLayout(panels, 1)
 
@@ -284,6 +319,8 @@ class OrbitalWindow(QDialog):
         self.note_label.setWordWrap(True)
         self.note_label.setObjectName("summaryNote")
         layout.addWidget(self.note_label)
+
+        self.setMinimumSize(self.minimumSizeHint().expandedTo(QSize(420, 380)))
 
         if self.lumo_panel is None:
             self.message_label.setText(
@@ -300,6 +337,34 @@ class OrbitalWindow(QDialog):
                 self.bridge.diag.connect(self._log)
 
     # ------------------------------------------------------------------
+    def show_one_large(self, panel) -> None:
+        """Put one orbital across the whole window, or bring the other back.
+
+        The panels themselves stay where they are, so the camera, the isovalue
+        and the cube each holds are the same before and after: this only hides
+        one of them and lets the other take the width.
+        """
+        others = [other for other in self._panels() if other is not panel]
+        if not others:
+            return
+        going_large = not panel.is_large
+        for other in others:
+            other.setVisible(not going_large)
+        panel.is_large = going_large
+        panel.large_button.setText("Both" if going_large else "Large")
+        for other in others:
+            other.is_large = False
+            other.large_button.setText("Large")
+        panel.canvas.update()
+        for other in others:
+            other.canvas.update()
+
+    def resizeEvent(self, event) -> None:  # noqa: N802 - Qt's name
+        """A resize redraws at the new size; it never resets what is on screen."""
+        super().resizeEvent(event)
+        for panel in self._panels():
+            panel.canvas.update()
+
     def _note(self) -> str:
         """What actually happened, in the mode that is chosen."""
         shared = (

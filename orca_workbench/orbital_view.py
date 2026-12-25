@@ -71,7 +71,7 @@ class OrbitalCanvas(QWidget):
         self.centre = np.zeros(3)
         self.radius = 4.0
         self.atoms: list[tuple[int, np.ndarray]] = []
-        self.setMinimumSize(240, 220)
+        self.setMinimumSize(160, 120)
         self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         self._drag_from: QPoint | None = None
         self._drag_mode = "rotate"

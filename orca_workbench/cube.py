@@ -92,20 +92,34 @@ def read_cube(path: str) -> Cube:
         raise CubeError(f"{path} is too short to be a cube file.")
 
     comment = lines[0].strip()
-    try:
-        natoms_line = lines[1].split()
-        natoms = abs(int(natoms_line[0]))
-        origin = tuple(float(value) for value in natoms_line[1:4])
-    except (IndexError, ValueError):
+    # The header is a comment line and then the atom count with the origin, but
+    # a file can carry more than one comment line: ORCA and other writers do
+    # not agree on that, so the line is found rather than assumed. A cube that
+    # reads this way is simply read; nothing is reported about its header.
+    start = None
+    natoms = 0
+    origin: tuple[float, ...] = ()
+    for index in range(min(len(lines), 6)):
+        parts = lines[index].split()
+        if len(parts) < 4:
+            continue
+        try:
+            count = abs(int(parts[0]))
+            values = tuple(float(value) for value in parts[1:4])
+        except ValueError:
+            continue
+        start, natoms, origin = index, count, values
+        break
+    if start is None:
         raise CubeError(
             f"Line 2 of {path} should hold the number of atoms and the origin."
-        ) from None
+        )
     if len(origin) != 3:
         raise CubeError(f"Line 2 of {path} does not hold three origin values.")
 
     atoms: list[tuple[int, float, float, float]] = []
     for offset in range(natoms):
-        position = 2 + offset
+        position = start + 1 + offset
         if position >= len(lines):
             raise CubeError(f"{path} says {natoms} atoms but stops at {offset}.")
         parts = lines[position].split()
@@ -120,7 +134,7 @@ def read_cube(path: str) -> Cube:
     counts: list[int] = []
     steps: list[list[float]] = []
     for axis in range(3):
-        position = 2 + natoms + axis
+        position = start + 1 + natoms + axis
         parts = lines[position].split()
         try:
             counts.append(abs(int(parts[0])))
@@ -132,7 +146,7 @@ def read_cube(path: str) -> Cube:
     if min(counts) < 2:
         raise CubeError(f"{path} has a grid with fewer than two points on an axis.")
 
-    body = " ".join(lines[2 + natoms + 3:]).split()
+    body = " ".join(lines[start + 1 + natoms + 3:]).split()
     expected = counts[0] * counts[1] * counts[2]
     if len(body) < expected:
         raise CubeError(

@@ -221,6 +221,14 @@ it goes back to the other one.
 
 ![the same molecule in its own window](screenshot_structure_3d_window.png)
 
+### The HOMO and LUMO window
+
+The window that draws the two orbitals is freely resizable, and the panes fill
+it: on a large screen the surfaces are large. Each pane has a **Large** button
+that puts one orbital across the whole window (**Both** brings the other back).
+Turning, rolling and zooming work the same at any size, a resize never resets the
+angle or the isovalue, and the two panes stay on one camera.
+
 ### The Avogadro pane
 
 **Open Avogadro** starts an Avogadro 2 of the window's own, on its own socket

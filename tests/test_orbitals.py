@@ -383,6 +383,71 @@ class WindowTests(unittest.TestCase):
             cubes.append(path)
         return cubes
 
+    def _drawn(self, window, folder):
+        cubes = self._cubes(folder)
+        window.cubes = {"HOMO": cubes[0], "LUMO": cubes[1]}
+        self.assertTrue(window._show_surfaces())
+        return window
+
+    def test_a_resize_keeps_the_view_the_isovalue_and_the_panels(self):
+        window, folder = self._window()
+        self._drawn(window, folder)
+        window.show()
+        window.resize(1100, 800)
+        QApplication.processEvents()
+        before = (window.camera.yaw, window.camera.pitch, window.camera.zoom
+                  if hasattr(window.camera, "zoom") else 1.0)
+        window.resize(600, 500)
+        QApplication.processEvents()
+        after = (window.camera.yaw, window.camera.pitch, window.camera.zoom
+                 if hasattr(window.camera, "zoom") else 1.0)
+        self.assertEqual(before, after)
+        self.assertEqual(window.isovalue_box.value(), 0.03)
+        self.assertTrue(window.homo_panel.isVisible())
+        self.assertTrue(window.lumo_panel.isVisible())
+        # Both panels follow the one camera, before and after the resize.
+        window.camera.yaw = 0.9
+        window._sync_views()
+        QApplication.processEvents()
+        self.assertAlmostEqual(window.homo_panel.canvas.camera.yaw, 0.9)
+        self.assertAlmostEqual(window.lumo_panel.canvas.camera.yaw, 0.9)
+
+    def test_large_puts_one_orbital_across_the_window_and_back(self):
+        window, folder = self._window()
+        self._drawn(window, folder)
+        window.show()
+        window.resize(1100, 800)
+        QApplication.processEvents()
+        narrow = window.homo_panel.width()
+        window.show_one_large(window.homo_panel)
+        QApplication.processEvents()
+        self.assertFalse(window.lumo_panel.isVisible())
+        self.assertGreater(window.homo_panel.width(), narrow * 1.5)
+        self.assertEqual(window.homo_panel.large_button.text(), "Both")
+        window.show_one_large(window.homo_panel)
+        QApplication.processEvents()
+        self.assertTrue(window.lumo_panel.isVisible())
+        self.assertEqual(window.homo_panel.large_button.text(), "Large")
+
+    def test_a_cube_with_two_comment_lines_is_read_without_a_complaint(self):
+        folder = tempfile.mkdtemp()
+        path = os.path.join(folder, "two_comments.cube")
+        grid = cube_module.synthetic_cube(lambda x, y, z: 2.0 - (x * x + y * y + z * z) ** 0.5,
+                                          counts=8, half_width=3.0)
+        lines = ["first comment", "second comment",
+                 "1 %.6f %.6f %.6f" % grid.origin, "8 8.0 0.0 0.0 0.0"]
+        for axis in range(3):
+            step = grid.steps[axis]
+            lines.append(f"{grid.counts[axis]} {step[0]:.6f} {step[1]:.6f} {step[2]:.6f}")
+        values = grid.values.reshape(-1)
+        for start in range(0, values.size, 6):
+            lines.append(" ".join(f"{value:.6f}" for value in values[start:start + 6]))
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write("\n".join(lines) + "\n")
+        read = cube_module.read_cube(path)
+        self.assertEqual(read.counts, (8, 8, 8))
+        self.assertEqual(read.atoms[0][0], 8)
+
     def test_labels_carry_the_index_and_the_energy(self):
         window, _ = self._window()
         self.assertIn("orbital 4", window.homo_panel.orbital.label)

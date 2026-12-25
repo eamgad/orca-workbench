@@ -1,4 +1,4 @@
-# ORCA Workbench 1.8.25
+# ORCA Workbench 1.8.26
 
 One file. Double-click `ORCAWorkbench.exe`. No Python needed.
 
@@ -37,6 +37,25 @@ A single window for running ORCA 7 jobs on a molecule you already have as an
   the input, and after a job the coordinates ORCA reports are sent over.
 - The window is bold throughout, and it opens at a size that fits the screen it
   launches on, remembering the size and place you leave it at.
+
+## New in 1.8.26: the HOMO and LUMO window at any size
+
+The window is **freely resizable**: the two orbital panes fill it and keep their
+proportions, so a large monitor gives large orbitals instead of the same small
+pictures in a bigger frame. Its smallest size is the one the control row needs,
+so no control is ever drawn over another. A resize redraws at the new size and
+never resets the view, the isovalue or which window draws the surfaces, and the
+two panes stay on one camera before and after.
+
+Each pane has a **Large** button: it puts that orbital across the whole window
+and the button then reads **Both** to bring the other one back. The angle and the
+isovalue carry over, because it is the same pane, only wider.
+
+The cube reader no longer complains about a file it can read. It finds the atom
+count and origin line instead of assuming it is the second line, so a cube with
+an extra comment line (ORCA and other writers do not agree on that) opens
+quietly, and the "Line 2 ... should hold the number of atoms and the origin"
+message only appears for a file that really has no such line.
 
 ## New in 1.8.25: a finished chain, opened again
 
