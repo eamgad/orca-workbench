@@ -132,3 +132,23 @@ jobs:
           files: dist/ORCAWorkbench.exe
           name: ORCA Workbench ${{ github.ref_name }}
           body_path: packaging/README-exe.md
+
+      - name: Publish the release asset to the public repository
+        # He downloads from eamgad.github.io, not from this private repository:
+        # that release was created by hand until now, which is a build that
+        # diverges the first busy afternoon. Both repositories get the same
+        # asset from the same run, so the one he downloads cannot be older than
+        # the one that was tested.
+        #
+        # This needs a token with contents write on eamgad/eamgad.github.io,
+        # stored as the PUBLIC_RELEASE_TOKEN secret. Without it this step fails
+        # and the build stops, which is the honest outcome: a release nobody
+        # can download is not published.
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          repository: eamgad/eamgad.github.io
+          token: ${{ secrets.PUBLIC_RELEASE_TOKEN }}
+          tag_name: orca-workbench-${{ github.ref_name }}
+          name: ORCA Workbench ${{ github.ref_name }}
+          files: dist/ORCAWorkbench.exe
