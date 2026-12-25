@@ -9,6 +9,7 @@ No Qt in this module.
 """
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass, field
 
@@ -237,6 +238,19 @@ class OrbitalTable:
 
     spin: str
     rows: list[tuple[int, float, float, float]] = field(default_factory=list)
+    # How many ORBITAL ENERGIES blocks of this spin the file printed, so the
+    # screen can say which one the numbers are from.
+    blocks: int = 1
+
+    @property
+    def source(self) -> str:
+        """Which block the rows came from, in words for the screen."""
+        if self.blocks <= 1:
+            return "the only ORBITAL ENERGIES block in the file"
+        return (
+            f"the last of {self.blocks} ORBITAL ENERGIES blocks, the one for "
+            "the geometry the run ended on"
+        )
 
     @property
     def label(self) -> str:
@@ -247,17 +261,17 @@ class OrbitalTable:
         return self.spin in ("alpha", "beta")
 
     def homo(self) -> tuple[int, float, float, float] | None:
-        """The last orbital with occupancy above 0.5, by the table's own order."""
-        occupied = [row for row in self.rows if row[1] > 0.5]
+        """The last occupied orbital, by the table's own order."""
+        occupied = [row for row in self.rows if is_occupied(row)]
         return occupied[-1] if occupied else None
 
     def lumo(self) -> tuple[int, float, float, float] | None:
-        """The first orbital with occupancy below 0.5 that follows the HOMO."""
+        """The first empty orbital that follows the HOMO."""
         homo = self.homo()
         if homo is None:
             return None
         for row in self.rows:
-            if row[0] > homo[0] and row[1] < 0.5:
+            if row[0] > homo[0] and not is_occupied(row):
                 return row
         return None
 
@@ -279,6 +293,33 @@ _RE_SPIN_MARK = re.compile(r"^\s*SPIN\s+(UP|DOWN)\b")
 _RE_ORBITAL_NOTE = re.compile(r"^\s*\*")
 
 
+# One rule for every place that asks which orbitals are occupied: a row is
+# occupied when the table gives it more than half an electron. The HOMO, the
+# LUMO, the MO table's role column and the gap all use it, so a run with a
+# fractional occupation cannot be read two ways.
+OCCUPIED_ABOVE = 0.5
+
+# A frequency run prints its vibrational section after the electronic structure
+# is finished, and a numerical Hessian prints a whole SCF at every displaced
+# geometry after it. Those tables are not the geometry the run ended on, so the
+# orbital table that counts is the last one before this line.
+_RE_VIBRATIONAL_SECTION = re.compile(r"^\s*VIBRATIONAL FREQUENCIES\s*$")
+
+
+def _before_the_vibrations(text: str) -> list[str]:
+    """The output's lines up to its vibrational section, or all of them."""
+    lines = text.splitlines()
+    for position, line in enumerate(lines):
+        if _RE_VIBRATIONAL_SECTION.match(line.rstrip("\r")):
+            return lines[:position]
+    return lines
+
+
+def is_occupied(row) -> bool:
+    """Whether an orbital table row holds more than half an electron."""
+    return row[1] > OCCUPIED_ABOVE
+
+
 def parse_orbital_tables(text: str) -> list[OrbitalTable]:
     """Every ORBITAL ENERGIES table in the text, one per spin.
 
@@ -290,15 +331,17 @@ def parse_orbital_tables(text: str) -> list[OrbitalTable]:
     """
     tables: dict[str, dict[int, tuple[int, float, float, float]]] = {}
     order: list[str] = []
+    blocks: dict[str, int] = {}
     spin = "restricted"
     in_table = False
-    for raw in text.splitlines():
+    for raw in _before_the_vibrations(text):
         line = raw.rstrip("\r")
         stripped = line.strip()
         if not stripped:
             continue
         if _RE_ORBITAL_HEADER.match(stripped):
             in_table = True
+            blocks[spin] = blocks.get(spin, 0) + 1
             continue
         mark = _RE_SPIN_MARK.match(stripped)
         if mark is not None:
@@ -319,19 +362,21 @@ def parse_orbital_tables(text: str) -> list[OrbitalTable]:
         if spin not in tables:
             tables[spin] = {}
             order.append(spin)
-        # setdefault, not assignment: a second block that repeats the indices is
-        # another table of the same spin (a later step, say), and the first one
-        # is the table this output leads with. A block that continues the
-        # indices fills in the rest of a table that was printed in pieces.
-        tables[spin].setdefault(int(match.group(1)), (
+        # The later value wins. A run that optimises prints one table per
+        # geometry it passed through, and the table that belongs to the geometry
+        # the run ended on is the later one; a block that only continues the
+        # indices fills in the rest of a table printed in pieces and leaves the
+        # rows it does not repeat alone.
+        tables[spin][int(match.group(1))] = (
             int(match.group(1)),
             float(match.group(2)),
             float(match.group(3)),
             float(match.group(4)),
-        ))
+        )
     return [
         OrbitalTable(spin_name, [tables[spin_name][index]
-                                 for index in sorted(tables[spin_name])])
+                                 for index in sorted(tables[spin_name])],
+                     blocks=blocks.get(spin_name, 1))
         for spin_name in order
     ]
 
@@ -366,7 +411,10 @@ def parse_homo_lumo_gap(text: str) -> Gap | None:
     return Gap(
         eh=lumo[2] - homo[2],
         ev=lumo[3] - homo[3],
-        source="from the printed orbital energies",
+        source=(
+            "the printed LUMO energy minus the printed HOMO energy, from "
+            f"{table.source}"
+        ),
     )
 
 
@@ -752,6 +800,17 @@ def parse_geometry_blocks(text: str) -> list[list[Atom]]:
     return blocks
 
 
+def _element_formula(symbols: list[str]) -> str:
+    """The molecule in one short word, e.g. C6H6, for saying which one it is."""
+    counts: dict[str, int] = {}
+    for symbol in symbols:
+        counts[symbol] = counts.get(symbol, 0) + 1
+    return "".join(
+        symbol if count == 1 else f"{symbol}{count}"
+        for symbol, count in counts.items()
+    )
+
+
 def pick_run_geometry(
     text: str, expected: list[str] | None = None
 ) -> tuple[list[Atom] | None, str]:
@@ -764,33 +823,40 @@ def pick_run_geometry(
     geometry, a single displaced atom at the end), and any of those would draw a
     different molecule. Nothing has to be loaded first for this to work.
 
-    ``expected`` is kept for callers that already know the molecule; the block
-    order decides when the two disagree.
+    ``expected`` is the element sequence of the molecule on screen. When the
+    output's own first block is about a different one, the output still wins -
+    it is the run being shown - but the returned problem says so, with both
+    molecules, so the pane can tell him instead of quietly replacing the table.
     """
     blocks = parse_geometry_blocks(text)
     if not blocks:
         return None, ""
     reference = blocks[0]
     wanted = [atom.symbol.capitalize() for atom in reference]
+    problem = ""
     if expected:
         wanted_expected = [symbol.capitalize() for symbol in expected]
         if wanted_expected != wanted:
-            # The file is about another molecule than the one loaded: the file
-            # wins, because it is the run being shown.
-            wanted = wanted
+            problem = (
+                "This output is about another molecule than the table held: the "
+                f"output has {_element_formula(wanted)} ({len(wanted)} atoms) "
+                f"and the table had {_element_formula(wanted_expected)} "
+                f"({len(wanted_expected)} atoms). The pane shows the output's "
+                "geometry, and the table follows it."
+            )
     later = blocks[1:]
     if not later:
-        return reference, ""
+        return reference, problem
     matches = [
         block for block in later
         if [atom.symbol.capitalize() for atom in block] == wanted
     ]
     if matches:
-        return matches[-1], ""
+        return matches[-1], problem
     # No later block agrees with the run's own geometry (an output can end with
     # a displaced atom or a fragment). The first block is still the molecule the
     # run was on, and it is whole, so that is what is drawn: never a fragment.
-    return reference, ""
+    return reference, problem
 
 
 def parse_cartesian_coordinates(text: str) -> list[Atom] | None:
@@ -896,6 +962,143 @@ def parse_frequencies(text: str) -> Frequencies | None:
     if not values:
         return None
     return Frequencies(values)
+
+
+@dataclass(frozen=True)
+class NormalModes:
+    """The mode vectors ORCA printed, one Cartesian triplet per atom per mode.
+
+    ORCA prints them mass-weighted by M(i,i) = 1/sqrt(m_i), in columns of six
+    modes at a time, one numbered row per Cartesian coordinate: rows 0, 1, 2 are
+    atom 0's x, y and z. The vectors here are exactly as printed; undoing the
+    weight is the caller's job, because it needs the masses.
+    """
+
+    atom_count: int
+    modes: dict
+    named: tuple
+
+    def displacement(self, mode: int):
+        """One mode's vectors, per atom, or None when the block lacks it."""
+        return self.modes.get(mode)
+
+    def complete(self, mode: int) -> bool:
+        vectors = self.modes.get(mode)
+        return vectors is not None and len(vectors) == self.atom_count
+
+
+def _is_int(token: str) -> bool:
+    return token.lstrip("+-").isdigit()
+
+
+def _normal_mode_chunks(lines, start):
+    """Yield (mode indices, coordinate rows) for each column group in the block."""
+    index = start
+    chunk = []
+    rows = []
+    while index < len(lines):
+        tokens = lines[index].split()
+        index += 1
+        if not tokens:
+            if rows:
+                yield chunk, rows
+                chunk, rows = [], []
+            continue
+        if all(_is_int(token) for token in tokens) and 1 <= len(tokens) <= 6:
+            if rows:
+                yield chunk, rows
+                rows = []
+            chunk = [int(token) for token in tokens]
+            continue
+        if chunk and _is_int(tokens[0]) and len(tokens) == len(chunk) + 1:
+            try:
+                values = [float(token) for token in tokens[1:]]
+            except ValueError:
+                if rows:
+                    yield chunk, rows
+                return
+            rows.append((int(tokens[0]), values))
+            continue
+        if rows:
+            yield chunk, rows
+            return
+        # Nothing has been read yet: the block's own preamble lines, and the
+        # rule under its title, are skipped rather than ending it.
+        continue
+    if chunk and rows:
+        yield chunk, rows
+
+
+def parse_normal_modes(text: str):
+    """The NORMAL MODES block, or None when the output has none.
+
+    The block follows VIBRATIONAL FREQUENCIES: a header line naming the modes in
+    that column group, then one row per Cartesian coordinate. A mode is kept
+    only when all 3N coordinates were printed for it, so a truncated block gives
+    fewer complete modes rather than a vector with holes.
+    """
+    lines = (text or "").splitlines()
+    start = None
+    for index, line in enumerate(lines):
+        if line.strip() == "NORMAL MODES":
+            start = index + 1
+            break
+    if start is None:
+        return None
+    collected = {}
+    named = []
+    atom_count = 0
+    for chunk, rows in _normal_mode_chunks(lines, start):
+        if not chunk or not rows:
+            continue
+        named.extend(chunk)
+        for coordinate, values in rows:
+            atom_count = max(atom_count, coordinate // 3 + 1)
+            for position, mode in enumerate(chunk):
+                if position >= len(values):
+                    continue
+                collected.setdefault(mode, {})[coordinate] = values
+    if not collected:
+        return None
+    modes = {}
+    for mode, coordinates in collected.items():
+        if len(coordinates) < atom_count * 3:
+            continue
+        vectors = []
+        for atom in range(atom_count):
+            base = atom * 3
+            vectors.append((
+                float(coordinates[base][0]),
+                float(coordinates[base + 1][0]),
+                float(coordinates[base + 2][0]),
+            ))
+        modes[mode] = tuple(vectors)
+    return NormalModes(atom_count=atom_count, modes=modes,
+                       named=tuple(sorted(set(named))))
+
+
+def cartesian_displacements(modes, mode: int, symbols):
+    """One mode's vectors with ORCA's 1/sqrt(m_i) weight undone.
+
+    Returns (vectors, True) when every atom's mass is known, so the arrows are
+    true Cartesian displacements, and (vectors, False) when one is not, in which
+    case the vectors stay as ORCA printed them and the caller must say so.
+    """
+    from .geometry import atomic_mass
+
+    vectors = modes.displacement(mode)
+    if vectors is None:
+        return None, False
+    masses = [atomic_mass(symbol) for symbol in symbols]
+    if len(masses) != len(vectors) or any(mass is None for mass in masses):
+        return list(vectors), False
+    # v_printed = u / sqrt(m)  ->  u = v_printed * sqrt(m)
+    scaled = [
+        (vector[0] * math.sqrt(mass), vector[1] * math.sqrt(mass),
+         vector[2] * math.sqrt(mass))
+        for vector, mass in zip(vectors, masses)
+    ]
+    return scaled, True
 
 
 _RE_SHIELDING_ROW = re.compile(

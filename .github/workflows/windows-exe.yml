@@ -65,7 +65,8 @@ jobs:
             "tests.test_analysis", "tests.test_descriptors",
             "tests.test_runner_arguments",
             "tests.test_orca_in_a_folder_with_a_space",
-            "tests.test_run_geometry_follows"
+            "tests.test_run_geometry_follows",
+            "tests.test_normal_modes"
           )
           $total = 0
           foreach ($module in $modules) {
@@ -78,7 +79,7 @@ jobs:
             else { throw "$module printed no test count" }
           }
           Write-Output "window tests that ran: $total"
-          if ($total -lt 380) { throw "only $total tests ran; these modules collect 392, so one stopped collecting" }
+          if ($total -lt 380) { throw "only $total tests ran; these modules collect 419, so one stopped collecting" }
 
       - name: The version in the package is the version on the tag
         # A release that says one version while the program says another is the

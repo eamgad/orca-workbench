@@ -262,6 +262,132 @@ class FinalGeometryTests(unittest.TestCase):
         blocks = parser.parse_geometry_blocks(self.FULL + self.FRAGMENT)
         self.assertEqual([len(block) for block in blocks], [3, 1])
 
+    def test_an_output_about_another_molecule_says_so(self):
+        """The file wins, but the caller is told: a table that quietly becomes
+        a different molecule is how the next job is set up for the wrong one."""
+        atoms, problem = parser.pick_run_geometry(self.FULL, ["C", "C", "O"])
+        self.assertEqual([atom.symbol for atom in atoms], ["C", "C", "H"])
+        self.assertIn("another molecule", problem)
+        self.assertIn("C2H (3 atoms)", problem)
+        self.assertIn("C2O (3 atoms)", problem)
+
+    def test_the_same_molecule_says_nothing(self):
+        atoms, problem = parser.pick_run_geometry(self.FULL, ["C", "C", "H"])
+        self.assertEqual(problem, "")
+        self.assertEqual(len(atoms), 3)
+
+    def test_a_different_molecule_still_gets_the_runs_own_geometry(self):
+        # Two blocks, the second one moved: the final geometry is still chosen
+        # by the run's own element sequence, not by the table on screen.
+        moved = self.FULL.replace("1.396000", "1.500000")
+        atoms, problem = parser.pick_run_geometry(self.FULL + moved, ["C", "C", "O"])
+        self.assertIn("another molecule", problem)
+        self.assertAlmostEqual(atoms[0].y, 1.500, places=3)
+
+
+
+class MultiBlockOrbitalTests(unittest.TestCase):
+    """A run that optimises prints one ORBITAL ENERGIES block per geometry.
+
+    The numbers that matter are the ones from the geometry the run ended on: the
+    last block before the vibrational section, because a numerical frequency
+    calculation prints a whole SCF at every displaced geometry after it. Before
+    this, every block was merged with the first one winning, so a LUMO that
+    crossed zero during the optimisation was read at its starting value.
+    """
+
+    def block(self, lumo_eh: float, lumo_ev: float, homos=(2.0, -0.253686, -6.9032)):
+        rows = ["----------------", "ORBITAL ENERGIES", "----------------", "",
+                "  NO   OCC          E(Eh)            E(eV)"]
+        energies = {0: (2.0, -19.114098, -520.1211), 20: homos,
+                    21: (0.0, lumo_eh, lumo_ev), 22: (0.0, 0.031201, 0.8490)}
+        for index in sorted(energies):
+            occupancy, eh, ev = energies[index]
+            rows.append(f"{index:4d} {occupancy:7.4f} {eh:15.6f} {ev:15.4f}")
+        rows.append("")
+        rows.append("*Only the first 10 virtual orbitals were printed.")
+        rows.append("")
+        return "\n".join(rows)
+
+    def text(self, last_lumo=0.003302, last_ev=0.0898, after_vibrations=None):
+        parts = [
+            "CARTESIAN COORDINATES (ANGSTROEM)",
+            "  C 0.0 0.0 0.0",
+            "",
+            self.block(-0.003302, -0.0898),
+            "FINAL SINGLE POINT ENERGY     -231.842432804",
+            "",
+            "CARTESIAN COORDINATES (ANGSTROEM)",
+            "  C 0.0 0.0 0.1",
+            "",
+            self.block(last_lumo, last_ev),
+            "FINAL SINGLE POINT ENERGY     -231.849999999",
+            "",
+        ]
+        if after_vibrations is not None:
+            parts.extend([
+                "-----------------------",
+                "VIBRATIONAL FREQUENCIES",
+                "-----------------------",
+                "",
+                self.block(*after_vibrations),
+                "",
+            ])
+        return "\n".join(parts)
+
+    def test_the_last_block_before_the_vibrations_is_the_one_read(self):
+        text = self.text()
+        tables = parser.parse_orbital_tables(text)
+        self.assertEqual(len(tables), 1)
+        self.assertEqual(tables[0].blocks, 2)
+        self.assertAlmostEqual(tables[0].lumo()[2], 0.003302, places=6)
+
+    def test_the_gap_and_the_mo_table_read_the_same_rows(self):
+        from orca_workbench import analysis
+
+        text = self.text()
+        gap = parser.parse_homo_lumo_gap(text)
+        table = parser.parse_orbital_tables(text)[0]
+        homo, lumo = analysis.mo_energy(text).orbital_payload
+        self.assertAlmostEqual(gap.eh, lumo.energy_eh - homo.energy_eh, places=9)
+        self.assertAlmostEqual(gap.eh, 0.256988, places=6)
+        self.assertAlmostEqual(gap.ev, 6.9928, places=3)
+        self.assertEqual(homo.index, table.homo()[0])
+        self.assertEqual(lumo.index, table.lumo()[0])
+
+    def test_the_source_says_which_block(self):
+        text = self.text()
+        gap = parser.parse_homo_lumo_gap(text)
+        self.assertIn("the last of 2 ORBITAL ENERGIES blocks", gap.source)
+        single = self.block(-0.003302, -0.0898)
+        alone = parser.parse_homo_lumo_gap(single)
+        self.assertIn("the only ORBITAL ENERGIES block", alone.source)
+
+    def test_a_table_after_the_vibrational_section_is_ignored(self):
+        # A numerical Hessian prints an SCF at every displaced geometry; none of
+        # them is the geometry the run ended on.
+        text = self.text(after_vibrations=(0.05, 1.3600))
+        table = parser.parse_orbital_tables(text)[0]
+        self.assertAlmostEqual(table.lumo()[2], 0.003302, places=6)
+        self.assertAlmostEqual(parser.parse_homo_lumo_gap(text).ev, 6.9928, places=3)
+
+    def test_a_fractional_occupation_is_read_one_way(self):
+        # One rule everywhere: more than half an electron is occupied. A row
+        # with 0.2 is empty for the gap and for the MO table's role column.
+        from orca_workbench import analysis
+
+        rows = self.block(-0.003302, -0.0898).replace(
+            f"{21:4d}   0.0000      -0.003302        -0.0898",
+            f"{21:4d}   0.2000      -0.003302        -0.0898",
+        )
+        table = parser.parse_orbital_tables(rows)[0]
+        self.assertEqual(table.homo()[0], 20)
+        self.assertEqual(table.lumo()[0], 21)
+        section = analysis.mo_energy(rows)
+        roles = {row[0]: row[4] for row in section.rows}
+        self.assertEqual(roles["20"], "HOMO")
+        self.assertEqual(roles["21"], "LUMO")
+        self.assertAlmostEqual(parser.parse_homo_lumo_gap(rows).ev, 6.8134, places=3)
 
 class HisSinglePointOutputTests(unittest.TestCase):
     """His own Benzene single point: the output that drew a single atom.

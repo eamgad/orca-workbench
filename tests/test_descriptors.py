@@ -266,10 +266,13 @@ class QuantumTests(unittest.TestCase):
         )
 
     def test_the_numbers_come_from_the_printed_ones(self):
+        # This output printed two ORBITAL ENERGIES blocks: the first at the
+        # geometry the run started from, the second at the one it ended on. The
+        # gap is the second one's, 9.1392 eV, not the first one's 9.2077.
         result = self.result()
         self.assertAlmostEqual(value_of(result, "Total energy"),
                                -76.321843960506, places=8)
-        self.assertAlmostEqual(value_of(result, "HOMO-LUMO gap"), 9.2077, places=4)
+        self.assertAlmostEqual(value_of(result, "HOMO-LUMO gap"), 9.1392, places=4)
         homo = [row for row in self.orbitals if row[1] >= 0.5][-1]
         lumo = [row for row in self.orbitals if row[1] < 0.5][0]
         self.assertAlmostEqual(value_of(result, "E(HOMO)"), homo[3], places=4)
@@ -710,7 +713,7 @@ class WindowIntegrationTests(unittest.TestCase):
         self.window._last_result = _Result()
         result = self.window.descriptor_set()
         self.assertFalse(result.quantum_empty)
-        self.assertAlmostEqual(value_of(result, "HOMO-LUMO gap"), 9.2077, places=4)
+        self.assertAlmostEqual(value_of(result, "HOMO-LUMO gap"), 9.1392, places=4)
 
 
 if __name__ == "__main__":

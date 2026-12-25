@@ -62,7 +62,9 @@ def _fmt(value: float | None, places: int = 4) -> str:
 
 
 def mo_energy(text: str) -> AnalysisSection:
-    orbitals = orca_parser.parse_orbital_energies(text)
+    tables = orca_parser.parse_orbital_tables(text)
+    table = tables[0] if tables else None
+    orbitals = list(table.rows) if table is not None else []
     if not orbitals:
         return AnalysisSection(
             MO_ENERGY, "MO Energy",
@@ -73,10 +75,13 @@ def mo_energy(text: str) -> AnalysisSection:
                 "table."
             ),
         )
-    occupied = [row for row in orbitals if row[1] > 0.0]
-    empty = [row for row in orbitals if row[1] == 0.0]
-    homo = max(occupied, key=lambda row: row[0])[0] if occupied else None
-    lumo = min(empty, key=lambda row: row[0])[0] if empty else None
+    # The same two rows the Summary's gap is computed from: the table's own
+    # homo() and lumo(), so the header and the gap cannot pick different
+    # orbitals or read different blocks.
+    homo_row = table.homo()
+    lumo_row = table.lumo()
+    homo = homo_row[0] if homo_row is not None else None
+    lumo = lumo_row[0] if lumo_row is not None else None
     rows = []
     for index, occupancy, energy_eh, energy_ev in orbitals:
         if index == homo:
@@ -88,16 +93,15 @@ def mo_energy(text: str) -> AnalysisSection:
         rows.append((str(index), f"{occupancy:.4f}", f"{energy_eh:.6f}",
                      f"{energy_ev:.4f}", role))
     note = (
-        "HOMO is the highest orbital ORCA printed with an occupation above "
-        "zero, LUMO the lowest with an occupation of zero. ORCA prints no "
-        "HOMO-LUMO gap line of its own."
+        "HOMO is the highest orbital with more than half an electron in it, "
+        "LUMO the lowest empty one above it, and the Summary's gap uses these "
+        "same two rows. ORCA prints no HOMO-LUMO gap line of its own. The "
+        f"numbers are from {table.source}."
     )
     payload = None
-    if homo is not None:
-        homo_row = next(row for row in orbitals if row[0] == homo)
-        lumo_row = next((row for row in orbitals if row[0] == lumo), None)
+    if homo_row is not None:
         payload = (
-            orbital_tools.Orbital("HOMO", homo, homo_row[2], homo_row[3]),
+            orbital_tools.Orbital("HOMO", homo_row[0], homo_row[2], homo_row[3]),
             None if lumo_row is None else orbital_tools.Orbital(
                 "LUMO", lumo_row[0], lumo_row[2], lumo_row[3]
             ),
@@ -136,9 +140,11 @@ def ir_raman(text: str) -> AnalysisSection:
     note = (
         "The first six entries of a non-linear molecule are the translations "
         "and rotations ORCA prints as zero; they are kept here so the numbering "
-        "matches the output. A negative wavenumber is an imaginary mode. Raman "
+        "matches the output. A negative wavenumber is an imaginary mode: in a "
+        "transition-state run that mode is the reaction coordinate. Raman "
         "activity and depolarization are filled only when the output has a "
-        "RAMAN SPECTRUM table."
+        "RAMAN SPECTRUM table. Select a mode in this table to draw its "
+        "displacements as arrows on the atoms in the 3D view."
     )
     return AnalysisSection(
         IR_RAMAN, "IR / Raman Modes",

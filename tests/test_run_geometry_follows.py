@@ -140,6 +140,29 @@ class RunGeometryTests(unittest.TestCase):
         self.assertNotIn("stretched.xyz", label)
         self.assertIn(".out", self.window.structure.status_text())
 
+    def test_an_output_about_another_molecule_says_so_where_the_table_is(self):
+        """The sentence goes on the table's own label, not only in the pane.
+
+        After opening a file he reads the table and the label above it; the hint
+        line in the 3D pane is the last place he looks.
+        """
+        self.window.load_xyz_file(self.write("water.xyz", START))
+        text = (
+            "CARTESIAN COORDINATES (ANGSTROEM)\n"
+            "----------------------------------\n"
+            "  C   0.000000   0.000000   0.000000\n"
+            "  C   1.400000   0.000000   0.000000\n"
+            "  H   0.000000   1.000000   0.000000\n\n"
+        )
+        atoms = self.window._show_run_geometry(text, "benzene.out")
+        self.assertEqual([atom.symbol for atom in atoms], ["C", "C", "H"])
+        label = self.window.file_label.text()
+        self.assertIn("benzene.out", label)
+        self.assertIn("the output's molecule, C2H", label)
+        self.assertIn("the table held H2O", label)
+        self.assertIn("another molecule", self.window.structure.status_text())
+        self.assertIn("another molecule", self.window.file_label.toolTip())
+
     def test_a_frequency_job_right_after_writes_the_optimised_geometry(self):
         self.window.load_xyz_file(self.write("stretched.xyz", START))
         self.choose("optimization")

@@ -17,6 +17,34 @@ _ELEMENTS = (
 
 ATOMIC_NUMBER = {symbol: z for z, symbol in enumerate(_ELEMENTS, start=1)}
 
+# Standard atomic weights, in the same order as _ELEMENTS, in u. ORCA prints a
+# mode's displacements weighted by 1/sqrt(m_i), so undoing that weight is the
+# only way to draw a true Cartesian displacement: the largest entries in a
+# printed mode are always the hydrogens, which move furthest for the least mass.
+# For elements with no stable isotope the mass number of the longest-lived one
+# is used, which is what a calculation uses anyway.
+_ATOMIC_MASS = (
+    1.008, 4.0026, 6.94, 9.0122, 10.81, 12.011, 14.007, 15.999, 18.998, 20.180,
+    22.990, 24.305, 26.982, 28.085, 30.974, 32.06, 35.45, 39.948, 39.098, 40.078,
+    44.956, 47.867, 50.942, 51.996, 54.938, 55.845, 58.933, 58.693, 63.546, 65.38,
+    69.723, 72.630, 74.922, 78.971, 79.904, 83.798, 85.468, 87.62, 88.906, 91.224,
+    92.906, 95.95, 98.0, 101.07, 102.906, 106.42, 107.868, 112.414, 114.818, 118.710,
+    121.760, 127.60, 126.904, 131.293, 132.905, 137.327, 138.905, 140.116, 140.908,
+    144.242, 145.0, 150.36, 151.964, 157.25, 158.925, 162.500, 164.930, 167.259,
+    168.934, 173.045, 174.967, 178.486, 180.948, 183.84, 186.207, 190.23, 192.217,
+    195.084, 196.967, 200.592, 204.38, 207.2, 208.980, 209.0, 210.0, 222.0, 223.0,
+    226.0, 227.0, 232.038, 231.036, 238.029, 237.0, 244.0, 243.0, 247.0, 247.0,
+    251.0, 252.0, 257.0, 258.0, 259.0, 266.0, 267.0, 268.0, 269.0, 270.0, 277.0,
+    278.0, 281.0, 282.0, 285.0, 286.0, 289.0, 290.0, 293.0, 294.0, 294.0,
+)
+
+ATOMIC_MASS = {symbol: mass for symbol, mass in zip(_ELEMENTS, _ATOMIC_MASS)}
+
+
+def atomic_mass(symbol: str) -> float | None:
+    """The standard atomic weight in u, or None for a symbol we do not know."""
+    return ATOMIC_MASS.get(symbol)
+
 
 class GeometryError(ValueError):
     """The text does not hold a geometry we can read."""

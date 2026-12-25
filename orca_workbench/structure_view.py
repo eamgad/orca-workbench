@@ -221,6 +221,10 @@ def _mix(colour: QColor, other: QColor, amount: float) -> QColor:
 
 WHITE = QColor(255, 255, 255)
 BLACK = QColor(0, 0, 0)
+# The mode arrows: an amber line with a dark halo under it, so they read on a
+# dark background and on a light one, and cannot be mistaken for a bond.
+ARROW_COLOUR = QColor(255, 176, 32)
+ARROW_HALO = QColor(24, 20, 10, 190)
 
 
 def describe_geometry(count: int, bonds: int, source: str) -> str:
@@ -247,6 +251,9 @@ class StructureCanvas(QWidget):
         self.atoms: list[Atom] = []
         self.bonds: tuple[tuple[int, int, int], ...] = ()
         self.bond_source = "none"
+        # One displacement per atom, in Angstrom, drawn as an arrow from the
+        # atom when a normal mode is selected. Empty means no mode is shown.
+        self.arrows: list[tuple[float, float, float]] = []
         self.hint = "No geometry loaded yet."
         # The canvas is what gives way when the pane is short: it can be small,
         # and the buttons and the caption keep their own heights.
@@ -325,24 +332,59 @@ class StructureCanvas(QWidget):
 
     # -- the camera ----------------------------------------------------
     def _frame(self) -> tuple[np.ndarray, float]:
+        """What the view has to hold: the atoms, and the arrows when they show.
+
+        An arrow as long as the molecule itself leaves the canvas if the frame
+        is fitted to the atoms alone, which is what happened to the hydrogens'
+        arrows in a mode that points away from the centre.
+        """
         coordinates = np.array(
             [[atom.x, atom.y, atom.z] for atom in self.atoms], dtype=float
         )
-        low = coordinates.min(axis=0)
-        high = coordinates.max(axis=0)
+        points = coordinates
+        tips = self._arrow_tips()
+        if tips is not None:
+            points = np.vstack([coordinates, tips])
+        low = points.min(axis=0)
+        high = points.max(axis=0)
         centre = (low + high) / 2.0
-        radius = float(np.linalg.norm(coordinates - centre, axis=1).max())
-        return centre, max(radius, 0.8)
+        radius = float(np.linalg.norm(points - centre, axis=1).max())
+        # A little air, so an arrow's head is not drawn on the edge of the view.
+        return centre, max(radius * (1.12 if tips is not None else 1.0), 0.8)
 
-    def _project(self, width: int, height: int):
-        """Screen positions, depths and the scale factor of every atom."""
+    def _molecule_radius(self) -> float:
+        """The atoms alone, so the arrows' own length does not depend on them."""
+        coordinates = np.array(
+            [[atom.x, atom.y, atom.z] for atom in self.atoms], dtype=float
+        )
+        centre = (coordinates.min(axis=0) + coordinates.max(axis=0)) / 2.0
+        return max(float(np.linalg.norm(coordinates - centre, axis=1).max()), 0.8)
+
+    def _arrow_tips(self):
+        """Where the arrows end, in the molecule's own coordinates."""
+        if not self.arrows or len(self.arrows) != len(self.atoms):
+            return None
+        lengths = [math.sqrt(v[0] ** 2 + v[1] ** 2 + v[2] ** 2) for v in self.arrows]
+        longest = max(lengths, default=0.0)
+        if longest <= 1e-9:
+            return None
+        scale = (1.60 * self._molecule_radius()) / longest
+        starts = np.array([[a.x, a.y, a.z] for a in self.atoms], dtype=float)
+        return starts + np.array(self.arrows, dtype=float) * scale
+
+    def set_arrows(self, displacements) -> None:
+        """One displacement per atom, in Angstrom, or an empty list to clear."""
+        self.arrows = [tuple(float(value) for value in vector)
+                       for vector in (displacements or ())]
+        self.update()
+
+    def _project_points(self, coordinates, width: int, height: int):
+        """Screen positions, depths and the scale factor of these points."""
         centre, radius = self._frame()
         rotation = self.camera.rotation()
         scale = (min(width, height) * 0.46) / max(radius, 1e-6) * self.camera.zoom
         distance = 4.0 * max(radius, 1e-6)
-        coordinates = np.array(
-            [[atom.x, atom.y, atom.z] for atom in self.atoms], dtype=float
-        )
+        coordinates = np.asarray(coordinates, dtype=float)
         local = (coordinates - centre) @ rotation.T
         depth = local[:, 2] + distance
         depth = np.maximum(depth, 1e-3)
@@ -355,6 +397,13 @@ class StructureCanvas(QWidget):
             axis=1,
         )
         return screen, depth, factor
+
+    def _project(self, width: int, height: int):
+        """Screen positions, depths and the scale factor of every atom."""
+        coordinates = np.array(
+            [[atom.x, atom.y, atom.z] for atom in self.atoms], dtype=float
+        )
+        return self._project_points(coordinates, width, height)
 
     # -- painting ------------------------------------------------------
     def render_image(self, width: int, height: int, supersample: int = 1,
@@ -432,10 +481,70 @@ class StructureCanvas(QWidget):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         for _, kind, payload in items:
             if kind == 0:
-                start, end, colour, width = payload
-                self._cylinder(painter, start, end, width, colour, fast)
+                # Not `width`: that name is the canvas's own size here, and the
+                # arrows below are projected with it.
+                start, end, colour, stick_width = payload
+                self._cylinder(painter, start, end, stick_width, colour, fast)
             else:
                 self._paint_atom(painter, screen, fade, radii, payload, fast)
+        if self.arrows and len(self.arrows) == len(self.atoms):
+            self._paint_arrows(painter, width, height, fast=fast)
+
+    def _paint_arrows(self, painter: QPainter, width: int, height: int,
+                      fast: bool = False) -> None:
+        """The selected normal mode, as one arrow from each atom.
+
+        The longest arrow is drawn a little longer than the molecule's own
+        radius, so it clears the balls it starts on and still reads as the same
+        length whether the molecule is large or small.
+        """
+        lengths = [math.sqrt(v[0] ** 2 + v[1] ** 2 + v[2] ** 2) for v in self.arrows]
+        longest = max(lengths, default=0.0)
+        if longest <= 1e-9:
+            return
+        scale = (1.60 * self._molecule_radius()) / longest
+        starts = np.array([[a.x, a.y, a.z] for a in self.atoms], dtype=float)
+        tips = starts + np.array(self.arrows, dtype=float) * scale
+        start_screen, _depth, start_factor = self._project_points(starts, width, height)
+        tip_screen, _depth2, _factor2 = self._project_points(tips, width, height)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        for index in range(len(self.atoms)):
+            sx, sy = float(start_screen[index][0]), float(start_screen[index][1])
+            tx, ty = float(tip_screen[index][0]), float(tip_screen[index][1])
+            dx, dy = tx - sx, ty - sy
+            length = math.hypot(dx, dy)
+            if length < 1e-6:
+                continue
+            # Start the arrow at the ball's own edge and give it room past it:
+            # an arrow drawn from the centre of a ball is mostly hidden by the
+            # ball, which is what a mode on a small molecule looked like.
+            ball = (element_style(self.atoms[index].symbol).vdw * BALL_SCALE
+                    * float(start_factor[index]))
+            ux, uy = dx / length, dy / length
+            inner = ball + 3.0
+            reach = max(length, inner + 26.0)
+            sx, sy = float(start_screen[index][0]) + ux * inner, \
+                float(start_screen[index][1]) + uy * inner
+            tx, ty = float(start_screen[index][0]) + ux * reach, \
+                float(start_screen[index][1]) + uy * reach
+            # A dark halo under the coloured line, so the arrow reads on a dark
+            # background and on a light one without changing its colour.
+            for colour, width_pt in ((ARROW_HALO, 6.5), (ARROW_COLOUR, 3.0)):
+                painter.setPen(QPen(colour, width_pt, Qt.PenStyle.SolidLine,
+                                    Qt.PenCapStyle.RoundCap))
+                painter.drawLine(QPointF(sx, sy), QPointF(tx, ty))
+            angle = math.atan2(ty - sy, tx - sx)
+            reach = math.hypot(tx - sx, ty - sy)
+            head = max(10.0, min(20.0, reach * 0.42))
+            for turn in (math.radians(152), math.radians(-152)):
+                for colour, width_pt in ((ARROW_HALO, 6.5), (ARROW_COLOUR, 3.0)):
+                    painter.setPen(QPen(colour, width_pt, Qt.PenStyle.SolidLine,
+                                        Qt.PenCapStyle.RoundCap))
+                    painter.drawLine(
+                        QPointF(tx, ty),
+                        QPointF(tx + head * math.cos(angle + turn),
+                                ty + head * math.sin(angle + turn)),
+                    )
 
     def _atom_colour(self, index: int, fade: float) -> QColor:
         style = element_style(self.atoms[index].symbol)
@@ -752,6 +861,10 @@ class StructurePane(QWidget):
         self.run_geometry: tuple[list[Atom], str] | None = None
         self.showing = "loaded"
         self.big_window: StructureWindow | None = None
+        # What the arrows are, and the one sentence shown when they cannot be
+        # drawn. Both are part of the caption under the molecule.
+        self.mode_caption = ""
+        self.mode_problem = ""
 
         layout = QVBoxLayout(self)
         # A little air above the buttons: they used to sit against the tab row.
@@ -820,6 +933,7 @@ class StructurePane(QWidget):
         self.loaded = (atoms, tuple(bonds or ()), label)
         self.run_geometry = None
         self.run_problem = ""
+        self.clear_mode()
         self.showing = "loaded"
         self.canvas.set_geometry(atoms, bonds)
         self._update_status()
@@ -830,9 +944,31 @@ class StructurePane(QWidget):
         if not atoms:
             return
         self.run_problem = ""
+        self.clear_mode()
         self.run_geometry = (atoms, label)
         self.showing = "run"
         self.canvas.set_geometry(atoms, None)
+        self._update_status()
+
+    def show_mode(self, displacements, caption: str) -> None:
+        """Draw one normal mode's displacements on the atoms, with its caption."""
+        self.mode_problem = ""
+        self.mode_caption = caption
+        self.canvas.set_arrows(displacements)
+        self._update_status()
+
+    def clear_mode(self) -> None:
+        """No arrows: the geometry is being shown on its own again."""
+        self.mode_caption = ""
+        self.mode_problem = ""
+        self.canvas.set_arrows([])
+        self._update_status()
+
+    def set_mode_problem(self, text: str) -> None:
+        """The mode cannot be drawn: one sentence, and nothing drawn."""
+        self.mode_caption = ""
+        self.mode_problem = text
+        self.canvas.set_arrows([])
         self._update_status()
 
     def set_run_problem(self, text: str) -> None:
@@ -876,6 +1012,7 @@ class StructurePane(QWidget):
         self.loaded = None
         self.run_geometry = None
         self.run_problem = ""
+        self.clear_mode()
         self.showing = "loaded"
         self.canvas.clear()
         self._update_status()
@@ -985,9 +1122,15 @@ class StructurePane(QWidget):
                 "No geometry loaded yet. Open a geometry, paste one, or run a "
                 "job, and it appears here."
             )
+        if self.mode_caption:
+            text = f"{text} {self.mode_caption}"
+        if self.mode_problem:
+            text = f"{text} {self.mode_problem}"
         self.status.setText(text)
         self.status.setToolTip(text)
-        self.status.setProperty("tone", "ok" if self.canvas.has_geometry else "idle")
+        tone = "error" if self.mode_problem else (
+            "ok" if self.canvas.has_geometry else "idle")
+        self.status.setProperty("tone", tone)
         self.status.style().unpolish(self.status)
         self.status.style().polish(self.status)
 

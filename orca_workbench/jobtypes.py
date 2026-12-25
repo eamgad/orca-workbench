@@ -9,6 +9,8 @@ No Qt in this module, so it can be tested on its own.
 """
 from __future__ import annotations
 
+import math
+import os
 from dataclasses import dataclass, field, replace
 
 from .geometry import ATOMIC_NUMBER
@@ -494,7 +496,8 @@ def esd_chain_spectrum_input(spectrum: str, method: str, basis: str, extra: str,
         filled.isc_i_hessian = hessian_paths["s1"]
         filled.isc_f_hessian = hessian_paths["t1"]
     return input_text(job_type(job_key), method, basis, extra, charge,
-                      multiplicity, atoms, filled, comment=comment)
+                      multiplicity, atoms, filled, comment=comment,
+                      hessians_planned=True)
 
 
 def esd_chain_same_level(inputs) -> bool:
@@ -544,7 +547,20 @@ def _irc_block(options: JobOptions) -> list[str]:
     return ["%irc", f"  Direction {direction}", "end"]
 
 
-def _scan_block(options: JobOptions) -> list[str]:
+_SCAN_ATOM_COUNTS = {"B": 2, "A": 3, "D": 4}
+_SCAN_NAMES = {"B": "A bond scan", "A": "An angle scan",
+               "D": "A dihedral scan"}
+
+
+def _scan_block(options: JobOptions, atom_count: int = 0) -> list[str]:
+    """The %geom scan block, after refusing a coordinate ORCA cannot read.
+
+    ORCA 7.0, 4.2: a scan line is "B 0 1 = 1.35, 1.10, 12" - the coordinate
+    kind, then the atoms by their number in the table counting from zero, then
+    the start, the end and how many points. A G line names a generalized
+    internal coordinate from ADD_GIC by its own number, not an atom, so its
+    index is not checked against the geometry.
+    """
     coordinate = " ".join((options.scan_coordinate or "").split())
     if not coordinate:
         raise InputError(
@@ -561,6 +577,59 @@ def _scan_block(options: JobOptions) -> list[str]:
     if "=" not in coordinate:
         raise InputError(
             "A scan coordinate needs '=', for example 'B 0 1 = 1.35, 1.10, 12'."
+        )
+    named, _, scanned = coordinate.partition("=")
+    named_atoms: list[int] = []
+    for word in named.split()[1:]:
+        try:
+            named_atoms.append(int(word))
+        except ValueError:
+            raise InputError(
+                "A scan coordinate names its atoms by their number in the "
+                f"table, counting from 0, and {word!r} is not one. Write it as "
+                "'B 0 1 = 1.35, 1.10, 12'."
+            ) from None
+    if kind == "G":
+        if not named_atoms:
+            raise InputError(
+                "A G scan names the generalized internal coordinate that "
+                "ADD_GIC defines, by its number: 'G 0 = -1.70, 1.70, 35'."
+            )
+    else:
+        wanted = _SCAN_ATOM_COUNTS[kind]
+        if len(named_atoms) != wanted:
+            example = " ".join(str(number) for number in range(wanted))
+            raise InputError(
+                f"{_SCAN_NAMES[kind]} names {wanted} atoms, and this one "
+                f"names {len(named_atoms)}. Write it as "
+                f"'{kind} {example} = 1.0, 2.0, 10'."
+            )
+        for number in named_atoms:
+            if atom_count and not 0 <= number < atom_count:
+                raise InputError(
+                    f"The scan names atom {number + 1}, and the geometry has "
+                    f"{atom_count} atom(s). Atoms count from 0 in the input, so "
+                    f"the last one is {atom_count - 1}."
+                )
+    values = [part.strip() for part in scanned.split(",")]
+    if not values or any(not part for part in values):
+        raise InputError(
+            "A scan coordinate needs its numbers after '=', for example "
+            "'B 0 1 = 1.35, 1.10, 12'."
+        )
+    for part in values:
+        try:
+            float(part)
+        except ValueError:
+            raise InputError(
+                f"The scan values have to be numbers, and {part!r} is not. "
+                "Write it as 'B 0 1 = 1.35, 1.10, 12'."
+            ) from None
+    if len(values) >= 3 and not (values[2].isdigit() and int(values[2]) >= 1):
+        raise InputError(
+            "The third number is how many points the scan takes, and "
+            f"{values[2]!r} is not a whole number of them. Write it as "
+            "'B 0 1 = 1.35, 1.10, 12'."
         )
     return ["%geom", "  scan", f"    {coordinate}", "  end", "end"]
 
@@ -582,14 +651,95 @@ def _tddft_block(job: JobType, options: JobOptions) -> list[str]:
     return lines
 
 
-def _quoted(path: str, what: str) -> str:
+HESSIAN_TAG = "$orca_hessian_file"
+
+
+def _hessian_head(path: str, lines: int = 8) -> list[str]:
+    """The first lines of a file, for telling a Hessian from something else."""
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as handle:
+            return [handle.readline() for _ in range(lines)]
+    except OSError:
+        return []
+
+
+def _hessian_atom_count(path: str) -> int | None:
+    """How many atoms the Hessian file says it is for, when it says.
+
+    ORCA writes $orca_hessian_file, then a $atoms block whose first number is
+    the atom count, then the $hessian block of 3N x 3N numbers. A file with
+    only the $hessian block still gives N, because 9N**2 is a perfect square
+    of a multiple of three.
+    """
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as handle:
+            lines = handle.read(400000).splitlines()
+    except OSError:
+        return None
+    for position, line in enumerate(lines):
+        tag = line.strip().lower()
+        if tag == "$atoms":
+            for later in lines[position + 1:position + 4]:
+                word = later.split()
+                if word and word[0].lstrip("+-").isdigit():
+                    return int(word[0])
+            return None
+        if tag == "$hessian":
+            for later in lines[position + 1:position + 3]:
+                word = later.split()
+                if word and word[0].isdigit():
+                    total = int(word[0])
+                    side = round(math.sqrt(total)) if total > 0 else 0
+                    if side and side * side == total and side % 3 == 0:
+                        return side // 3
+                    return None
+            return None
+    return None
+
+
+def _hessian_file(path: str, what: str, atom_count: int = 0,
+                  planned: bool = False) -> str:
+    """The Hessian path as ORCA wants it, after refusing what cannot work.
+
+    Only what the file itself proves is refused: it is not there, it is not a
+    file, it is not an ORCA Hessian, or it is one for a different number of
+    atoms than the geometry on screen. Which geometry, method and basis wrote
+    it cannot be read out of the file, so that stays the user's to vouch for.
+    ``planned`` is for the chain's own files, which the step before writes, so
+    one that is not there yet is not an error.
+    """
     name = (path or "").strip()
     if not name:
         raise InputError(
             f"This job needs {what}. Pick the file, or run the job type that "
             "produces it first."
         )
-    return '"' + name.replace('"', "") + '"'
+    quoted = '"' + name.replace('"', "") + '"'
+    sentence = what[0].upper() + what[1:]
+    if not os.path.exists(name):
+        if planned:
+            return quoted
+        raise InputError(
+            f"{sentence} is not there: {name}. Pick the .hess file a Hessian "
+            "run wrote, or run the job that writes it first."
+        )
+    if not os.path.isfile(name):
+        raise InputError(
+            f"{name} is not a file, so it cannot be a Hessian. Pick the .hess "
+            "file a Hessian run wrote."
+        )
+    if not any(line.strip().lower() == HESSIAN_TAG for line in _hessian_head(name)):
+        raise InputError(
+            f"{name} is not an ORCA Hessian file: it does not start with "
+            f"{HESSIAN_TAG}. Pick the .hess file a Hessian run wrote."
+        )
+    count = _hessian_atom_count(name)
+    if atom_count and count is not None and count != atom_count:
+        raise InputError(
+            f"{name} is a Hessian for {count} atoms, and this geometry has "
+            f"{atom_count}. Pick the Hessian written for this geometry."
+        )
+    return quoted
 
 
 def qm_atom_expression(indices, atom_count: int = 0) -> str:
@@ -653,21 +803,42 @@ def _qmmm_block(options: JobOptions, atom_count: int = 0) -> list[str]:
     return lines
 
 
-def _esd_block(job: JobType, options: JobOptions) -> list[str]:
+def _esd_block(job: JobType, options: JobOptions, atom_count: int = 0,
+               planned: bool = False) -> list[str]:
     """The %esd block, with the Hessian files the manual names for that job."""
     lines = ["%esd"]
     if job.key in ("esd_absorption", "esd_fluorescence"):
-        lines.append(f"  GSHESSIAN {_quoted(options.gs_hessian, 'the ground-state Hessian')}")
-        lines.append(f"  ESHESSIAN {_quoted(options.es_hessian, 'the excited-state Hessian')}")
-    elif job.key == "esd_phosphorescence":
-        lines.append(f"  GSHESSIAN {_quoted(options.gs_hessian, 'the ground-state Hessian')}")
-        lines.append(f"  TSHESSIAN {_quoted(options.ts_hessian, 'the triplet Hessian')}")
-    elif job.key == "esd_isc":
         lines.append(
-            f"  ISCISHESSIAN {_quoted(options.isc_i_hessian, 'the initial-state Hessian')}"
+            "  GSHESSIAN " + _hessian_file(options.gs_hessian,
+                                           "the ground-state Hessian",
+                                           atom_count, planned)
         )
         lines.append(
-            f"  ISCFSHESSIAN {_quoted(options.isc_f_hessian, 'the final-state Hessian')}"
+            "  ESHESSIAN " + _hessian_file(options.es_hessian,
+                                           "the excited-state Hessian",
+                                           atom_count, planned)
+        )
+    elif job.key == "esd_phosphorescence":
+        lines.append(
+            "  GSHESSIAN " + _hessian_file(options.gs_hessian,
+                                           "the ground-state Hessian",
+                                           atom_count, planned)
+        )
+        lines.append(
+            "  TSHESSIAN " + _hessian_file(options.ts_hessian,
+                                           "the triplet Hessian",
+                                           atom_count, planned)
+        )
+    elif job.key == "esd_isc":
+        lines.append(
+            "  ISCISHESSIAN " + _hessian_file(options.isc_i_hessian,
+                                               "the initial-state Hessian",
+                                               atom_count, planned)
+        )
+        lines.append(
+            "  ISCFSHESSIAN " + _hessian_file(options.isc_f_hessian,
+                                               "the final-state Hessian",
+                                               atom_count, planned)
         )
         # 5.6.11.3.2: DELE is not computed automatically and must be given.
         dele = (options.dele or "").strip()
@@ -736,7 +907,7 @@ METHOD_RUN_TYPES = {"unrelaxed_scan": "Scan"}
 
 
 def blocks_for(job: JobType, options: JobOptions | None = None,
-               atom_count: int = 0) -> list[str]:
+               atom_count: int = 0, hessians_planned: bool = False) -> list[str]:
     """The %blocks a job type needs, in order, or [] for none."""
     if job.status == NOT_GROUNDED:
         raise InputError(f"{job.label} is not available yet: {job.reason}")
@@ -749,7 +920,7 @@ def blocks_for(job: JobType, options: JobOptions | None = None,
     if "hessian" in job.needs and options.hessian:
         lines.extend(["%geom", "  Calc_Hess true", "end"])
     if "scan" in job.needs:
-        lines.extend(_scan_block(options))
+        lines.extend(_scan_block(options, atom_count))
     if "irc_direction" in job.needs:
         lines.extend(_irc_block(options))
     if "roots" in job.needs:
@@ -758,7 +929,7 @@ def blocks_for(job: JobType, options: JobOptions | None = None,
         lines.extend(_qmmm_block(options, atom_count))
     if any(name.endswith("hessian") and name != "hessian" for name in job.needs) \
             or "socme" in job.needs:
-        lines.extend(_esd_block(job, options))
+        lines.extend(_esd_block(job, options, atom_count, hessians_planned))
     if "nuclei" in job.needs:
         lines.extend(_eprnmr_block(options))
     return lines
@@ -813,13 +984,15 @@ def check_frequency_keywords(job: JobType, extra: str) -> None:
 
 def input_text(job: JobType, method: str, basis: str, extra: str, charge: int,
                multiplicity: int, atoms, options: JobOptions | None = None,
-               comment: str = "") -> str:
+               comment: str = "", hessians_planned: bool = False) -> str:
     """The whole ORCA input file for a job type."""
     if not atoms:
         raise InputError("There is no geometry loaded, so there is nothing to run.")
     check_frequency_keywords(job, extra)
     options = options or JobOptions()
-    before, after = split_blocks(blocks_for(job, options, len(atoms)))
+    before, after = split_blocks(
+        blocks_for(job, options, len(atoms), hessians_planned)
+    )
     lines = [keyword_line(job, method, basis, extra, options)]
     parallel = parallel_block(options)
     if parallel:

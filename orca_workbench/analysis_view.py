@@ -4,7 +4,7 @@ from __future__ import annotations
 import os
 import re
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QAbstractItemView, QDialog, QDoubleSpinBox, QFileDialog, QHBoxLayout,
@@ -78,6 +78,9 @@ def _table(headers, rows) -> QTableWidget:
 
 class AnalysisDialog(QDialog):
     """One analysis view: a sortable table, or the reason there is none."""
+
+    # A mode picked in the IR/Raman table, by its number as ORCA printed it.
+    mode_chosen = Signal(int)
 
     def __init__(self, section: AnalysisSection, parent=None, *,
                  output_path: str | None = None, orca_paths=(),
@@ -228,6 +231,10 @@ class AnalysisDialog(QDialog):
         if section.rows:
             self.tables.append(_table(section.headers, section.rows))
             layout.addWidget(self.tables[-1], 1)
+        if section.key == analysis.IR_RAMAN and self.tables:
+            # The table already lists every mode with its number and value, so
+            # it is the list to pick from: no second list of modes anywhere.
+            self.tables[0].itemSelectionChanged.connect(self.choose_mode)
         if section.second_rows:
             second_heading = QLabel(section.second_title)
             second_heading.setObjectName("analysisHeading")
@@ -240,6 +247,24 @@ class AnalysisDialog(QDialog):
             note.setObjectName("summaryNote")
             layout.addWidget(note)
             self.note_label = note
+
+    def choose_mode(self) -> None:
+        """Tell the window which mode he picked, by the number in the first column."""
+        if not self.tables:
+            return
+        table = self.tables[0]
+        model = table.selectionModel()
+        rows = model.selectedRows() if model is not None else []
+        if not rows:
+            return
+        item = table.item(rows[0].row(), 0)
+        if item is None:
+            return
+        try:
+            mode = int(item.text())
+        except ValueError:
+            return
+        self.mode_chosen.emit(mode)
 
     # -- the conformer temperature -------------------------------------
     def change_temperature(self, value: float) -> None:

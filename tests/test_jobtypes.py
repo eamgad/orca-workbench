@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import os
 import sys
+import tempfile
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -39,6 +40,23 @@ WATER = [
     Atom("H", 0.0, 0.7572, -0.4692),
     Atom("H", 0.0, -0.7572, -0.4692),
 ]
+
+
+def hessian_file(name: str = "job.hess", atoms: int = 3) -> str:
+    """A real ORCA Hessian file on disk, for the inputs that are given one.
+
+    The input builder reads the Hessian it is handed - it has to be there, look
+    like an ORCA Hessian and be for this many atoms - so a made-up path is a
+    refusal now, not a string.
+    """
+    folder = tempfile.mkdtemp(prefix="wb-hess-")
+    path = os.path.join(folder, name)
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write("$orca_hessian_file\n\n$atoms\n  %d\n" % atoms)
+        for _ in range(atoms):
+            handle.write("  O   0.000000   0.000000   0.117300\n")
+        handle.write("$hessian\n  %d\n" % (9 * atoms * atoms))
+    return path
 
 
 class ScanInputTests(unittest.TestCase):
@@ -88,6 +106,135 @@ class ScanInputTests(unittest.TestCase):
         self.assertIn(self.GEOM, text)
 
 
+
+class HessianFileTests(unittest.TestCase):
+    """A Hessian the job is handed is read, and only what is provably wrong is
+    refused: a file that is not there, is not a file, is not an ORCA Hessian,
+    or is for a different number of atoms than the geometry on screen.
+
+    Which geometry, method and basis wrote it cannot be read out of the file, so
+    that is not claimed.
+    """
+
+    def options(self, path, key="gs_hessian"):
+        return JobOptions(**{key: path})
+
+    def test_a_hessian_that_is_not_there_is_refused(self):
+        missing = os.path.join(tempfile.mkdtemp(prefix="wb-hess-"), "never.hess")
+        with self.assertRaises(InputError) as caught:
+            blocks_for(job_type("esd_absorption"),
+                       JobOptions(gs_hessian=missing,
+                                  es_hessian=hessian_file("es.hess")), 3)
+        message = str(caught.exception)
+        self.assertIn("The ground-state Hessian is not there", message)
+        self.assertIn(missing, message)
+        self.assertIn(".hess file a Hessian run wrote", message)
+
+    def test_a_folder_is_not_a_hessian(self):
+        folder = tempfile.mkdtemp(prefix="wb-hess-")
+        with self.assertRaises(InputError) as caught:
+            blocks_for(job_type("esd_absorption"),
+                       JobOptions(gs_hessian=folder,
+                                  es_hessian=hessian_file("es.hess")), 3)
+        self.assertIn("is not a file", str(caught.exception))
+
+    def test_a_file_that_is_not_an_orca_hessian_is_refused(self):
+        folder = tempfile.mkdtemp(prefix="wb-hess-")
+        path = os.path.join(folder, "output.out")
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write("CARTESIAN COORDINATES (ANGSTROEM)\n")
+        with self.assertRaises(InputError) as caught:
+            blocks_for(job_type("esd_absorption"),
+                       JobOptions(gs_hessian=path,
+                                  es_hessian=hessian_file("es.hess")), 3)
+        message = str(caught.exception)
+        self.assertIn("is not an ORCA Hessian file", message)
+        self.assertIn("$orca_hessian_file", message)
+
+    def test_a_hessian_for_another_number_of_atoms_is_refused(self):
+        four = hessian_file("benzene.hess", atoms=4)
+        with self.assertRaises(InputError) as caught:
+            blocks_for(job_type("esd_absorption"),
+                       JobOptions(gs_hessian=four,
+                                  es_hessian=hessian_file("es.hess")), 3)
+        message = str(caught.exception)
+        self.assertIn("is a Hessian for 4 atoms", message)
+        self.assertIn("this geometry has 3", message)
+
+    def test_the_atom_count_is_read_without_an_atoms_block(self):
+        folder = tempfile.mkdtemp(prefix="wb-hess-")
+        path = os.path.join(folder, "bare.hess")
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write("$orca_hessian_file\n\n$hessian\n81\n")
+        blocks = blocks_for(job_type("esd_absorption"),
+                            JobOptions(gs_hessian=path,
+                                       es_hessian=hessian_file("es.hess")), 3)
+        self.assertIn(f'  GSHESSIAN "{path}"', blocks)
+
+    def test_the_chain_does_not_refuse_a_hessian_it_will_write_itself(self):
+        """The spectrum step is written before the step before it has run."""
+        text = esd_chain_spectrum_input(
+            "absorption", "B3LYP", "def2-SVP", "", 0, 1, WATER,
+            JobOptions(roots=3),
+            {"s0": "/somewhere/never_written_s0.hess",
+             "s1": "/somewhere/never_written_s1.hess"},
+        )
+        self.assertIn('GSHESSIAN "/somewhere/never_written_s0.hess"', text)
+
+
+class ScanCoordinateTests(unittest.TestCase):
+    """The scan line is parsed, and what ORCA cannot read is refused with the
+    atom and the way out, as the QM layer already does."""
+
+    def scan(self, coordinate, atom_count=3):
+        return blocks_for(job_type("relaxed_scan"),
+                          JobOptions(scan_coordinate=coordinate), atom_count)
+
+    def test_an_atom_past_the_end_of_the_geometry_is_refused(self):
+        with self.assertRaises(InputError) as caught:
+            self.scan("B 0 3 = 1.35, 1.10, 12")
+        message = str(caught.exception)
+        self.assertIn("names atom 4", message)
+        self.assertIn("the geometry has 3 atom(s)", message)
+        self.assertIn("the last one is 2", message)
+
+    def test_a_word_where_an_atom_number_goes_is_refused(self):
+        with self.assertRaises(InputError) as caught:
+            self.scan("B 0 one = 1.35, 1.10, 12")
+        self.assertIn("'one' is not one", str(caught.exception))
+
+    def test_the_wrong_number_of_atoms_for_the_kind_is_refused(self):
+        with self.assertRaises(InputError) as caught:
+            self.scan("B 0 1 2 = 1.35, 1.10, 12")
+        self.assertIn("A bond scan names 2 atoms", str(caught.exception))
+        with self.assertRaises(InputError) as caught:
+            self.scan("A 0 1 = 140, 100, 5")
+        self.assertIn("An angle scan names 3 atoms", str(caught.exception))
+        with self.assertRaises(InputError) as caught:
+            self.scan("D 0 1 2 = 0.0, 180.0, 19")
+        self.assertIn("A dihedral scan names 4 atoms", str(caught.exception))
+
+    def test_a_value_that_is_not_a_number_is_refused(self):
+        with self.assertRaises(InputError) as caught:
+            self.scan("B 0 1 = 1.35, banana, 12")
+        self.assertIn("'banana' is not", str(caught.exception))
+
+    def test_a_fractional_number_of_steps_is_refused(self):
+        with self.assertRaises(InputError) as caught:
+            self.scan("B 0 1 = 1.35, 1.10, 12.5")
+        self.assertIn("not a whole number of them", str(caught.exception))
+
+    def test_a_gic_scan_is_not_checked_against_the_atoms(self):
+        # A G line names the coordinate ADD_GIC defines, not an atom.
+        blocks = self.scan("G 0 = -1.70, 1.70, 35")
+        self.assertIn("    G 0 = -1.70, 1.70, 35", blocks)
+
+    def test_a_scan_that_is_right_still_passes(self):
+        blocks = self.scan("B 0 1 = 1.35, 1.10, 12")
+        self.assertEqual(
+            blocks, ["%geom", "  scan", "    B 0 1 = 1.35, 1.10, 12", "  end", "end"]
+        )
+
 class BlockOrderTests(unittest.TestCase):
     """ORCA reads %eprnmr only after the coordinates; every other block before.
 
@@ -101,11 +248,11 @@ class BlockOrderTests(unittest.TestCase):
         if key in ("relaxed_scan", "unrelaxed_scan", "scants", "scants_freq"):
             options.scan_coordinate = "B 0 1 = 1.35, 1.10, 12"
         if key.startswith("esd_"):
-            options.gs_hessian = "gs.hess"
-            options.es_hessian = "es.hess"
-            options.ts_hessian = "ts.hess"
-            options.isc_i_hessian = "i.hess"
-            options.isc_f_hessian = "f.hess"
+            options.gs_hessian = hessian_file("gs.hess")
+            options.es_hessian = hessian_file("es.hess")
+            options.ts_hessian = hessian_file("ts.hess")
+            options.isc_i_hessian = hessian_file("i.hess")
+            options.isc_f_hessian = hessian_file("f.hess")
             options.socme_re = "0.0"
             options.socme_im = "1.45e-5"
             options.dele = "2500"
@@ -326,14 +473,16 @@ class BlockTests(unittest.TestCase):
 
     def test_esd_absorption_refuses_without_the_excited_hessian(self):
         with self.assertRaises(InputError) as caught:
-            blocks_for(job_type("esd_absorption"), JobOptions(gs_hessian="gs.hess"))
+            blocks_for(job_type("esd_absorption"),
+                       JobOptions(gs_hessian=hessian_file("gs.hess")))
         self.assertIn("excited-state Hessian", str(caught.exception))
 
     def test_esd_phosphorescence_wants_the_triplet_hessian(self):
         with self.assertRaises(InputError) as caught:
             blocks_for(
                 job_type("esd_phosphorescence"),
-                JobOptions(gs_hessian="gs.hess", es_hessian="s1.hess"),
+                JobOptions(gs_hessian=hessian_file("gs.hess"),
+                           es_hessian=hessian_file("s1.hess")),
             )
         self.assertIn("triplet Hessian", str(caught.exception))
 
@@ -341,7 +490,8 @@ class BlockTests(unittest.TestCase):
         with self.assertRaises(InputError) as caught:
             blocks_for(
                 job_type("esd_isc"),
-                JobOptions(isc_i_hessian="i.hess", isc_f_hessian="f.hess"),
+                JobOptions(isc_i_hessian=hessian_file("i.hess"),
+                           isc_f_hessian=hessian_file("f.hess")),
             )
         self.assertIn("DELE", str(caught.exception))
 
@@ -349,7 +499,8 @@ class BlockTests(unittest.TestCase):
         with self.assertRaises(InputError) as caught:
             blocks_for(
                 job_type("esd_isc"),
-                JobOptions(isc_i_hessian="i.hess", isc_f_hessian="f.hess", dele="11548"),
+                JobOptions(isc_i_hessian=hessian_file("i.hess"),
+                           isc_f_hessian=hessian_file("f.hess"), dele="11548"),
             )
         self.assertIn("spin-orbit coupling", str(caught.exception))
 
@@ -464,43 +615,49 @@ class NewJobTypeInputTests(unittest.TestCase):
         self.assertIn("IRootMult TRIPLET", text)
 
     def test_esd_absorption_block(self):
+        ground = hessian_file("ben.hess")
+        excited = hessian_file("ben_s1.hess")
         text = self.text_for(
             "esd_absorption",
-            JobOptions(roots=5, gs_hessian="ben.hess", es_hessian="ben_s1.hess", doht=True),
+            JobOptions(roots=5, gs_hessian=ground, es_hessian=excited, doht=True),
         )
         self.assertIn("ESD(ABS)", text)
-        self.assertIn('GSHESSIAN "ben.hess"', text)
-        self.assertIn('ESHESSIAN "ben_s1.hess"', text)
+        self.assertIn(f'GSHESSIAN "{ground}"', text)
+        self.assertIn(f'ESHESSIAN "{excited}"', text)
         self.assertIn("DOHT true", text)
 
     def test_esd_fluorescence_without_doht(self):
         text = self.text_for(
             "esd_fluorescence",
-            JobOptions(gs_hessian="gs.hess", es_hessian="s1.hess", doht=False),
+            JobOptions(gs_hessian=hessian_file("gs.hess"),
+                       es_hessian=hessian_file("s1.hess"), doht=False),
         )
         self.assertIn("ESD(FLUOR)", text)
         self.assertNotIn("DOHT", text)
 
     def test_esd_phosphorescence_uses_the_triplet_hessian(self):
+        triplet = hessian_file("t1.hess")
         text = self.text_for(
             "esd_phosphorescence",
-            JobOptions(gs_hessian="gs.hess", ts_hessian="t1.hess"),
+            JobOptions(gs_hessian=hessian_file("gs.hess"), ts_hessian=triplet),
         )
         self.assertIn("ESD(PHOSP)", text)
-        self.assertIn('TSHESSIAN "t1.hess"', text)
+        self.assertIn(f'TSHESSIAN "{triplet}"', text)
         self.assertNotIn("ESHESSIAN", text)
 
     def test_esd_isc_block(self):
+        start = hessian_file("a_s1.hess")
+        final = hessian_file("a_t1.hess")
         text = self.text_for(
             "esd_isc",
             JobOptions(
-                isc_i_hessian="a_s1.hess", isc_f_hessian="a_t1.hess",
+                isc_i_hessian=start, isc_f_hessian=final,
                 dele="11548", socme_re="0.0", socme_im="2.33e-5",
             ),
         )
         self.assertIn("ESD(ISC)", text)
-        self.assertIn('ISCISHESSIAN "a_s1.hess"', text)
-        self.assertIn('ISCFSHESSIAN "a_t1.hess"', text)
+        self.assertIn(f'ISCISHESSIAN "{start}"', text)
+        self.assertIn(f'ISCFSHESSIAN "{final}"', text)
         self.assertIn("DELE 11548", text)
         self.assertIn("SOCME 0, 2.33e-05", text)
 

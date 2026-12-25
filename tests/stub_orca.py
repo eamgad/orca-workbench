@@ -604,7 +604,13 @@ def main() -> int:
         hessian = os.path.splitext(os.path.abspath(input_path))[0] + ".hess"
         try:
             with open(hessian, "w", encoding="utf-8") as handle:
-                handle.write("$hessian\n  (the stand-in's Hessian)\n$end\n")
+                # The shape ORCA writes, because the window reads the file it is
+                # handed: the tag, the atoms it is for, then the matrix.
+                handle.write("$orca_hessian_file\n\n$atoms\n  3\n")
+                handle.write("  O   0.000000   0.000000   0.117300\n")
+                handle.write("  H   0.000000   0.757200  -0.469200\n")
+                handle.write("  H   0.000000  -0.757200  -0.469200\n")
+                handle.write("$hessian\n  81\n")
         except OSError:
             pass
     if "OPT" in keywords.upper() and "IRC" not in keywords.upper():

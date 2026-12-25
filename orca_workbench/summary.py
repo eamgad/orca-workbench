@@ -311,9 +311,8 @@ class SummaryPanel(QGroupBox):
             notes.append(summary.gap_reason)
         else:
             notes.append(
-                "The gap is the printed LUMO energy minus the printed HOMO "
-                "energy from the orbital table; ORCA does not print a gap line "
-                "of its own."
+                f"The gap is {summary.gap.source}; ORCA does not print a gap "
+                "line of its own."
             )
         if summary.error_line:
             notes.append(summary.error_line)

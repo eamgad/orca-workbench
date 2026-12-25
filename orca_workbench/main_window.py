@@ -1930,6 +1930,25 @@ class MainWindow(QMainWindow):
             else:
                 self.follow_the_run_geometry(list(atoms), label)
             self.structure.set_run_geometry(list(atoms), label)
+            if problem:
+                # The output is about another molecule than the table held. It
+                # is what he opened, so it is drawn, but the pane says which
+                # molecule it is: a table that quietly becomes a different one
+                # is how the next job gets set up for the wrong molecule.
+                self.structure.set_run_problem(problem)
+                # The table is where he looks, so its own label carries the same
+                # fact: the file he opened replaced the molecule that was there.
+                held = _formula_text([symbol.capitalize()
+                                      for symbol in (expected or [])])
+                now = _formula_text([atom.symbol.capitalize() for atom in atoms])
+                self.file_label.setText(
+                    f"{label or 'the output'} (the output's molecule, {now}; "
+                    f"the table held {held})"
+                )
+                self.file_label.setToolTip(
+                    problem + " Go back to the file as it is restores the file "
+                    "you opened."
+                )
             self.show_structure_page()
             return list(atoms)
         if problem:
@@ -1965,6 +1984,72 @@ class MainWindow(QMainWindow):
         )
         self.setWindowTitle(f"ORCA Workbench - {name}")
         self._refresh_preview()
+
+    def show_mode_displacements(self, mode: int) -> None:
+        """Draw one normal mode on the atoms, or say in one sentence why not.
+
+        The vectors come from the NORMAL MODES block of the output whose table
+        he picked the mode in, and they are the Cartesian displacements: ORCA
+        prints them weighted by 1/sqrt(m_i), and the weight is undone here so an
+        arrow is a real displacement and not a hydrogen-shaped exaggeration.
+        """
+        result = getattr(self, "_last_result", None)
+        text = (result.output_text if result is not None else "") or ""
+        modes = orca_parser.parse_normal_modes(text)
+        if modes is None:
+            self.structure.set_mode_problem(
+                "This output has no NORMAL MODES block, so it does not say how "
+                "the atoms move in each mode. Nothing is drawn."
+            )
+            return
+        if not self.atoms:
+            self.structure.set_mode_problem(
+                "There is no geometry on screen for the arrows to sit on. Open "
+                "the output's geometry first."
+            )
+            return
+        if modes.atom_count != len(self.atoms):
+            self.structure.set_mode_problem(
+                f"This output's mode vectors are for {modes.atom_count} atoms and "
+                f"the geometry on screen has {len(self.atoms)}. Nothing is drawn."
+            )
+            return
+        symbols = [atom.symbol for atom in self.atoms]
+        vectors, exact = orca_parser.cartesian_displacements(modes, mode, symbols)
+        if vectors is None:
+            self.structure.set_mode_problem(
+                f"This output's NORMAL MODES block does not hold mode {mode} in "
+                "full. Nothing is drawn."
+            )
+            return
+        frequencies = orca_parser.parse_frequencies(text)
+        value = None
+        if frequencies is not None and 0 <= mode < len(frequencies.values):
+            value = frequencies.values[mode]
+        self.structure.show_mode(vectors, self._mode_caption(mode, value, exact))
+
+    def _mode_caption(self, mode: int, value, exact: bool) -> str:
+        """One sentence: which mode, what it is, and what the arrows measure."""
+        if value is None:
+            head = f"Mode {mode}."
+        elif value < 0:
+            head = (
+                f"Mode {mode} at {value:.2f} cm**-1 is imaginary: this is the "
+                "saddle's reaction coordinate, the direction the molecule comes "
+                "apart along."
+            )
+        else:
+            head = f"Mode {mode} at {value:.2f} cm**-1."
+        if exact:
+            how = ("Arrows are the Cartesian displacements, ORCA's 1/sqrt(m) "
+                   "weighting removed; the longest is drawn about one and a "
+                   "half times the molecule's size so it clears the atoms.")
+        else:
+            how = ("Arrows are the vectors as ORCA printed them, weighted by "
+                   "1/sqrt(m), because a mass for one of these atoms is not "
+                   "known here; the longest is drawn about one and a half times "
+                   "the molecule's size.")
+        return f"{head} {how}"
 
     def _fill_atoms_from_output(self, text: str, name: str) -> None:
         """Put the run's own geometry in the table, when the table is empty."""
@@ -2413,7 +2498,12 @@ class MainWindow(QMainWindow):
         """A file box for a Hessian, saying which job type produces it."""
         edit = QLineEdit()
         edit.setPlaceholderText(provenance)
-        edit.setToolTip(f"Path to {what}. {provenance[0].upper()}{provenance[1:]}.")
+        edit.setToolTip(
+            f"Path to {what}. {provenance[0].upper()}{provenance[1:]}. "
+            "The window checks the file is there, is an ORCA Hessian and has "
+            "this geometry's atom count; it cannot check which geometry, "
+            "method and basis wrote it."
+        )
         choose = QPushButton("Choose…")
         choose.clicked.connect(lambda: self._choose_hessian(edit, what))
         row = QWidget()
@@ -4208,7 +4298,7 @@ class MainWindow(QMainWindow):
     def open_analysis(self, key: str) -> None:
         result = getattr(self, "_last_result", None)
         text = result.output_text if result is not None else ""
-        AnalysisDialog(
+        dialog = AnalysisDialog(
             analysis.section(key, text or ""), self,
             output_path=getattr(result, "log_path", None),
             orca_paths=self.orca_search_paths(),
@@ -4216,7 +4306,11 @@ class MainWindow(QMainWindow):
             output_text=text or "",
             load_geometry=self._load_geometry_from_view,
             orbital_output_path=self.orbital_output_path(),
-        ).exec()
+        )
+        # A mode picked in the IR/Raman table is drawn on the atoms behind the
+        # dialog, so closing it leaves the figure he asked for on screen.
+        dialog.mode_chosen.connect(self.show_mode_displacements)
+        dialog.exec()
 
     def orbital_output_path(self) -> str | None:
         """The run whose orbitals these are, not the record that names it.
