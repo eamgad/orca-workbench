@@ -30,6 +30,37 @@ jobs:
         # tests use a Unix-socket fake peer while Windows uses named pipes.
         run: python -m unittest tests.test_parser -v
 
+      - name: Window tests, headless
+        # The build ran the parser tests only, so every regression that reached
+        # him today - File > Open output, Paste geometry, a pane that came up on
+        # an empty Avogadro page - passed the build. These modules need no
+        # display and no ORCA; the two tests that run the stub ORCA program
+        # skip themselves on Windows because QProcess cannot run a .py there.
+        shell: pwsh
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          $modules = @(
+            "tests.test_jobtypes", "tests.test_structure_view",
+            "tests.test_output_open", "tests.test_new_views",
+            "tests.test_job_selector", "tests.test_results",
+            "tests.test_analysis", "tests.test_descriptors",
+            "tests.test_input_editable", "tests.test_insert",
+            "tests.test_keywords", "tests.test_lists",
+            "tests.test_log_names", "tests.test_molfiles",
+            "tests.test_new", "tests.test_orbitals", "tests.test_orca_inp",
+            "tests.test_pdb", "tests.test_runner_log", "tests.test_spectra",
+            "tests.test_stereo", "tests.test_window_placement"
+          )
+          $out = (& python -m unittest @modules 2>&1 | Out-String)
+          $code = $LASTEXITCODE
+          Write-Output $out
+          if ($code -ne 0) { throw "the window tests failed with $code" }
+          if ($out -notmatch "Ran (\d+) tests") { throw "no test count in the output" }
+          $ran = [int]$Matches[1]
+          Write-Output "window tests that ran: $ran"
+          if ($ran -lt 600) { throw "only $ran tests ran; the suite is over 600, so a module stopped collecting" }
+
       - name: The version in the package is the version on the tag
         # A release that says one version while the program says another is the
         # exact thing this check exists to stop.

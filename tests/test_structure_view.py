@@ -590,6 +590,9 @@ class WindowTests(unittest.TestCase):
         self.assertEqual(canvas.bond_count(), 25)
         self.assertTrue(any(order == 2 for _, _, order in canvas.bonds))
 
+    # The stub ORCA is a .py with a shebang; QProcess cannot run one on
+    # Windows. The Linux run of the suite covers this one.
+    @unittest.skipIf(os.name == "nt", "the stub ORCA needs a POSIX shebang")
     def test_a_finished_run_shows_the_geometry_orca_reported(self):
         self.load_water()
         self.settings.set_orca_path(make_stub_executable())

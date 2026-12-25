@@ -143,6 +143,9 @@ class SelectorTests(SelectorTestCase):
         self.assertFalse(self.window._extra_rows["scan"].isVisible())
         self.assertFalse(self.window._extra_rows["hessian"].isVisible())
 
+    # The stub ORCA is a .py with a shebang; QProcess cannot run one on
+    # Windows. The Linux run of the suite covers this one.
+    @unittest.skipIf(os.name == "nt", "the stub ORCA needs a POSIX shebang")
     def test_a_run_writes_the_job_types_own_file(self):
         self.choose("frequency")
         self.window.settings.set_orca_path(STUB_ORCA)
