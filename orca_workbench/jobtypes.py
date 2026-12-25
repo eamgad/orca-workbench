@@ -80,15 +80,15 @@ JOB_TYPES: tuple[JobType, ...] = (
         source="4.2 Surface Scans",
     ),
     JobType(
-        "unrelaxed_scan", "Unrelaxed Scan", ("Scan",),
+        "unrelaxed_scan", "Unrelaxed Scan", (),
         needs=("scan",),
-        source="2.3.3 Run Types, 4.2 Surface Scans",
+        source="2.3.3 Run Types (Table 2.5, RunTyp Scan), 4.2 Surface Scans",
         note=(
-            "The Scan run type is listed in the manual's keyword table as the "
-            "unrelaxed geometry parameter scan, and the coordinate block is the "
-            "same one the relaxed scan uses. The manual shows no worked "
-            "unrelaxed example, so the keyword is confirmed but the behaviour "
-            "is not demonstrated there."
+            "Unrelaxed scan. ORCA 7.0 has no Scan simple keyword - Table 2.4 "
+            "lists Energy, EnGrad, Opt, MD and the rest, not Scan - so the run "
+            "type is asked for in %method as RunTyp Scan (Table 2.5, alias "
+            "Trajectory), and the coordinate is the same %geom scan line the "
+            "relaxed scan uses (Table 4.6)."
         ),
     ),
     JobType(
@@ -730,6 +730,11 @@ def _eprnmr_block(options: JobOptions) -> list[str]:
     return lines
 
 
+# ORCA 7.0 has no Scan simple keyword (Table 2.4), so a run type that is only
+# a %method RunTyp value is written there instead of on the ! line.
+METHOD_RUN_TYPES = {"unrelaxed_scan": "Scan"}
+
+
 def blocks_for(job: JobType, options: JobOptions | None = None,
                atom_count: int = 0) -> list[str]:
     """The %blocks a job type needs, in order, or [] for none."""
@@ -737,6 +742,9 @@ def blocks_for(job: JobType, options: JobOptions | None = None,
         raise InputError(f"{job.label} is not available yet: {job.reason}")
     options = options or JobOptions()
     lines: list[str] = []
+    run_type = METHOD_RUN_TYPES.get(job.key)
+    if run_type:
+        lines.extend(["%method", f"  RunTyp {run_type}", "end"])
 
     if "hessian" in job.needs and options.hessian:
         lines.extend(["%geom", "  Calc_Hess true", "end"])

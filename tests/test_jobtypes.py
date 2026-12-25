@@ -41,6 +41,53 @@ WATER = [
 ]
 
 
+class ScanInputTests(unittest.TestCase):
+    """The exact text the four scan entries write, against the ORCA 7.0 manual.
+
+    4.2 writes a scan as a %geom block with a "scan" sub-block and the
+    coordinate on its own line; 2.3.3's Table 2.4 has no Scan simple keyword, so
+    the unrelaxed run type is RunTyp Scan in %method (Table 2.5). ScanTS is a
+    simple keyword, as the manual's own 4.3 examples write it.
+    """
+
+    WATER = WATER
+
+    GEOM = ("%geom\n"
+            "  scan\n"
+            "    B 0 1 = 1.35, 1.10, 12\n"
+            "  end\n"
+            "end\n")
+
+    def text(self, key: str) -> str:
+        return input_text(job_type(key), "B3LYP", "def2-SVP", "", 0, 1,
+                          self.WATER,
+                          JobOptions(scan_coordinate="B 0 1 = 1.35, 1.10, 12"))
+
+    def test_a_relaxed_scan_is_opt_plus_a_geom_scan(self):
+        text = self.text("relaxed_scan")
+        self.assertTrue(text.startswith("! B3LYP def2-SVP Opt\n\n"))
+        self.assertIn(self.GEOM, text)
+        self.assertNotIn("%method", text)
+
+    def test_an_unrelaxed_scan_asks_for_the_run_type_in_method(self):
+        text = self.text("unrelaxed_scan")
+        self.assertTrue(text.startswith("! B3LYP def2-SVP\n\n%method\n"))
+        self.assertIn("%method\n  RunTyp Scan\nend\n", text)
+        self.assertIn(self.GEOM, text)
+        self.assertNotIn("! B3LYP def2-SVP Scan", text)
+
+    def test_scants_is_the_simple_keyword_the_manual_writes(self):
+        text = self.text("scants")
+        self.assertTrue(text.startswith("! B3LYP def2-SVP ScanTS\n"))
+        self.assertIn(self.GEOM, text)
+        self.assertNotIn("%method", text)
+
+    def test_scants_freq_adds_the_frequencies(self):
+        text = self.text("scants_freq")
+        self.assertTrue(text.startswith("! B3LYP def2-SVP ScanTS Freq\n"))
+        self.assertIn(self.GEOM, text)
+
+
 class BlockOrderTests(unittest.TestCase):
     """ORCA reads %eprnmr only after the coordinates; every other block before.
 
@@ -268,7 +315,8 @@ class BlockTests(unittest.TestCase):
 
     def test_the_unrelaxed_scan_carries_its_provenance(self):
         note = job_type("unrelaxed_scan").note
-        self.assertIn("no worked", note)
+        self.assertIn("Table 2.4", note)
+        self.assertIn("RunTyp Scan", note)
         self.assertIn("Scan", note)
 
     def test_esd_absorption_refuses_without_hessians(self):
@@ -375,9 +423,12 @@ class NewJobTypeInputTests(unittest.TestCase):
         self.assertTrue(text.startswith("! B3LYP def2-SVP NumFreq Raman"))
 
     def test_unrelaxed_scan(self):
+        # ORCA 7.0 has no Scan simple keyword (Table 2.4), so the run type goes
+        # in %method as RunTyp Scan (Table 2.5, alias Trajectory).
         text = self.text_for("unrelaxed_scan", JobOptions(scan_coordinate="B 0 1 = 1.35, 1.10, 12"))
-        self.assertIn("! B3LYP def2-SVP Scan", text)
-        self.assertIn("%geom", text)
+        self.assertTrue(text.startswith("! B3LYP def2-SVP\n"))
+        self.assertNotIn("! B3LYP def2-SVP Scan", text)
+        self.assertIn("%method\n  RunTyp Scan\nend", text)
         self.assertIn("B 0 1 = 1.35, 1.10, 12", text)
 
     def test_esd_s0_opt_is_an_ordinary_opt_freq(self):
