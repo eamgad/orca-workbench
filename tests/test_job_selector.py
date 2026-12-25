@@ -226,6 +226,11 @@ class AboutMenuTests(SelectorTestCase):
         self.assertIn("run from source", dialog.build_label.text())
 
 
+    # On Windows the platform theme re-applies the system font when the first
+    # window is created, so QApplication.font() reads Normal here even though
+    # the window itself is drawn bold - which is the thing that matters, and
+    # which the exe's own selftest checks on that runner with fontweight=700.
+    @unittest.skipIf(os.name == "nt", "the Windows platform theme resets the app font")
     def test_the_window_is_bold(self):
         """The weight is set once on the application font and inherited."""
         from PySide6.QtGui import QFont, QFontInfo
