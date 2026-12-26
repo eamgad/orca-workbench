@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
     QLabel, QLineEdit, QMessageBox, QPushButton, QVBoxLayout,
 )
 
+from . import parser as orca_parser
 from . import spectra
 from .plot_widget import SERIES_COLOURS, SpectrumPlot
 from .spectra import (
@@ -28,7 +29,9 @@ class SpectrumWindow(QDialog):
     def __init__(self, spectrum: Spectrum | None, parent=None, *, elements=(),
                  references=None, builder=None, shieldings=None,
                  sticks_only: bool = False, fixed_curve=None,
-                 fixed_caption: str = "", fixed_columns=None) -> None:
+                 fixed_caption: str = "", fixed_columns=None,
+                 band_origin_cm: float = 0.0,
+                 fit_y_default: bool = False) -> None:
         super().__init__(parent)
         if spectrum is None:
             # Nothing can be drawn yet: an element with no reference has no
@@ -42,6 +45,12 @@ class SpectrumWindow(QDialog):
         self.resize(880, 640)
         self.spectrum = spectrum
         self.base_spectrum = spectrum
+        # The run's own 0-0 transition, when the caller knows it: the band
+        # maximum is looked for near it rather than anywhere in the file.
+        self.band_origin_cm = band_origin_cm
+        self.fit_y_default = fit_y_default
+        self._y_manual = False
+        self._band_note = ""
         # Which y axes this run can draw. A spectrum built by hand that carries
         # only an eps column still gets the three IR axes, so nothing that used
         # to have them loses them.
@@ -317,6 +326,47 @@ class SpectrumWindow(QDialog):
             layout.insertWidget(1, self._row_widget(row))
             self.xmin_box.valueChanged.connect(self.apply_settings)
             self.xmax_box.valueChanged.connect(self.apply_settings)
+            # The y axis: by hand, or fitted to what the x window holds. An
+            # axis that always starts at zero draws a nearly flat window flat.
+            y_row = QHBoxLayout()
+            y_row.addWidget(QLabel("y from"))
+            self.ymin_box = QDoubleSpinBox()
+            self.ymax_box = QDoubleSpinBox()
+            for box in (self.ymin_box, self.ymax_box):
+                box.setDecimals(6)
+                box.setRange(-1e9, 1e9)
+            self.ymin_box.setValue(0.0)
+            self.ymax_box.setValue(max(ys) if ys else 1.0)
+            self.ymin_box.valueChanged.connect(self.apply_y_window)
+            self.ymax_box.valueChanged.connect(self.apply_y_window)
+            y_row.addWidget(self.ymin_box)
+            y_row.addWidget(QLabel("to"))
+            y_row.addWidget(self.ymax_box)
+            self.y_auto_button = QPushButton("Auto")
+            self.y_auto_button.setToolTip(
+                "Let the window choose the y range again: fitted to the visible "
+                "data when that switch is on, from zero otherwise."
+            )
+            self.y_auto_button.clicked.connect(self.reset_y_range)
+            y_row.addWidget(self.y_auto_button)
+            self.fit_y_box = QCheckBox("Fit y to the visible data")
+            self.fit_y_box.setChecked(bool(self.fit_y_default))
+            self.fit_y_box.setToolTip(
+                "Fit the y axis to the data inside the x window instead of "
+                "starting at zero, so a nearly flat window shows its shape."
+            )
+            self.fit_y_box.toggled.connect(self.apply_settings)
+            y_row.addWidget(self.fit_y_box)
+            self.log_y_box = QCheckBox("Log intensity")
+            self.log_y_box.setToolTip(
+                "Draw the intensity on a log scale, for a spectrum with a band "
+                "and a long tail. Values at or below the floor are drawn at it, "
+                "and the caption says so."
+            )
+            self.log_y_box.toggled.connect(self.apply_settings)
+            y_row.addWidget(self.log_y_box)
+            y_row.addStretch(1)
+            layout.insertWidget(1, self._row_widget(y_row))
         # One switch per trace in the file, so any of them can be hidden. The
         # curves share the axes and each keeps its own colour and legend entry.
         self.series_boxes = []
@@ -344,15 +394,33 @@ class SpectrumWindow(QDialog):
         holder.setLayout(row)
         return holder
 
-    def default_window(self, xs, ys, low: float, high: float):
-        """A window around the strongest feature, for a curve that spans a grid.
+    def axis_unit(self) -> str:
+        """The unit the file's axis carries, from the axis title."""
+        label = self.spectrum.x_label.lower()
+        if "nm" in label:
+            return "nm"
+        if "ev" in label:
+            return "eV"
+        return "cm**-1"
 
-        Five per cent of the range either side of the tallest point, never
-        narrower than 2000 of whatever unit the axis carries, and never outside
-        the file's own range.
+    def default_window(self, xs, ys, low: float, high: float):
+        """A window around the band, for a curve that spans a grid.
+
+        The band is the peak band_peak finds - a local maximum near the run's
+        own 0-0 transition, never the edge of ORCA's grid - and the window is
+        five per cent of the range either side of it, never narrower than 2000
+        of whatever unit the axis carries, and never outside the file's own
+        range. When the file holds no peak at all, the whole range is drawn and
+        the note says why: opening on an edge would show a flat line.
         """
-        peak_index = max(range(len(ys)), key=lambda index: ys[index]) if ys else 0
-        peak = xs[peak_index] if xs else (low + high) / 2.0
+        band, reason = orca_parser.band_peak(
+            xs, ys, self.axis_unit(), self.band_origin_cm
+        )
+        if band is None:
+            self._band_note = reason
+            return low, high
+        self._band_note = ""
+        peak = band.cm if self.axis_unit() != "nm" else band.nm
         half = max(2000.0, 0.05 * (high - low))
         start = max(low, peak - half)
         stop = min(high, peak + half)
@@ -381,6 +449,32 @@ class SpectrumWindow(QDialog):
         self.build_series()
         self.plot.recompute()
 
+    def apply_y_window(self) -> None:
+        """A y range typed by hand: the plot keeps it until Auto is pressed."""
+        self._y_manual = True
+        low, high = self.ymin_box.value(), self.ymax_box.value()
+        if high <= low:
+            high = low + 1.0
+            self.ymax_box.blockSignals(True)
+            self.ymax_box.setValue(high)
+            self.ymax_box.blockSignals(False)
+        self.plot.y_range = (low, high)
+        self.plot.update()
+
+    def reset_y_range(self) -> None:
+        """Back to the automatic range, fitted or from zero."""
+        self._y_manual = False
+        self.plot.y_range = None
+        self.apply_settings()
+
+    def apply_y_settings(self) -> None:
+        """The fit and log switches, unless a range has been typed by hand."""
+        self.plot.y_mode = "fit" if self.fit_y_box.isChecked() else "zero"
+        self.plot.log_y = self.log_y_box.isChecked()
+        if not self._y_manual:
+            self.plot.y_range = None
+        self.plot.update()
+
     def show_full_range(self) -> None:
         if self.xmin_box is None or self.xmax_box is None:
             return
@@ -402,6 +496,10 @@ class SpectrumWindow(QDialog):
         if stop <= start:
             stop = min(high, start + 1.0)
         self.plot.x_window = (start, stop)
+        if self._band_note and self.range_note is not None:
+            self.range_note.setText(self._band_note)
+            self.plot.recompute()
+            return
         if self.range_note is not None:
             shown = stop - start
             whole = high - low
@@ -421,6 +519,8 @@ class SpectrumWindow(QDialog):
         if self.fixed_curve is not None:
             # The curve is what ORCA wrote; re-broadening it would be a second
             # width applied to one already applied. The x window is ours.
+            if hasattr(self, "fit_y_box"):
+                self.apply_y_settings()
             self.plot.curve = self.fixed_curve
             self.plot.set_settings(self.function_box.currentText(),
                                    self.fwhm_spin.value(), self.sticks_only)

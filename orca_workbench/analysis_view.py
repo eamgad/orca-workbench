@@ -429,9 +429,15 @@ class AnalysisDialog(QDialog):
                           else f"column {index + 1}")
             cleaned = re.sub(r"\(.*?\)", "", label_text).strip()
             columns.append((cleaned or f"column {index + 1}", list(values)))
+        # The run's own 0-0 transition, so the window opens on the band rather
+        # than on whatever edge of ORCA's grid happens to hold the largest
+        # number, and so y is fitted to the band instead of starting at zero.
+        states = orca_parser.parse_tddft_states(self.output_text) or []
+        origin_cm = states[0].energy_cm if states else 0.0
         return SpectrumWindow(spectrum, self, fixed_curve=(list(xs), list(ys)),
                               fixed_caption=spectrum.caption,
-                              fixed_columns=columns)
+                              fixed_columns=columns,
+                              band_origin_cm=origin_cm, fit_y_default=True)
 
     def plot_spectrum_file(self) -> None:
         window = self.make_spectrum_file_window()

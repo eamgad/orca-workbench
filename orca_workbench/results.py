@@ -232,7 +232,6 @@ def esd_chain_rows(step_outputs, spectrum_key: str, spectrum_text: str,
     # The band maximum from the absorption table the run prints. Rotatory
     # strengths are not reported here at all: an ESD chain asks for a vibronic
     # spectrum, never for CD, and ORCA's CD tables say nothing about this run.
-    states = orca_parser.parse_tddft_states(spectrum_text)
     if states:
         strongest = max(states, key=lambda state: state.fosc)
         rows.append((
@@ -251,7 +250,12 @@ def esd_chain_rows(step_outputs, spectrum_key: str, spectrum_text: str,
     return rows, "\n".join(block_lines), "Files and the spectrum table"
 
 
-def _esd_spectrum_parts(spectrum):
+# How far above the highest printed excitation a vibronic peak may sit before
+# the number is refused rather than reported.
+BAND_MARGIN_EV = 0.5
+
+
+def _esd_spectrum_parts(spectrum, states=None):
     """What ORCA's own spectrum file says: the FC/HT shares and the peak.
 
     ``spectrum`` is the parser's EsdSpectrum, the same reader the vibronic
@@ -290,19 +294,28 @@ def _esd_spectrum_parts(spectrum):
     shares = None
     if base > 0 and fc is not None and ht is not None:
         shares = (100.0 * fc_sum / base, 100.0 * ht_sum / base)
-    peak_index = max(range(len(total)), key=lambda index: total[index])
-    peak = energies[peak_index] if peak_index < len(energies) else 0.0
-    # The file's own unit decides which way the peak is converted; ORCA writes
-    # wavenumbers, and a file in nanometres is turned round first.
-    if spectrum.unit == "nm":
-        nm = peak
-        cm = orca_parser.NM_CM / nm if nm else 0.0
-    else:
-        cm = peak
-        nm = orca_parser.NM_CM / cm if cm else 0.0
-    ev = cm / orca_parser.CM_PER_EV
-    return {"shares": shares, "cm": cm, "nm": nm, "ev": ev,
-            "name": os.path.basename(spectrum.path) if spectrum.path else ""}
+    name = os.path.basename(spectrum.path) if spectrum.path else ""
+    # The band's own peak, never the edge of ORCA's grid: see band_peak.
+    origin_cm = 0.0
+    highest_ev = None
+    if states:
+        origin_cm = states[0].energy_cm
+        highest_ev = max(state.energy_ev for state in states)
+    band, reason = orca_parser.band_peak(energies, total, spectrum.unit, origin_cm)
+    if band is not None and highest_ev:
+        # A spectrum cannot peak far above the highest state the same run
+        # printed: that is a grid edge or a misread column, not a band.
+        if band.ev > highest_ev + BAND_MARGIN_EV:
+            return {"shares": shares, "name": name, "problem": (
+                f"The spectrum's largest peak is at {band.ev:.2f} eV, above the "
+                f"highest excitation this run printed ({highest_ev:.2f} eV); that "
+                "cannot be this molecule's band, so no band maximum is reported. "
+                f"The file is {name}."
+            )}
+    if band is None:
+        return {"shares": shares, "name": name, "reason": reason}
+    return {"shares": shares, "cm": band.cm, "nm": band.nm, "ev": band.ev,
+            "rule": band.rule, "name": name}
 
 
 def job_key_from_output(text: str) -> str:
@@ -497,6 +510,7 @@ def job_rows(key: str, text: str,
                 block_label = "Absorption table, with R from the CD spectrum"
 
     esd = orca_parser.parse_esd(text)
+    states = orca_parser.parse_tddft_states(text)
     if esd.rate is not None or esd.spectrum is not None:
         if esd.rate is None:
             rows.append(("Rate constant", None))
@@ -505,7 +519,7 @@ def job_rows(key: str, text: str,
                 f"{esd.kind.capitalize()} rate constant",
                 f"{esd.rate:.6e} s**-1",
             ))
-        parts = _esd_spectrum_parts(spectrum)
+        parts = _esd_spectrum_parts(spectrum, states)
         if esd.fc_percent is not None:
             rows.append((
                 "FC / HT share",
@@ -521,12 +535,18 @@ def job_rows(key: str, text: str,
         else:
             rows.append(("FC / HT share", None))
         if parts is not None:
-            rows.append((
-                "Band maximum (vibronic)",
-                f"{parts['nm']:.1f} nm ({parts['ev']:.4f} eV, "
-                f"{parts['cm']:.1f} cm**-1), the largest TotalSpectrum in "
-                f"{parts['name']}",
-            ))
+            if parts.get("problem"):
+                rows.append(("Band maximum (vibronic)", parts["problem"]))
+            elif parts.get("cm"):
+                rows.append((
+                    "Band maximum (vibronic)",
+                    f"{parts['nm']:.1f} nm ({parts['ev']:.4f} eV, "
+                    f"{parts['cm']:.1f} cm**-1), {parts['rule']}, in "
+                    f"{parts['name']}",
+                ))
+            else:
+                rows.append(("Band maximum (vibronic)",
+                             parts.get("reason") or None))
         rows.append(("Spectrum file", esd.spectrum))
 
     return rows, geometry, block_label

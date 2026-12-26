@@ -666,6 +666,96 @@ class EsdSpectrum:
     note: str = ""
 
 
+@dataclass(frozen=True)
+class BandPeak:
+    """A spectrum's band maximum, and the rule that found it."""
+
+    cm: float
+    nm: float
+    ev: float
+    index: int
+    rule: str
+
+
+# How far from the run's own 0-0 transition a peak may sit and still be called
+# the band. Wide enough for a few vibrational quanta either side, narrow enough
+# to exclude a different electronic state's band.
+BAND_WINDOW_CM = 8000.0
+
+
+def _to_cm(value: float, unit: str) -> float:
+    """One axis value in cm**-1, from whichever unit the file was written in."""
+    if unit == "nm":
+        return NM_CM / value if value else 0.0
+    if unit == "eV":
+        return value * CM_PER_EV
+    return value
+
+
+def band_peak(xs, ys, unit: str = "", origin_cm: float = 0.0,
+              window_cm: float = BAND_WINDOW_CM) -> tuple[BandPeak | None, str]:
+    """The band's own maximum, never the edge of the grid.
+
+    A vibronic file can span far more than the band: ORCA's default range runs
+    past 130000 cm**-1 for a band at 40000, and the TotalSpectrum column's
+    largest value can sit on the last row, where the grid stops rather than
+    where the molecule absorbs. So only a local maximum counts, and a value on
+    the first or last row never does. Among the local maxima the one nearest the
+    run's own 0-0 transition wins when it is within ``window_cm`` of it, and the
+    largest one wins otherwise. The rule travels back so the screen can say which
+    was used, and when there is no peak the returned sentence says why.
+    """
+    points = []
+    for index, (x, y) in enumerate(zip(xs or [], ys or [])):
+        if x is None or y is None:
+            continue
+        x_cm = _to_cm(float(x), unit)
+        if not math.isfinite(x_cm) or not math.isfinite(float(y)):
+            continue
+        points.append((index, x_cm, float(y)))
+    if len(points) < 3:
+        return None, (
+            "The spectrum file has fewer than three rows, so it cannot hold a "
+            "peak to report."
+        )
+    peaks = [
+        position for position in range(1, len(points) - 1)
+        if points[position][2] > points[position - 1][2]
+        and points[position][2] >= points[position + 1][2]
+    ]
+    if not peaks:
+        return None, (
+            "The spectrum file's TotalSpectrum column has no peak: its largest "
+            "value is at the edge of the grid, where the file stops, so there is "
+            "no band maximum to report."
+        )
+    rule = "the largest peak in the file"
+    chosen = max(peaks, key=lambda position: points[position][2])
+    if origin_cm:
+        near = [position for position in peaks
+                if abs(points[position][1] - origin_cm) <= window_cm]
+        if near:
+            chosen = min(near, key=lambda position: abs(points[position][1] - origin_cm))
+            rule = (
+                f"the peak nearest the 0-0 transition at {origin_cm:.0f} cm**-1 "
+                f"(within {window_cm:.0f} cm**-1)"
+            )
+        else:
+            rule = (
+                "the largest peak in the file: none lies within "
+                f"{window_cm:.0f} cm**-1 of the 0-0 transition at "
+                f"{origin_cm:.0f} cm**-1"
+            )
+    index, cm, _value = points[chosen]
+    return BandPeak(
+        cm=cm,
+        nm=NM_CM / cm if cm else 0.0,
+        ev=cm / CM_PER_EV,
+        index=index,
+        rule=rule,
+    ), ""
+
+
 def read_esd_spectrum(path: str) -> EsdSpectrum | None:
     """Read a BASENAME.spectrum file: a table of numbers, first column the x axis.
 

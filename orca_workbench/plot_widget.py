@@ -3,6 +3,8 @@ where the numbers came from. Drawn with QPainter so the exe needs no plotting
 library."""
 from __future__ import annotations
 
+import math
+
 from PySide6.QtCore import QRect, QSize, Qt
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen
 from PySide6.QtWidgets import QWidget
@@ -48,6 +50,13 @@ class SpectrumPlot(QWidget):
         # from about 10800 to 173000 cm**-1, and the band of interest is a sliver
         # of that. None means the whole range.
         self.x_window: tuple[float, float] | None = None
+        # How the y axis is chosen when no range is set by hand: "zero" starts at
+        # zero, "fit" fits the data inside the x window. A window whose traces
+        # sit high and nearly flat needs the second one to show any shape.
+        self.y_mode = "zero"
+        # Intensity on a log scale, for a spectrum with a band and a long tail.
+        self.log_y = False
+        self.log_floor = 0.0
         # Several traces from one file, each drawn in its own colour with its
         # own switch: [{"label", "xs", "ys", "colour", "visible"}]. Empty means
         # the single curve above is what is drawn.
@@ -64,6 +73,13 @@ class SpectrumPlot(QWidget):
         if spectrum is None:
             return ""
         caption = spectrum.caption
+        if self.log_y:
+            caption += (
+                " Intensity on a log scale; values at or below "
+                f"{self.log_floor:.3g} are drawn at the floor."
+                if self.log_floor > 0 else
+                " Intensity on a log scale."
+            )
         if self.curve_fixed:
             # The caption already says the curve is ORCA's own; adding a
             # broadening sentence here would claim one that was never applied.
@@ -122,6 +138,21 @@ class SpectrumPlot(QWidget):
             fraction = 1.0 - fraction
         return rect.left() + fraction * rect.width()
 
+    def plotted_y(self, value: float, floor: float = 0.0) -> float:
+        """One y value where the axis puts it: log10 on a log axis.
+
+        A log axis cannot carry zero or a negative intensity, so those are drawn
+        at the floor and the caption names it: a silent clip would be a picture
+        that lies about its own scale.
+        """
+        if not self.log_y:
+            return value
+        return math.log10(value if value > floor else floor)
+
+    def tick_label(self, value: float) -> str:
+        """One y tick, in the units the axis is drawn in."""
+        return f"{10 ** value:.3g}" if self.log_y else f"{value:.3g}"
+
     def _y_to_px(self, y: float, rect: QRect, top: float, bottom: float = 0.0) -> float:
         span = top - bottom
         fraction = (y - bottom) / span if span > 0 else 0.0
@@ -142,8 +173,50 @@ class SpectrumPlot(QWidget):
             )
             painter.end()
             return
-        margin_left, margin_right = 74, 18
+        margin_right = 18
         margin_top = 46
+        # Only what is on screen counts: a band filling a narrowed window must
+        # not be drawn flat against the height of a far-off one. With several
+        # traces, the tallest visible one sets the axis.
+        low_x, high_x = self.drawn_range()
+        visible = [y for x, y in zip(self.xs, self.ys) if low_x <= x <= high_x]
+        for item in self.series:
+            if not item.get("visible", True):
+                continue
+            visible.extend(y for x, y in zip(item["xs"], item["ys"])
+                           if low_x <= x <= high_x)
+        floor = 0.0
+        if self.log_y:
+            positive = [value for value in visible if value > 0]
+            floor = max(positive) * 1e-6 if positive else 1e-12
+            visible = [self.plotted_y(value, floor) for value in visible]
+        self.log_floor = floor
+        if self.y_range is not None:
+            bottom, top = self.y_range
+            if self.log_y:
+                bottom = self.plotted_y(bottom, floor)
+                top = self.plotted_y(top, floor)
+        elif self.y_mode == "fit" and visible:
+            low, high = min(visible), max(visible)
+            span = high - low
+            pad = span * 0.08 if span > 0 else (abs(high) * 0.05 or 1.0)
+            bottom, top = low - pad, high + pad
+            if low >= 0.0:
+                # An intensity does not go below zero, so the fitted axis does
+                # not either: a negative tick on an intensity axis is a lie
+                # about the data, not padding.
+                bottom = max(0.0, bottom)
+        else:
+            bottom = self.plotted_y(0.0, floor) if self.log_y else 0.0
+            top = max(visible) * 1.12 if visible else 1.0
+        top = top if top > bottom else bottom + 1.0
+        ticks = [bottom + (top - bottom) * step / 5.0 for step in range(6)]
+        labels = [self.tick_label(value) for value in ticks]
+        # The numbers need room: the widest one decides the left margin, so a
+        # value like 0.000848 cannot run into the axis title.
+        metrics = QFontMetrics(self.font())
+        widest = max((metrics.horizontalAdvance(label) for label in labels), default=0)
+        margin_left = max(74, widest + 24)
         plot_width = max(self.width() - margin_left - margin_right, 10)
         # The caption under the axis is as tall as it wraps to at this width,
         # and the plot gives up that height: a three-line sentence is whole
@@ -172,42 +245,25 @@ class SpectrumPlot(QWidget):
             spectrum.title,
         )
 
-        if self.y_range is not None:
-            bottom, top = self.y_range
-        else:
-            # Only what is on screen counts: a band filling a narrowed window
-            # must not be drawn flat against the height of a far-off one. With
-            # several traces, the tallest visible one sets the axis.
-            low_x, high_x = self.drawn_range()
-            visible = [y for x, y in zip(self.xs, self.ys) if low_x <= x <= high_x]
-            for item in self.series:
-                if not item.get("visible", True):
-                    continue
-                visible.extend(y for x, y in zip(item["xs"], item["ys"])
-                               if low_x <= x <= high_x)
-            bottom = 0.0
-            top = max(visible) * 1.12 if visible else 1.0
-        top = top if top > bottom else bottom + 1.0
-
         # grid and ticks
         painter.setFont(self.font())
         painter.setPen(QPen(GRID, 1))
-        for step in range(6):
-            y = bottom + (top - bottom) * step / 5.0
+        for y in ticks:
             px = self._y_to_px(y, rect, top, bottom)
             painter.drawLine(rect.left(), int(px), rect.right(), int(px))
         painter.setPen(QPen(AXIS, 1))
         painter.drawRect(rect)
 
         painter.setPen(INK)
-        for step in range(6):
-            y = bottom + (top - bottom) * step / 5.0
+        for y, label in zip(ticks, labels):
             px = self._y_to_px(y, rect, top, bottom)
             # The full width up to the axis: a value like 0.000896 needs it,
             # and a box narrower than the text clips its leading digit.
-            painter.drawText(QRect(0, int(px) - 9, margin_left - 2, 18),
-                             Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
-                             f"{y:.3g}")
+            painter.drawText(
+                QRect(0, int(px) - 9, margin_left - 2, 18),
+                Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
+                label,
+            )
         low, high = self.drawn_range()
         for step in range(7):
             x = low + (high - low) * step / 6.0
@@ -247,7 +303,8 @@ class SpectrumPlot(QWidget):
                     continue
                 painter.setPen(QPen(item.get("colour", CURVE), 1.8))
                 path_points = [
-                    (self._x_to_px(x, rect), self._y_to_px(y, rect, top, bottom))
+                    (self._x_to_px(x, rect),
+                     self._y_to_px(self.plotted_y(y, floor), rect, top, bottom))
                     for x, y in zip(item["xs"], item["ys"])
                 ]
                 for index in range(len(path_points) - 1):
@@ -259,7 +316,8 @@ class SpectrumPlot(QWidget):
         else:
             painter.setPen(QPen(CURVE, 1.8))
             path_points = [
-                (self._x_to_px(x, rect), self._y_to_px(y, rect, top, bottom))
+                (self._x_to_px(x, rect),
+                 self._y_to_px(self.plotted_y(y, floor), rect, top, bottom))
                 for x, y in zip(self.xs, self.ys)
             ]
             for index in range(len(path_points) - 1):
