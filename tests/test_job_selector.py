@@ -189,7 +189,7 @@ class AboutMenuTests(SelectorTestCase):
     def test_the_about_page_names_the_author_and_the_licence(self):
         dialog = self.window.about_dialog()
         self.assertIn("Elshafie", dialog.author_value.text())
-        self.assertIn("No licence terms are stated", dialog.licence_value.text())
+        self.assertIn("GPL-3.0", dialog.licence_value.text())
 
     def test_the_links_are_copyable_text_and_not_a_hand_off(self):
         dialog = self.window.about_dialog()

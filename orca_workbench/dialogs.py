@@ -326,11 +326,11 @@ ABOUT_AUTHOR = (
     "Institute, Cairo."
 )
 
-# No licence terms ship with this program, and none are published with it, so
-# the page says exactly that rather than naming one the author never chose.
+# The program is released under GPL-3.0, the licence in the LICENSE file at the
+# top of the repository, so the page names it and repeats the warranty
+# disclaimer the licence carries.
 ABOUT_LICENCE = (
-    "No licence terms are stated for this build. Nothing in it grants rights "
-    "beyond what the author gives."
+    "GPL-3.0. This program comes with no warranty, as the licence says."
 )
 
 # The portrait is a file in the package, collected into the exe by the
