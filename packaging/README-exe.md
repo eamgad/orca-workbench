@@ -1,4 +1,4 @@
-# ORCA Workbench 1.8.27
+# ORCA Workbench
 
 One file. Double-click `ORCAWorkbench.exe`. No Python needed.
 
@@ -37,6 +37,24 @@ A single window for running ORCA 7 jobs on a molecule you already have as an
   the input, and after a job the coordinates ORCA reports are sent over.
 - The window is bold throughout, and it opens at a size that fits the screen it
   launches on, remembering the size and place you leave it at.
+
+## New in 1.8.37: a Presentation button, and the deck travels inside the exe
+
+**Presentation sits in the menu bar beside About.** One click opens the
+ten-slide deck that goes with the program: what it is for, what has to be on the
+machine before it runs, the molecule and then the job, what comes back from a
+run, the 3D view with Avogadro beside it, the twenty-six job types, and where to
+download it. The slides carry their speaker notes.
+
+The deck is inside `ORCAWorkbench.exe`, so there is nothing to download and no
+file to keep beside it. It is written out to a temporary folder and handed to
+whatever program Windows uses for a .pptx. If this build carries no deck, if
+the copy cannot be written, or if no program on the machine will open it, the
+button says which of those three happened rather than doing nothing.
+
+**The geometry pane shows every button whole at its narrowest width.** The file
+name in that row now shortens with an ellipsis when the pane is narrow, so
+Open, Paste and Descriptors stay readable at 870 px.
 
 ## New in 1.8.27: an Open opens what the file is
 
