@@ -8,10 +8,12 @@ from __future__ import annotations
 
 import os
 import platform
+import shutil
 import sys
+import tempfile
 
-from PySide6.QtCore import Qt, qVersion
-from PySide6.QtGui import QPixmap
+from PySide6.QtCore import Qt, QUrl, qVersion
+from PySide6.QtGui import QDesktopServices, QPixmap
 from PySide6.QtWidgets import (
     QDialog,
     QGroupBox,
@@ -376,6 +378,62 @@ def portrait_pixmap(ratio: float = 2.0) -> QPixmap | None:
     )
     scaled.setDevicePixelRatio(ratio)
     return scaled
+
+
+# The deck is a file in the package too, collected into the exe by the same
+# spec that collects the portrait, so the Presentation button works with no
+# network and nothing to download. It is written out to a temp path on the
+# click and handed to whatever program the machine uses for a .pptx.
+PRESENTATION_NAME = "ORCA-Workbench-presentation.pptx"
+
+
+def presentation_path() -> str:
+    """Where the deck is: in a copy from source, or inside the exe."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    candidates = [os.path.join(here, "assets", PRESENTATION_NAME)]
+    bundle = getattr(sys, "_MEIPASS", "")
+    if bundle:
+        candidates.insert(
+            0, os.path.join(bundle, "orca_workbench", "assets", PRESENTATION_NAME)
+        )
+    for candidate in candidates:
+        if os.path.exists(candidate):
+            return candidate
+    return ""
+
+
+def presentation_temp_path() -> str:
+    """The stable temp path the deck is written to before it is opened.
+
+    One path, reused: a second click overwrites the copy rather than leaving a
+    pile of decks in the temp folder, and a viewer that is already open on the
+    old file gets the current one next time.
+    """
+    folder = os.path.join(tempfile.gettempdir(), "orca-workbench-presentation")
+    return os.path.join(folder, PRESENTATION_NAME)
+
+
+def open_presentation() -> tuple[str, str]:
+    """Write the deck out and hand it to the system's default viewer.
+
+    Returns ``(path, problem)``. ``path`` is "" when the build carries no deck.
+    ``problem`` is "" when the deck reached the viewer, and otherwise says which
+    of the three things went wrong: "missing", "copy" or "viewer". The window
+    turns that into a sentence, because a button that fails silently, or blames
+    the wrong thing, is worse than no button at all.
+    """
+    source = presentation_path()
+    if not source:
+        return "", "missing"
+    target = presentation_temp_path()
+    try:
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        shutil.copyfile(source, target)
+    except OSError:
+        return "", "copy"
+    if not QDesktopServices.openUrl(QUrl.fromLocalFile(target)):
+        return target, "viewer"
+    return target, ""
 
 
 ABOUT_LINKS = (

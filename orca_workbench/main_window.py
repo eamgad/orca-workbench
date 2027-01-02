@@ -54,6 +54,7 @@ from .dialogs import (
     PasteGeometryDialog,
     SettingsDialog,
     TextInputDialog,
+    open_presentation,
 )
 from .geometry import Atom, GeometryError, parse_geometry, read_xyz_file
 from .molfiles import MolRecord, read_mol_file
@@ -1108,6 +1109,18 @@ class MainWindow(QMainWindow):
         author_action.setToolTip("The author, on the same About page.")
         author_action.triggered.connect(self.show_about)
         about_menu.addAction(author_action)
+
+        # Presentation sits in the menu bar beside About, as a button rather
+        # than a menu: one click opens the deck that ships inside this build,
+        # with no network and nothing to download.
+        presentation_action = QAction("&Presentation", self)
+        presentation_action.setToolTip(
+            "The deck that goes with the program, carried inside this build: "
+            "it opens in whatever program this machine uses for a .pptx."
+        )
+        presentation_action.triggered.connect(self.show_presentation)
+        self.presentation_action = presentation_action
+        self.menuBar().addAction(presentation_action)
 
         toolbar = self.addToolBar("Main")
         toolbar.setMovable(False)
@@ -4525,6 +4538,22 @@ class MainWindow(QMainWindow):
         dialog = self.about_dialog()
         self._about = dialog
         dialog.exec()
+
+    def show_presentation(self) -> None:
+        """Open the deck carried inside this build, or say why it cannot."""
+        path, problem = open_presentation()
+        if not problem:
+            return
+        if problem == "missing":
+            said = ("This build does not carry the presentation file, so there "
+                    "is nothing to open.")
+        elif problem == "copy":
+            said = ("The presentation could not be written to a temporary "
+                    "folder, so it could not be opened.")
+        else:
+            said = ("The presentation was written to\n" + path +
+                    "\nbut this machine has no program set to open a .pptx.")
+        QMessageBox.warning(self, "Presentation", said)
 
     def closeEvent(self, event) -> None:
         if self.runner.is_running():
