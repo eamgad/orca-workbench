@@ -10,10 +10,11 @@ from PySide6.QtCore import (
     QAbstractTableModel,
     QModelIndex,
     QRect,
+    QSize,
     Qt,
     Signal,
 )
-from PySide6.QtGui import QAction, QFont, QKeySequence
+from PySide6.QtGui import QAction, QFont, QKeySequence, QPainter
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
@@ -360,6 +361,31 @@ OPEN_FILTER = (
 )
 
 
+class ElidedLabel(QLabel):
+    """A label that shortens its own text rather than being cut in half.
+
+    The Geometry row carries the file name and three buttons, and the column can
+    be 380 px wide. The name is the one thing in that row that is not a button,
+    so it is what gives way: the text is elided with an ellipsis, and text()
+    still returns the whole string, so nothing downstream ever sees a shortened
+    file name.
+    """
+
+    def __init__(self, text: str = "", parent=None) -> None:
+        super().__init__(text, parent)
+        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.setMinimumWidth(0)
+
+    def minimumSizeHint(self) -> QSize:  # noqa: N802 - Qt's own name
+        return QSize(0, super().minimumSizeHint().height())
+
+    def paintEvent(self, event) -> None:  # noqa: N802 - Qt's own name
+        painter = QPainter(self)
+        shown = self.fontMetrics().elidedText(self.text(), Qt.ElideRight, self.width())
+        painter.setPen(self.palette().color(self.foregroundRole()))
+        painter.drawText(self.rect(), int(self.alignment()), shown)
+
+
 class MainWindow(QMainWindow):
     """One window, one job at a time."""
 
@@ -488,7 +514,7 @@ class MainWindow(QMainWindow):
         layout = QVBoxLayout(group)
 
         row = QHBoxLayout()
-        self.file_label = QLabel("No file loaded")
+        self.file_label = ElidedLabel("No file loaded")
         self.file_label.setObjectName("fileLabel")
         open_button = QPushButton("Open")
         open_button.setToolTip(
